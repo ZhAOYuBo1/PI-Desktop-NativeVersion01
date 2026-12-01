@@ -1,4 +1,5 @@
-import { rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { copyFile, mkdir, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -10,6 +11,10 @@ console.debug = (...values) => console.error(...values);
 function argument(name) {
   const index = args.indexOf(name);
   return index >= 0 ? args[index + 1] : undefined;
+}
+
+function argumentsFor(name) {
+  return args.flatMap((value, index) => (value === name && args[index + 1] ? [args[index + 1]] : []));
 }
 
 const packageDir = argument("--package-dir");
@@ -53,7 +58,32 @@ async function listSessions() {
   return infos.map(summary).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 
+async function migrateLegacySessions(sourceDirectories) {
+  const manager = SessionManager.create(projectRoot);
+  const targetDirectory = manager.getSessionDir();
+  await mkdir(targetDirectory, { recursive: true });
+  const existing = new Set((await SessionManager.list(projectRoot)).map((info) => info.id));
+  for (const sourceDirectory of sourceDirectories) {
+    if (path.resolve(sourceDirectory) === path.resolve(targetDirectory)) continue;
+    const sessions = await SessionManager.list(projectRoot, sourceDirectory);
+    for (const info of sessions) {
+      if (existing.has(info.id)) continue;
+      const timestamp = (info.created instanceof Date ? info.created : new Date(info.created))
+        .toISOString()
+        .replace(/[:.]/g, "-");
+      const destination = path.join(targetDirectory, `${timestamp}_${info.id}.jsonl`);
+      await copyFile(info.path, destination, constants.COPYFILE_EXCL);
+      existing.add(info.id);
+    }
+  }
+}
+
 async function main() {
+  if (action === "migrate") {
+    await migrateLegacySessions(argumentsFor("--source-dir"));
+    output({ type: "migrated" });
+    return;
+  }
   if (action === "list") {
     output({ type: "sessions", sessions: await listSessions() });
     return;

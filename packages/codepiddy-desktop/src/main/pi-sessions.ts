@@ -16,6 +16,7 @@ interface PiSessionManagerOptions {
 	nodeExecutable: string;
 	packageDir: string;
 	agentDir: string;
+	legacySessionDirectories: (projectRoot: string) => Promise<string[]>;
 	switchCurrentSession(input: SwitchPiSessionInput): Promise<void>;
 }
 
@@ -34,11 +35,13 @@ export class PiSessionManager {
 	}
 
 	async listSessions(input: ListPiSessionsInput): Promise<PiSessionSummary[]> {
+		await this.migrateLegacySessions(input.projectRoot);
 		const result = await this.run(input.projectRoot, "list");
 		return result.sessions ?? [];
 	}
 
 	async createSession(input: CreatePiSessionInput): Promise<PiSessionSummary | null> {
+		await this.migrateLegacySessions(input.projectRoot);
 		const result = await this.run(input.projectRoot, "create");
 		return result.session ?? null;
 	}
@@ -60,7 +63,19 @@ export class PiSessionManager {
 		return this.listSessions({ projectRoot: input.projectRoot });
 	}
 
-	private async run(projectRoot: string, action: string, sessionPath?: string, name?: string): Promise<HelperResult> {
+	private async migrateLegacySessions(projectRoot: string): Promise<void> {
+		const sourceDirectories = await this.options.legacySessionDirectories(projectRoot);
+		if (sourceDirectories.length === 0) return;
+		await this.run(projectRoot, "migrate", undefined, undefined, sourceDirectories);
+	}
+
+	private async run(
+		projectRoot: string,
+		action: string,
+		sessionPath?: string,
+		name?: string,
+		sourceDirectories: string[] = [],
+	): Promise<HelperResult> {
 		const args = [
 			this.options.helperPath,
 			"--package-dir",
@@ -73,6 +88,7 @@ export class PiSessionManager {
 			action,
 			...(sessionPath ? ["--session-path", sessionPath] : []),
 			...(name ? ["--name", name] : []),
+			...sourceDirectories.flatMap((directory) => ["--source-dir", directory]),
 		];
 		let stdout: string;
 		try {
@@ -97,7 +113,7 @@ export class PiSessionManager {
 					return [];
 				}
 			})
-			.find((entry) => ["sessions", "created", "renamed", "deleted", "error"].includes(entry.type));
+			.find((entry) => ["sessions", "created", "renamed", "deleted", "migrated", "error"].includes(entry.type));
 		if (!result) throw new Error("Pi Session helper returned no JSON");
 		if (result.type === "error") throw new Error(result.error ?? "Pi Session helper failed");
 		return result;

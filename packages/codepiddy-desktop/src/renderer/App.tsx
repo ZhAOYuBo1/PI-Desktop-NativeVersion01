@@ -2791,7 +2791,13 @@ export function App() {
 			return;
 		}
 		try {
-			setPiSessions(await window.codepiddy.listPiSessions({ projectRoot: project.rootPath }));
+			const sessions = await window.codepiddy.listPiSessions({ projectRoot: project.rootPath });
+			setPiSessions(sessions);
+			setSelectedPiSessionId((current) =>
+				current && sessions.some((session) => session.sessionId === current)
+					? current
+					: (sessions[0]?.sessionId ?? null),
+			);
 		} catch (caught) {
 			showSettingsToast(caught instanceof Error ? caught.message : "读取 Pi Sessions 失败", "error");
 		}
@@ -4616,7 +4622,17 @@ export function App() {
 			return null;
 		}
 		const locator = await window.codepiddy.ensureProjectAgent(project.rootPath);
-		setSelection({ type: "agent", lane: "requirements", workItemId: locator.workItemId, role: locator.role });
+		const refreshedProject = await window.codepiddy.refreshProject(project.rootPath);
+		setProject(refreshedProject);
+		const lane = refreshedProject.lanes.find((candidate) =>
+			candidate.workItems.some((item) => item.id === locator.workItemId),
+		)?.kind;
+		setSelection({
+			type: "agent",
+			lane: lane ?? "requirements",
+			workItemId: locator.workItemId,
+			role: locator.role,
+		});
 		return locator;
 	}
 

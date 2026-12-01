@@ -66,6 +66,11 @@ function roleDirectoryName(role: AgentRole): string {
 	return role;
 }
 
+function pathKey(value: string): string {
+	const resolved = path.resolve(value);
+	return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 export class AgentRegistry {
 	private readonly runtimeRoot: string;
 	private writeChain: Promise<void> = Promise.resolve();
@@ -194,6 +199,31 @@ export class AgentRegistry {
 		} catch {
 			return [];
 		}
+	}
+
+	async listForProjectRoot(projectRoot: string): Promise<StoredAgentInstance[]> {
+		await this.writeChain;
+		const resolvedRoot = pathKey(projectRoot);
+		const projectsDirectory = path.join(this.runtimeRoot, "projects");
+		const result: StoredAgentInstance[] = [];
+		try {
+			const projects = await readdir(projectsDirectory, { withFileTypes: true });
+			for (const project of projects) {
+				if (!project.isDirectory()) continue;
+				const workItemsDirectory = path.join(projectsDirectory, project.name, "work-items");
+				try {
+					const workItems = await readdir(workItemsDirectory, { withFileTypes: true });
+					for (const workItem of workItems) {
+						if (!workItem.isDirectory()) continue;
+						for (const role of ["requirement-analysis", "coding", "bug-fix", "review"] as const) {
+							const agent = await this.get(project.name, workItem.name, role);
+							if (agent && pathKey(agent.projectRoot) === resolvedRoot) result.push(agent);
+						}
+					}
+				} catch {}
+			}
+		} catch {}
+		return result;
 	}
 
 	async decorateProject(project: ProjectSummary): Promise<ProjectSummary> {

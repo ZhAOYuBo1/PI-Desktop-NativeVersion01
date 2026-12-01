@@ -1322,6 +1322,11 @@ class AgentManager {
 			.sort((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""));
 	}
 
+	async legacySessionDirectories(projectRoot: string): Promise<string[]> {
+		const agents = await this.registry.listForProjectRoot(projectRoot);
+		return [...new Set(agents.map((agent) => agent.sessionDirectory))];
+	}
+
 	async getOrCreateProjectAgent(projectRoot: string): Promise<AgentInstanceLocator> {
 		let project = await openProject(projectRoot);
 		for (const lane of project.lanes) {
@@ -1948,13 +1953,6 @@ class AgentManager {
 		const packageExtensionPaths = this.resolvePackageExtensions
 			? await this.resolvePackageExtensions(agent.projectRoot)
 			: [];
-		const selectedSessionId = await readSelectedSessionId(agent.sessionDirectory);
-		const selectedSessionFile = selectedSessionId
-			? await findSessionFileById(agent.sessionDirectory, selectedSessionId)
-			: null;
-		if (selectedSessionId && !selectedSessionFile) {
-			await writeSelectedSessionId(agent.sessionDirectory, null);
-		}
 		const rpc = new PiRpcProcess({
 			command: nodeExecutable,
 			cwd: agent.projectRoot,
@@ -1985,9 +1983,7 @@ class AgentManager {
 				"rpc",
 				"--no-extensions",
 				...(excludedBuiltinTools.length > 0 ? ["--exclude-tools", excludedBuiltinTools.join(",")] : []),
-				"--session-dir",
-				agent.sessionDirectory,
-				...(selectedSessionFile && selectedSessionId ? ["--session", selectedSessionId] : ["--continue"]),
+				"--continue",
 				"--extension",
 				"builtin:codemode",
 				"--extension",
@@ -3018,6 +3014,7 @@ if (!hasSingleInstanceLock) {
 			nodeExecutable: process.env.CODEPIDDY_NODE_EXECUTABLE ?? (app.isPackaged ? process.execPath : "node"),
 			packageDir: bundledPiPackageDir(repositoryRoot),
 			agentDir: resolvePiAgentDir(),
+			legacySessionDirectories: (projectRoot) => agentManager.legacySessionDirectories(projectRoot),
 			switchCurrentSession: (input) => agentManager.switchPiSession(input),
 		});
 		const piResourceManager = new PiResourceManager({
