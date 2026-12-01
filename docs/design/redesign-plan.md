@@ -73,41 +73,73 @@ docs/design/ui-component-rules.md、docs/design/pi-1.0.1-feature-audit.md、
 docs/design/reference-dsh-workbench.md；要做消息页优化时再读
 docs/design/desktop-transcript-optimization.md。
 
-批次 1-73、支线 74、批次 72、批次 75 和批次 76 已实现。批次 72 特殊模型只读目录代码提交
-`317087bec`；批次 75 Provider `!command` Key 代码提交 `29b6673c7`；批次 76 内置 Pi runtime
-已更新到 `1.1.0`，runtime package / lockfile / bundle 和客户端适配已落地，但当前改动尚未提交。
-当前 HEAD 以 `git log -1` 为准，先看 `git status`。
-`origin/main` 仍是 `48247a85a`，用户未要求时不要推送。不要恢复已删除的 permission / Tavily 专用实现。
+`origin/main` 是 `ac8ad3a9d`，本地 `main` 已追加批次 77 和 Session 原生路径修复，当前 HEAD 以
+`git log -1` 为准。工作树除未跟踪的 `pisvg/`、`pisvg-animations/` 外应为干净。
+不要提交这两个目录，也不要恢复已经删除的自建 Skill / runtime 更新逻辑。
 
-批次 76 已完成：
-- `packages/coding-agent-runtime` 从 1.0.1 更新到 1.1.0，canonical runtime 和 packaged runtime 已生成。
-- runtime smoke 已通过 SDK VERSION / exports、commands、host alias、`quickjs-wasi`、RPC、Codemode 和 model catalog。
-- live 工具事件与历史 `toolResult` 已接入 Pi 原生 `durationMs`，工具卡优先显示 Pi 记录的真实耗时。
-- 工具设置支持 Pi 1.1.0 高级 `defaultTools`（`+name` / `-name` / 扩展工具名）：原值保留，设置页显示「Pi 高级」，用户明确切换后才改写；`--exclude-tools` 按完整语义计算。
-- `agent_settled.aborted` 继续复用现有中断状态；OSC 7501 program status 不需要 Electron 复刻；模型目录、MCP OAuth、classifier / image 能力由 runtime 自动提供。
-- Pi 1.0.3 的 Azure Provider 重命名是用户配置迁移风险，已写入审计，不要静默改写用户旧配置。
+批次 77 / 客户端边界重对齐已实现并提交：
+- Electron `nativeTheme.themeSource = "light"`，Windows titleBarOverlay 透明；侧栏和主内容延伸到标题栏下方，
+  内部内容单独下移，顶部不再出现独立色带或左上模糊分界。
+- 工作区新增 `toProjectRelativePath()`。自动跟随 write/edit、持久化标签、激活文件、展开目录和 `loadDir`
+  都只接受当前项目内路径；项目外绝对路径、根目录和 `..` traversal 被拒绝。
+- 旧 localStorage 里的 Temp 标签、激活文件和展开目录会在面板加载时被过滤，不再反复触发
+  `workspace:dir:list` / `workspace:file:read` 越界错误。消息文件 chip 在 stat 前先转为项目相对路径，
+  basename 回退只搜索文件名，不把 `C:\` 或外部绝对路径送进目录 IPC。
+- `revealWorkspaceEntry` 允许 `relativePath: ""` 表示项目根，修复「在资源管理器中显示项目」报
+  「路径不能为空」；其他绝对路径和越界路径仍拒绝。
+- 输入框使用原生 textarea + 视觉叠层，发送前即时标出 `http/https/www` URL，不改变 IME、选区或键盘行为。
+- 消息正文支持 Mermaid fenced block；SVG 经 DOMPurify 清洗，失败时保留源码并走 StateBlock。
+  LaTeX 使用 `remark-math-sanitizer` + `remark-math` + `rehype-katex`，支持裸 `\begin{...}`、
+  `\(...\)`、`\[...\]`、`$...$`、`$$...$$`，并保留 `\\[4pt]` 等行距命令。
+- 删除客户端自建的“按 Agent 角色分配 Skill”和内置 Skill 分发，恢复只读 Skills 页；
+  列表通过当前 Pi Session 的 `get_commands` 展示原生发现的 Skill、来源和路径。
+- Pi runtime 设置改为只读；删除用户侧检查更新、安装、回退和独立 runtime 启动逻辑，始终使用
+  CodePIddy 随包发布的内置 runtime。开发者仍使用 `npm run update:pi-runtime -- <version>`。
+- 不把 Pi TUI 输入协议机械搬进 GUI：没有接入 `!` / `!!`，也没有仅因为名字存在就把
+  `/scoped-models`、`/login`、`/logout`、`/import` 等加入聊天斜杠菜单；对应能力保留在现有 GUI 操作中。
+- 左侧项目树改为扁平 `Pi Sessions` 列表，不再展示“新需求 / 修漏洞 / 需求分析 / Coding / Review”这类内部编排层级；每行显示实际 Session 名称和预览。
+- Session 统一使用 Pi 原生 `~/.pi/agent/sessions/<encoded cwd>`，Agent 启动不再传自建 `--session-dir`；旧版私有目录中的 Session 会按 ID 去重复制到原生目录。
+- 验证已通过：`npm run check`、desktop typecheck、`npm run build:codepiddy`、
+  composer / markdown / work-panel / workspace-ipc / diagnostics 共 16 项测试；1600px / 900px demo 截图；
+  真实 Electron 已重启。
+- 批次 77 涉及文件：`packages/codepiddy-desktop/src/main/index.ts`、`main/ipc-validation.ts`、
+  `renderer/styles.css`、`renderer/components/WorkPanel.tsx`、`WorkspaceFilesView.tsx`、
+  `renderer/components/work-panel.ts`、`composer-link-tokens.ts`、`composer-textarea.tsx`、
+  `mermaid-block.tsx`、`message-content.tsx`、`SkillSettings.tsx`、`package.json`、`package-lock.json`、
+  `test/composer-textarea.test.ts`、`test/message-content.test.ts`、`test/work-panel.test.ts`、
+  `test/workspace-ipc.test.ts`。
 
-消息页过程投影已经完成，不要再重做：
-- `model_change` / `thinking_level_change` 继续保留为独立时间线行。
-- 过程块只包含工具调用和非最终 assistant 片段；session event 会切断过程块。
-- 过程耗时、工具数、错误数和默认展开状态只取当前过程块。
-- detailed 运行中默认展开；compact 运行中默认收起，过程有错误时展开。
-- T15 长会话窗口化 + minimap 继续搁置，不算主线。
+本轮提交：
+- `102c04ea0` Session 原生路径迁移与切换。
+- `2889f75f1` 工作区路径项目边界。
+- `c55dab840` 工具卡搜索命中展开。
+- `8300e71f8` Mermaid / LaTeX 消息渲染依赖。
+- `76cc84e09` 原生 Pi runtime、Skill 和客户端边界对齐。
+- 本文档提交紧随其后，以 `git log -1` 为准。
 
-下一步恢复阶段 5 完整回归与收尾：
-1. 先跑 `npm run check`、desktop typecheck、`npm run build:codepiddy`，并用真实 1.1.0 Electron 回归会话、Fork、模型、Thinking、压缩、diff、终端、MCP、Provider、Pi Packages 和 runtime rollback。
-2. 更新 PRODUCT.md、DESIGN.md、redesign-plan.md 和 Pi 审计文档的最终状态。
-3. 按验收结果拆分提交并推送。
+下一步：
+1. 恢复阶段 5 完整回归与收尾：用内置 Pi 1.1.0 回归会话、Fork、模型、Thinking、压缩、
+   diff、终端、MCP、Provider、Pi Packages 和 native Skill 发现。
+2. 用户要求时再推送；在此之前保持本地提交。
 
-不要重做已验收功能：工作区文件工作台 / 文档预览、特殊模型只读目录、Provider 无损保存、Provider `!command` Key、MCP、Prompt 模板、Pi Packages、Shell command prefix、Telemetry、Agent 会话管理、Fork、快速定位条、诊断包、上下文压缩、Codemode、统一组件规则。
+不要重做已验收功能：工作区文件工作台 / 文档预览、特殊模型只读目录、Provider 无损保存、
+Provider `!command` Key、MCP、Prompt 模板、Pi Packages、Shell command prefix、Telemetry、
+Agent 会话管理、Fork、快速定位条、诊断包、上下文压缩、Codemode、统一组件规则。
+T15 长会话窗口化 + minimap 继续搁置。
 
-统一组件规则：临时消息只走 `SettingsToast`；持久内联状态只走 `StateBlock`；复选框只走 `SettingsCheckbox`；弹层只走 `ModalShell`；下拉只走 `SelectMenu`。
+统一组件规则：临时消息只走 `SettingsToast`；持久内联状态只走 `StateBlock`；
+复选框只走 `SettingsCheckbox`；弹层只走 `ModalShell`；下拉只走 `SelectMenu`。
 
 关键约束：
-- Pi core 可更新，禁止改 `packages/coding-agent`；外壳增强走 Pi 扩展点或 `packages/codepiddy-desktop` 的 main / renderer / preload。
-- 内置 Pi 当前固定在 `packages/coding-agent-runtime` 的 `1.1.0`；更新 runtime 使用 `npm run update:pi-runtime -- <version>` 和 `npm run build:codepiddy-runtime`。
-- Agent 启动使用 `--no-extensions`，显式加载 `builtin:mcp` / `builtin:codemode` / `builtin:tool-search` 和 CodePIddy 自己的 `review` / `retry` / `cache-warming` / `model-catalog`。
+- Pi core 可更新，禁止改 `packages/coding-agent`；外壳增强走 Pi 扩展点或
+  `packages/codepiddy-desktop` 的 main / renderer / preload。
+- 内置 Pi 当前固定在 `packages/coding-agent-runtime` 的 `1.1.0`；只能由开发者用
+  `npm run update:pi-runtime -- <version>` 更新并验证，renderer 不提供更新入口。
+- Agent 启动使用 `--no-extensions`，显式加载 `builtin:mcp` / `builtin:codemode` /
+  `builtin:tool-search` 和 CodePIddy 自己的 `review` / `retry` / `cache-warming` / `model-catalog`。
+- 客户端不再传自建 `--skill`，不维护角色 Skill 分配；用户 / 项目 / package Skill 由 Pi 发现。
 - 会话 UI 历史必须读 Pi `get_entries`，不能用 compact 后的 `get_messages`。
+- 遇到不确定的 Pi / 第三方库行为，先用联网搜索 MCP 查证。
 - 提交使用显式路径，禁止 `git add -A`；用户未要求时不要推送。
 
 仓库在 E:\mypi，依赖已装好。改完必须跑：
@@ -229,17 +261,49 @@ UI 改完 build 通过后自动重启 Electron，不用询问用户。
 - **不改 Pi core（`packages/coding-agent`）**。Pi 可以更新，所有增强必须走它提供的扩展点（`tool_call` / `tool_result` / `tool_execution_*` 等）。
 - 不引入 Tailwind 或第二套框架，沿用现有 Vite + React + 单个 `styles.css` 的组织方式，必要时拆成多个 CSS 分片。
 
-## 当前状态（2026-10-10 批次 76 已实现，内置 Pi runtime 已更新到 1.1.0）
+## 当前状态（2026-12-01 批次 77 已提交，内置 Pi 1.1.0）
 
-### 主线顺序（2026-10-10 用户确认）
+### 主线顺序（2026-12-01 更新）
 
 1. 批次 72：特殊模型只读目录，已完成并提交 `317087bec`。
 2. 批次 75：Provider `!command` Key，已完成并提交 `29b6673c7`。命令型 Key 写入 Pi
    原生 `models.json`，由 Pi 的 configured shell 执行并读取 stdout；CodePIddy 不执行命令。
-3. 内置 Pi runtime 已更新到 `1.1.0`，packaged runtime 和 smoke test 已通过；客户端已适配真实工具耗时和 Pi 高级 `defaultTools`。
-4. 下一步恢复阶段 5 的完整回归、最终文档和推送。
+3. 内置 Pi runtime 已更新到 `1.1.0`，packaged runtime、smoke test、README 和客户端适配已提交并推送。
+4. 批次 77 已完成：浅色原生标题栏、工作区路径边界、项目根 reveal、输入框 URL 即时识别、
+   Mermaid / LaTeX 渲染、Pi Session 原生路径和客户端边界重对齐均已提交。
+5. 下一步恢复阶段 5 回归与收尾。
 
 T15 长会话窗口化 + minimap 继续搁置，不算主线。阶段 5 不得提前回填到 runtime 更新之前。
+
+### 客户端边界重对齐（2026-12-01 已提交）
+
+- 产品定位收敛为 Pi 官方能力的桌面客户端，不继续扩展客户端自创的 Agent 编排、技能体系或重复 core 逻辑。
+- 内置 Pi runtime 不再允许用户自行更新；runtime 版本由开发者适配、验证和发布，客户端只展示当前版本与兼容状态。
+- 删除客户端自建的“按 Agent 角色分配 Skill”和内置 Skill 分发；保留 Pi 原生 Skill 可见性配置页。
+- Pi runtime 页改为只读；移除用户侧更新、安装和回退入口及独立 runtime 启动逻辑。
+- 不机械复刻 Pi TUI 输入语法：没有接入 `!` / `!!`，也没有为已有 GUI 动作额外增加斜杠命令。
+- 左侧导航改为项目下的扁平 Pi Session 列表；内部需求 / Bug / Agent 角色仍可作为启动上下文，但不再作为会话分类展示。
+- Pi 已更新多个版本，追上版本属于后续规划；本轮先把已知 bug 和边界修正完并验收。
+- 涉及不确定的 Pi / 第三方库行为时，先用联网搜索 MCP 查证，不靠猜测。
+
+### 批次 77：标题栏、路径边界与消息渲染（已提交）
+
+- Electron 原生主题固定为 light；标题栏 overlay 透明，侧栏和主内容从窗口顶端开始铺设材质，再通过内部 padding 给内容让位。这样左侧标题栏直接复用侧栏 acrylic blur，右侧复用内容白底，不再出现独立色带或左上透明分界。
+- 工作区新增 `toProjectRelativePath()`：项目绝对路径转相对路径，项目外绝对路径、根目录和 `..` traversal 被拒绝。自动跟随 write/edit、已恢复标签、激活标签、展开目录和 `loadDir` 全部走同一层过滤。
+- `revealWorkspaceEntry` 允许 `relativePath: ""` 表示项目根目录；其他绝对路径和越界路径仍拒绝。修复「在资源管理器中显示项目」报 `路径不能为空`。
+- 旧 localStorage 中的 Temp 标签、激活文件和展开目录会在面板加载时被过滤，不会继续触发 `workspace:dir:list` 越界请求。
+- 消息里的文件 chip 在 stat 前先转成项目相对路径；basename 回退只拿文件名搜索，不再把 `C:\` 或外部绝对路径送进目录 IPC。
+- 输入框保留原生 `textarea` 负责编辑、IME 和选区，额外视觉叠层即时标出 `http/https/www` URL；发送前即可看到链接色。
+- 消息正文支持 Mermaid fenced block，使用 Mermaid 11.16.1 渲染并由 DOMPurify 3.4.13 二次清洗 SVG；失败时保留源码并走 `StateBlock`。
+- 消息正文使用现成 `remark-math-sanitizer` 处理 LLM 常见 LaTeX 问题，再交给 `remark-math` + `rehype-katex`；支持裸 `cases` 等 `\begin{...}`、`\(...\)`、`\[...\]`，不会破坏 `\\[4pt]`。
+- 删除自建 Skills IPC、设置页、角色分配、内置 Skill 目录复制；Pi runtime 本身仍按原生规则发现用户、项目和 package Skill。
+- Skills 设置页通过当前 Agent 的 Pi `get_commands` 结果展示实际发现的 Skill、来源和路径；支持刷新及打开用户 / 项目 Skill 目录，不再按角色分配。
+- Pi runtime 状态只保留 `bundledVersion` / `runningVersion` / `managedBy: "developer"`，不再检查、安装或回退用户侧内核。
+- `/changelog` 改为读取实际内置 runtime 版本，不再读取过期的 `packages/coding-agent` 源码版本。
+- 验证已通过：`npm run check`、desktop typecheck、`npm run build:codepiddy`、5 个定向测试文件共 16 项；
+  `?demo=1` 在 1600px / 900px 下验证 URL 高亮、Mermaid SVG 和 display LaTeX；真实 Electron 已重启。
+- transcript search 高亮与工具卡命中展开已单独提交 `c55dab840`。
+
 
 ### 批次 72：特殊模型只读目录（已提交 `317087bec`）
 
@@ -1750,6 +1814,17 @@ T15 长会话窗口化 + minimap 继续搁置，不算主线。阶段 5 不得�
 - 模型目录、MCP OAuth、Codemode classifier / image 能力由 runtime 自动提供；OSC 7501 不适用于 Electron GUI，`agent_settled.aborted` 继续复用现有中断状态。
 - 验证：`npm run check`、desktop typecheck、`npm run build:codepiddy`、runtime smoke、Provider / tool settings 单测、transcript 功能验证和 UI 截图检查；真实 Electron 待重启。
 
+### 2026-12-01 批次 77：标题栏、工作区路径与消息渲染（已提交）
+
+- Electron 原生主题固定为 light，Windows titleBarOverlay 改为透明；侧栏和主内容从窗口顶端开始铺设背景，内部内容单独下移。顶部区域现在直接复用侧栏 acrylic 和内容白底，没有独立横带或左上模糊分界。
+- 新增统一 `toProjectRelativePath()`，自动跟随 write/edit、持久化标签、激活文件、展开目录和 `loadDir` 都只接受当前项目内路径；项目外绝对路径和 `..` traversal 被拒绝。
+- 旧 localStorage 中的 Temp 标签、激活文件和展开目录在加载时被清理，不再反复触发 `workspace:dir:list` / `workspace:file:read` 越界错误。
+- 消息文件 chip 在 stat 前先转项目相对路径；basename 回退只搜索文件名，`C:\` 或外部绝对路径不会进入目录 IPC。
+- `revealWorkspaceEntry` 明确允许 `relativePath: ""` 表示项目根；其他路径继续执行绝对路径和越界校验，修复定位按钮报「路径不能为空」。
+- 输入框使用 textarea + 视觉 echo，发送前即时标出 `http/https/www` URL；消息正文新增 Mermaid 渲染，SVG 经 DOMPurify 清洗；KaTeX 兼容 `\(...\)` / `\[...\]` 且跳过代码块。
+- 验证：`npm run check`、desktop typecheck、`npm run build:codepiddy`、composer / markdown / work-panel / workspace-ipc / diagnostics 共 16 项测试；1600px / 900px demo 截图；真实 Electron 已重启。
+- transcript search 工具卡命中展开单独提交 `c55dab840`；Session 原生路径迁移提交 `102c04ea0`。
+
 ## 待办清单（按优先级，下一批从这里挑）
 
 1. [x] **会话树弹窗**：批次 18 已验收，随 `4473a98` 提交。
@@ -1807,7 +1882,14 @@ T15 长会话窗口化 + minimap 继续搁置，不算主线。阶段 5 不得�
 53. [x] **第 15 项剩余：Provider `!command` Key（批次 75，提交 `29b6673c7`）**：Provider 编辑器支持 `secret | command` 凭据来源；命令模式写入 Pi 原生 `apiKey: "!command"`，Pi 执行 configured shell 并读取 stdout，客户端不执行命令。编辑回填、清除、来源显示、校验、Provider 重连和 7 项单测已完成。
 54. [x] **内置 Pi runtime 更新到 1.1.0（批次 76，已完成）**：`npm run update:pi-runtime -- 1.1.0` 和 `npm run build:codepiddy-runtime` 已通过；SDK、commands、host alias、`quickjs-wasi`、RPC、Codemode 和 model-catalog smoke 均通过。客户端已接入 `durationMs`，并支持无损保留 Pi 1.1.0 高级 `defaultTools`。
 
+55. [x] **批次 77：标题栏、工作区路径、消息渲染与客户端边界（已提交）**：浅色 native theme / 透明 titleBarOverlay；工作区路径边界；输入框 URL 高亮；Mermaid / LaTeX；删除自建 Skills；Pi runtime 改为开发者管理只读；不接入 Pi TUI `!` / `!!`。已通过 check、desktop typecheck、build、5 个定向测试文件共 16 项、宽 / 窄屏截图和真实 Electron 验收。
+
+56. [x] **客户端边界重对齐（已提交）**：客户端收敛为 Pi 官方能力的桌面外壳；停止自创编排 / 技能体系；移除用户自行更新内置 Pi runtime 的入口，runtime 由开发者适配并验证。Pi Session 已统一回到原生目录，旧会话按 ID 去重迁移。
+
 ## 提交状态
+
+2026-12-01 当前基线：`origin/main` 为 `ac8ad3a9d`；本地批次 77 已拆分为 `102c04ea0`、`2889f75f1`、`c55dab840`、`8300e71f8`、`76cc84e09`，本文档提交紧随其后，具体 HEAD 以 `git log -1` 为准。未推送。工作树只应剩未跟踪的 `pisvg/`、`pisvg-animations/`。
+
 
 批次 55-71 连同支线 64-66 工作区文件工作台、批次 67 Pi Packages、批次 68 边界清理、批次 69 Shell command prefix、批次 70 Telemetry、批次 71 Provider 无损保存、批次 73 消息页优化 T1-T5 和支线 74 工作区文档预览都已推送到 `origin/main`。`origin/main` 为 `48247a85a`；本地 `main` 已在其上追加批次 73 过程投影重构 `5097f0666`、Pi runtime 回退修复 `0c7b350c1`、文档状态提交 `c1fa1d8e0`、批次 72 特殊模型目录 `317087bec` 和批次 75 Provider `!command` Key `29b6673c7`，具体 HEAD 以 `git log -1` 为准。批次 58 Cache Warming 提交 `c17b64abf`，批次 59 云朵图标和 Provider 登录弹窗嵌套滚动条收口提交 `6640bc795`，批次 60 上下文压缩提交 `db4e91195`，批次 61 Codemode 与 Provider 模型刷新提交 `ec4dde669`，批次 62 工具设置与 MCP 自动刷新提交 `6815fc026`，批次 63 Prompt 模板提交 `8a9231079`，支线 64 工作区文件管理提交 `293c6a5e2`，批次 65 工作区文件工作台增强提交 `66f6bbe18`，支线 66 工作区文件撤销栈提交 `a1a2c0870`，批次 67 提交 `3db8f6a37`，批次 68 提交 `65607e721`，批次 69 提交 `cab6fa4ff`，批次 70 提交 `cc55936ec`，批次 71 提交 `e46d0010e`，批次 72 提交 `317087bec`，批次 75 提交 `29b6673c7`，支线 74 文档预览提交 `48247a85a`。批次 73 消息页优化在 T1-T5 `46f63909f` 之后，另有 session 提交了 `03eb42ab3`、`f0c5561bc`、`ab013f758`、`898a46d16`、`d8caf0951`，并用 `59f0ea3a8` 回滚了其中的 pending session 快照实现。另一个 session 还提交了 `fe973c826`、`032505627`、`4909d90dd`、`6592f46d0`、`b3693adba`、`7abba1aa1`、`c7174fadc`、`ebd1ea58b`、`873784d2c`。提交哈希以 `git log -1` 为准。
 
@@ -1889,11 +1971,22 @@ subagent / codemode 的宿主解析。
 | 2026-10-10 | MCP `auth.provider` 已完成；第 15 项只剩 Provider `!command` Key | 原第 15 项混列两个字段，实际剩余缺口只有命令型 Provider Key |
 | 2026-10-10 | Provider `!command` 由 Pi 原生执行，CodePIddy 只管理 `models.json` 引用和 UI | 客户端不能复制 core 的命令执行、缓存和认证解析；直接 Key 继续走 safeStorage，命令型 Key 只保存命令文本 |
 
+| 2026-12-01 | Electron 固定使用 light native theme，标题栏 overlay 透明，侧栏和主内容延伸到标题栏下方 | 客户端只有浅色主题；否则 Windows 深色系统主题会让原生标题栏与页面浅色内容断层 |
+| 2026-12-01 | 工作区所有自动打开和恢复入口统一使用 `toProjectRelativePath()` | 工具可以写项目外 Temp 文件，但客户端文件面板只能展示项目内文件；过滤必须发生在 IPC 前，否则每次打开侧栏都会重复报错 |
+| 2026-12-01 | `revealWorkspaceEntry` 的 `relativePath: ""` 只用于项目根 reveal | “在资源管理器中显示项目”需要空路径，而文件/目录打开仍必须拒绝绝对路径和 traversal |
+| 2026-12-01 | 输入框链接识别使用 textarea + 视觉 echo，不改成 contenteditable | 保留原生 IME、选区、键盘和自动高度行为，同时满足发送前 URL 变色 |
+| 2026-12-01 | Mermaid 只在 Markdown fenced block 中渲染，SVG 必须二次清洗 | 图表是消息内容而非任意 HTML；禁止脚本、外链和 foreignObject |
+| 2026-12-01 | LaTeX 使用 `remark-math-sanitizer`，不自写分隔符转换 | 现成包覆盖 `\(...\)`、`\[...\]`、裸 `\begin`、货币与 `%` 等 LLM 常见问题，并避免把 `\\[4pt]` 当成 `$$` |
+| 2026-12-01 | 产品方向改为 Pi 官方能力的桌面客户端，内置 runtime 只由开发者更新 | 用户明确否决继续扩展自创编排 / 技能体系，也否决用户自行更新内核 |
+| 2026-12-01 | 删除自建角色 Skill 分配和内置 Skill 分发，保留只读 Skills 页 | Skill 发现和加载属于 Pi core；客户端展示当前 Session 实际发现的 Skill，不另造角色分配语义 |
+| 2026-12-01 | 不把 Pi TUI 的 `!` / `!!` 或已有 GUI 对应的 slash command 搬进聊天输入框 | 图形客户端应按用户任务提供终端、设置和会话操作，而不是复刻终端语法 |
 ## 待用户确认
 
-- Pi Packages、package 资源和 runtime 更新待用户验收；批次 63-71 和支线 74 已推送到 `origin/main`。
+- Pi 1.1.0 runtime、客户端 durationMs / 高级 defaultTools 适配和 README 已提交并推送；`origin/main` 为 `ac8ad3a9d`。
 - 支线 74 工作区文档预览已推送 `48247a85a`；用户已确认 docx/xlsx/pptx/pdf 预览、去阴影、窄面板适配和激活标签持久化可用。
 - 批次 72 特殊模型只读目录已提交 `317087bec`；不要恢复 provider extension 或给 `models.json` 添加假 image / classifier 类型。
 - 批次 75 Provider `!command` Key 已提交 `29b6673c7`；Pi core 仍负责执行命令和解析 stdout，客户端不执行命令。
-- 下一步更新内置 runtime 到 Pi 1.1.0，完成 runtime smoke test 后再恢复阶段 5 完整回归和收尾。
+- 批次 77 已提交。用户已确认：打开侧栏不再自动出现 Temp 标签或目录报错；定位按钮能打开项目根；输入 URL 发送前变蓝；Mermaid 和 LaTeX 在消息正文正常显示。
+- Session 已统一使用 Pi 原生目录。真实 Electron 验证 `E:\去哪儿` 和 `E:\testPICODE` 的历史 Session 可迁移、展示并加载对话。
+- `pisvg/`、`pisvg-animations/` 仍是未跟踪目录，按用户要求暂不处理。
 - 批次 73 消息页 T1-T14/T16 已提交 `5097f0666`；T15 长会话窗口化继续搁置。

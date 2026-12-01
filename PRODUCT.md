@@ -48,10 +48,13 @@ CodePIddy 是一个基于 Pi 的桌面编码工作台：管理项目、工作项
 
 CodePIddy 保留客户端自己的编排、配置、展示和产品层能力，但不复制 Pi core 已经公开的运行时能力。
 
-- 客户端负责：项目 / Agent 编排、GUI、设置、文件工作台、终端、会话展示、诊断、分享入口和统一的本地配置。
+- 客户端负责：项目 / Agent 工作流、GUI、设置、文件工作台、终端、会话展示、诊断、分享入口和统一的本地配置。
 - Pi core 负责：Agent loop、工具注册、MCP / Codemode / Tool Search、模型运行时、认证、trust、packages、compaction、cache warming、retry 和 session 存储。
 - 客户端增强只能通过 Pi 扩展点或 Pi 导出的 SDK / CLI / RPC 接入；core 没有公开入口时，不搬 core 内部实现。
-- `review` 变更 diff、`retry` 网关并发兜底、`cache-warming` 状态桥、自研 Skills、角色提示词和角色 Skill 分配是保留的客户端扩展。
+- Skill 只使用 Pi 原生发现和加载规则；客户端可以展示当前 Session 实际发现的 Skill，但不分发固定 Skill，也不维护按 Agent 角色分配的私有系统。
+- Pi TUI 的输入语法不是 GUI 规格。`!` / `!!`、`/login` 等终端快捷方式不要求原样复刻；已有 GUI 动作的，不再重复塞进聊天斜杠菜单。
+- 内置 Pi runtime 由开发者更新、验证并随客户端发布，用户不能在客户端里自行安装、替换或回退内核。
+- `review` 变更 diff、`retry` 网关并发兜底、`cache-warming` 状态桥和角色提示词是保留的客户端展示 / 扩展胶水。
 - 不再维护自研 permission 系统、Tavily 专用 `web_search` MCP 或未加载的 provider / role-guard 扩展。
 
 ## Accessibility & Inclusion
