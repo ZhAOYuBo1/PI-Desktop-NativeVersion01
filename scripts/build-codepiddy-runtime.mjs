@@ -56,11 +56,6 @@ await Promise.all([
 
 await Promise.all([
 	cp(
-		path.join(repositoryRoot, "packages", "codepiddy-agent-skills"),
-		path.join(outputRoot, "skills"),
-		{ recursive: true },
-	),
-	cp(
 		path.join(repositoryRoot, "packages", "codepiddy-desktop", "scripts", "pi-auth-helper.mjs"),
 		path.join(outputRoot, "extensions", "pi-auth-helper.mjs"),
 	),

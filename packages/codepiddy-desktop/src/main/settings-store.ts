@@ -3,7 +3,6 @@ import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import type {
-	AgentRole,
 	BranchSummarySettings,
 	CacheWarmingMode,
 	CacheWarmingSettings,
@@ -35,21 +34,15 @@ import type {
 	ProviderPromptCache,
 	ProviderSummary,
 	ProviderThinkingLevelMap,
-	RoleSkillAssignments,
-	SetRoleSkillAssignmentsInput,
 	SettingsStatus,
 	ToolSettings,
 } from "@codepiddy/shared";
 import { safeStorage } from "electron";
-import { DEFAULT_ROLE_SKILL_ASSIGNMENTS } from "./skill-catalog.ts";
 
 interface StoredSecrets {
 	providerApiKeys?: Record<string, string>;
 	mcpOAuthClientSecrets?: Record<string, string>;
 }
-
-const agentRoles: AgentRole[] = ["requirement-analysis", "coding", "bug-fix", "review"];
-const ROLE_SKILLS_SCHEMA_VERSION = 2;
 
 /**
  * 写进 Pi 原生 settings.json 的重试默认值。
@@ -801,35 +794,8 @@ export function resolvePiAgentDir(): string {
 	return configured ? path.resolve(configured) : path.join(homedir(), ".pi", "agent");
 }
 
-function normalizeRoleSkillAssignments(value: unknown): RoleSkillAssignments {
-	const record =
-		typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-	return Object.fromEntries(
-		agentRoles.map((role) => {
-			const roleValue = record[role];
-			return [
-				role,
-				Array.isArray(roleValue)
-					? [
-							...new Set(
-								roleValue.filter((item): item is string => typeof item === "string" && item.trim().length > 0),
-							),
-						]
-					: [...DEFAULT_ROLE_SKILL_ASSIGNMENTS[role]],
-			];
-		}),
-	) as RoleSkillAssignments;
-}
-
-function addNewBuiltinDefaults(assignments: RoleSkillAssignments): RoleSkillAssignments {
-	return Object.fromEntries(
-		agentRoles.map((role) => [role, [...new Set([...assignments[role], ...DEFAULT_ROLE_SKILL_ASSIGNMENTS[role]])]]),
-	) as RoleSkillAssignments;
-}
-
 export class AppSettingsStore {
 	private readonly secretsPath: string;
-	private readonly roleSkillsPath: string;
 	private readonly shellPathFile: string;
 	private readonly shareSettingsPath: string;
 	private readonly piSettingsPath: string;
@@ -839,7 +805,6 @@ export class AppSettingsStore {
 	constructor(userDataPath: string) {
 		const settingsDirectory = path.join(userDataPath, "settings");
 		this.secretsPath = path.join(settingsDirectory, "secrets.json");
-		this.roleSkillsPath = path.join(settingsDirectory, "role-skills.json");
 		this.shellPathFile = path.join(settingsDirectory, "shell.json");
 		this.shareSettingsPath = path.join(settingsDirectory, "share.json");
 		this.piSettingsPath = path.join(resolvePiAgentDir(), "settings.json");
@@ -1293,43 +1258,6 @@ export class AppSettingsStore {
 	private encrypt(value: string): string {
 		if (!safeStorage.isEncryptionAvailable()) throw new Error("当前系统无法使用 Electron safeStorage");
 		return safeStorage.encryptString(value).toString("base64");
-	}
-
-	async getRoleSkillAssignments(): Promise<RoleSkillAssignments> {
-		try {
-			const parsed = JSON.parse(await readFile(this.roleSkillsPath, "utf8")) as unknown;
-			if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-				return structuredClone(DEFAULT_ROLE_SKILL_ASSIGNMENTS);
-			}
-			const record = parsed as Record<string, unknown>;
-			if (record.schemaVersion === ROLE_SKILLS_SCHEMA_VERSION) {
-				return normalizeRoleSkillAssignments(record.assignments);
-			}
-			const migrated = addNewBuiltinDefaults(normalizeRoleSkillAssignments(record));
-			await this.writeRoleSkillAssignments(migrated);
-			return migrated;
-		} catch (error) {
-			if (isNotFound(error)) return structuredClone(DEFAULT_ROLE_SKILL_ASSIGNMENTS);
-			throw error;
-		}
-	}
-
-	private async writeRoleSkillAssignments(assignments: RoleSkillAssignments): Promise<void> {
-		await mkdir(path.dirname(this.roleSkillsPath), { recursive: true });
-		await writeFile(
-			this.roleSkillsPath,
-			`${JSON.stringify({ schemaVersion: ROLE_SKILLS_SCHEMA_VERSION, assignments }, null, 2)}\n`,
-			"utf8",
-		);
-	}
-
-	async setRoleSkillAssignments(input: SetRoleSkillAssignmentsInput): Promise<RoleSkillAssignments> {
-		const assignments = await this.getRoleSkillAssignments();
-		assignments[input.role] = [
-			...new Set(input.skillIds.map((skillId) => skillId.trim()).filter((skillId) => skillId.length > 0)),
-		];
-		await this.writeRoleSkillAssignments(assignments);
-		return assignments;
 	}
 
 	private async readJsonRecord(filePath: string): Promise<Record<string, unknown>> {

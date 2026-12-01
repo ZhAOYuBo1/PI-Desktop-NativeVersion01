@@ -348,10 +348,7 @@ export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSet
 			<div className="settings-card-heading">
 				<div>
 					<h2>Pi Packages</h2>
-					<p>
-						管理 Pi 的扩展包来源、资源和版本。包可以包含 extensions、skills、prompts 和 themes； CodePIddy
-						当前隔离第三方 extension，避免和客户端权限扩展重复。
-					</p>
+					<p>管理 Pi 扩展包、资源与版本。</p>
 				</div>
 				<div className="skill-settings-actions">
 					<div className="settings-status">{packages.length} 个包</div>

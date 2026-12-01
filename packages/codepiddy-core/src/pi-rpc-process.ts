@@ -166,6 +166,13 @@ export class PiRpcProcess {
 			description: string;
 			argumentHint?: string;
 			source: "builtin" | "extension" | "prompt" | "skill";
+			sourceInfo?: {
+				path: string;
+				source: string;
+				scope: "user" | "project" | "temporary";
+				origin: "package" | "top-level";
+				baseDir?: string;
+			};
 		}>
 	> {
 		const response = await this.send({ type: "get_commands" });
@@ -179,12 +186,40 @@ export class PiRpcProcess {
 			if (typeof record.name !== "string") return [];
 			const source = record.source;
 			if (source !== "builtin" && source !== "extension" && source !== "prompt" && source !== "skill") return [];
+			const rawSourceInfo = record.sourceInfo;
+			const sourceInfoRecord =
+				typeof rawSourceInfo === "object" && rawSourceInfo !== null && !Array.isArray(rawSourceInfo)
+					? (rawSourceInfo as Record<string, unknown>)
+					: null;
+			const sourceInfoScope = sourceInfoRecord?.scope;
+			const sourceInfoOrigin = sourceInfoRecord?.origin;
+			const sourceInfoScopeValue: "user" | "project" | "temporary" | null =
+				sourceInfoScope === "user" || sourceInfoScope === "project" || sourceInfoScope === "temporary"
+					? sourceInfoScope
+					: null;
+			const sourceInfoOriginValue: "package" | "top-level" | null =
+				sourceInfoOrigin === "package" || sourceInfoOrigin === "top-level" ? sourceInfoOrigin : null;
+			const sourceInfo =
+				sourceInfoRecord &&
+				typeof sourceInfoRecord.path === "string" &&
+				typeof sourceInfoRecord.source === "string" &&
+				sourceInfoScopeValue &&
+				sourceInfoOriginValue
+					? {
+							path: sourceInfoRecord.path,
+							source: sourceInfoRecord.source,
+							scope: sourceInfoScopeValue,
+							origin: sourceInfoOriginValue,
+							...(typeof sourceInfoRecord.baseDir === "string" ? { baseDir: sourceInfoRecord.baseDir } : {}),
+						}
+					: undefined;
 			return [
 				{
 					name: record.name,
 					description: typeof record.description === "string" ? record.description : "",
 					...(typeof record.argumentHint === "string" ? { argumentHint: record.argumentHint } : {}),
 					source,
+					...(sourceInfo ? { sourceInfo } : {}),
 				},
 			];
 		});

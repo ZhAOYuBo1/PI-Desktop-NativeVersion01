@@ -15,15 +15,9 @@ afterEach(async () => {
 });
 
 const piRuntime: PiRuntimeStatus = {
-	bundledVersion: "1.0.1",
-	currentVersion: "1.0.1",
-	rollbackVersion: null,
-	runningVersion: "1.0.1",
-	latestVersion: null,
-	updateAvailable: false,
-	restartRequired: false,
-	npmAvailable: true,
-	warning: null,
+	bundledVersion: "1.1.0",
+	runningVersion: "1.1.0",
+	managedBy: "developer",
 };
 
 describe("diagnostics", () => {
