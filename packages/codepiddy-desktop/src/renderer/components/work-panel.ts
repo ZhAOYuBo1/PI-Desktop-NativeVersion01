@@ -137,6 +137,26 @@ export function normalizePanelPath(path: string): string {
 }
 
 /**
+ * Convert a workspace file path to a project-relative path. Absolute paths outside
+ * the project, parent traversal and non-file roots are rejected.
+ */
+export function toProjectRelativePath(value: string, projectRoot: string): string | null {
+	const raw = value.trim().replace(/\\/g, "/");
+	const root = projectRoot.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+	if (!raw || !root) return null;
+	const lowerRaw = raw.toLowerCase();
+	const lowerRoot = root.toLowerCase();
+	let relative = raw;
+	if (lowerRaw === lowerRoot) return null;
+	if (lowerRaw.startsWith(`${lowerRoot}/`)) relative = raw.slice(root.length + 1);
+	else if (/^[A-Za-z]:\//.test(raw) || raw.startsWith("/")) return null;
+	relative = relative.replace(/^\.\/+/, "").replace(/^\/+/, "");
+	const parts = relative.split("/").filter((part) => part && part !== ".");
+	if (parts.length === 0 || parts.some((part) => part === "..")) return null;
+	return parts.join("/");
+}
+
+/**
  * 严格判断一段文本是不是 unified diff。
  *
  * 不能用“有行以 + 或 - 开头”这种弱判断：write 的正文可能是 Markdown 列表、

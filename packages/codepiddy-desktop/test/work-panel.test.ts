@@ -3,6 +3,7 @@ import {
 	inferPanelPathFromText,
 	isUnifiedDiffText,
 	panelDiffLines,
+	toProjectRelativePath,
 	type WorkPanelEntry,
 } from "../src/renderer/components/work-panel.ts";
 
@@ -57,5 +58,22 @@ describe("panelDiffLines", () => {
 		expect(inferPanelPathFromText("--- /dev/null\n+++ C:\\testPICODE\\a.txt\n@@ -0,0 +1 @@\n+# 金缕衣\n")).toBe(
 			"C:/testPICODE/a.txt",
 		);
+	});
+});
+
+describe("toProjectRelativePath", () => {
+	it("converts project absolute paths and keeps project-relative paths", () => {
+		expect(toProjectRelativePath("E:\\testPICODE\\src\\a.ts", "E:\\testPICODE")).toBe("src/a.ts");
+		expect(toProjectRelativePath("./src/a.ts", "E:\\testPICODE")).toBe("src/a.ts");
+	});
+
+	it("rejects paths outside the project and parent traversal", () => {
+		expect(
+			toProjectRelativePath("C:\\Users\\zhaoy\\AppData\\Local\\Temp\\make_tiku_docx.py", "E:\\testPICODE"),
+		).toBeNull();
+		expect(toProjectRelativePath("C:\\", "E:\\testPICODE")).toBeNull();
+		expect(toProjectRelativePath("", "E:\\testPICODE")).toBeNull();
+		expect(toProjectRelativePath("../outside.txt", "E:\\testPICODE")).toBeNull();
+		expect(toProjectRelativePath("/tmp/outside.txt", "E:\\testPICODE")).toBeNull();
 	});
 });

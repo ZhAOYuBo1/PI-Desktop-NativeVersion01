@@ -22,6 +22,7 @@ import {
 	panelDiffLines,
 	projectToolToPanel,
 	summarizePanelDiff,
+	toProjectRelativePath,
 	type WorkPanelEntry,
 } from "./work-panel.ts";
 
@@ -426,10 +427,11 @@ export const WorkPanel = memo(function WorkPanel({
 			const item = toolItems[index]!;
 			if (item.status !== "completed" || item.isError) continue;
 			const path = extractPanelPath(item.name, item.args);
-			if (path) return path;
+			const relativePath = path ? toProjectRelativePath(path, projectRoot) : null;
+			if (relativePath) return relativePath;
 		}
 		return null;
-	}, [toolItems]);
+	}, [projectRoot, toolItems]);
 
 	const startResize = useCallback(
 		(event: ReactMouseEvent) => {

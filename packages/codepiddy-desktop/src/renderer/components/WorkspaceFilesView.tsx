@@ -37,6 +37,7 @@ import { PanelIconButton } from "./panel-icon-button.tsx";
 import { PanelResizeHandle } from "./panel-resize-handle.tsx";
 import { showSettingsToast } from "./settings-toast-store.ts";
 import { StateBlock } from "./state-block.tsx";
+import { toProjectRelativePath } from "./work-panel.ts";
 import { type DocumentPreviewKind, WorkspaceDocumentPreview } from "./workspace-document-preview.tsx";
 
 const FILE_REFRESH_MS = 2500;
@@ -169,7 +170,16 @@ function loadStoredTabs(projectRoot: string): string[] {
 	try {
 		const raw = window.localStorage.getItem(storageKey(projectRoot, "tabs"));
 		const parsed: unknown = raw ? JSON.parse(raw) : [];
-		return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : [];
+		if (!Array.isArray(parsed)) return [];
+		return [
+			...new Set(
+				parsed.flatMap((value) => {
+					if (typeof value !== "string") return [];
+					const relative = toProjectRelativePath(value, projectRoot);
+					return relative ? [relative] : [];
+				}),
+			),
+		];
 	} catch {
 		return [];
 	}
@@ -179,7 +189,14 @@ function loadStoredExpanded(projectRoot: string): Set<string> {
 	try {
 		const raw = window.localStorage.getItem(storageKey(projectRoot, "expanded"));
 		const parsed: unknown = raw ? JSON.parse(raw) : [];
-		return new Set(Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : []);
+		if (!Array.isArray(parsed)) return new Set();
+		return new Set(
+			parsed.flatMap((value) => {
+				if (typeof value !== "string") return [];
+				const relative = toProjectRelativePath(value, projectRoot);
+				return relative ? [relative] : [];
+			}),
+		);
 	} catch {
 		return new Set();
 	}
@@ -188,7 +205,7 @@ function loadStoredExpanded(projectRoot: string): Set<string> {
 function loadStoredActivePath(projectRoot: string): string | null {
 	try {
 		const raw = window.localStorage.getItem(storageKey(projectRoot, "active"));
-		return raw ? raw : null;
+		return raw ? toProjectRelativePath(raw, projectRoot) : null;
 	} catch {
 		return null;
 	}
@@ -492,7 +509,9 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 	}, [expanded, projectRoot]);
 
 	const loadDir = useCallback(
-		async (relative: string, force = false) => {
+		async (requestedRelative: string, force = false) => {
+			const relative = requestedRelative === "" ? "" : toProjectRelativePath(requestedRelative, projectRoot);
+			if (relative === null) return;
 			if (!force && loadedDirsRef.current.has(relative)) return;
 			if (!("codepiddy" in window)) {
 				setDirs((current) => ({ ...current, [relative]: { entries: [], error: "演示模式没有文件接口" } }));
@@ -521,7 +540,9 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 	);
 
 	const loadFile = useCallback(
-		async (path: string, force = false) => {
+		async (requestedPath: string, force = false) => {
+			const path = toProjectRelativePath(requestedPath, projectRoot);
+			if (!path) return;
 			const existing = filesRef.current[path];
 			if (existing?.status === "loading" && !force) return;
 			if (existing?.status === "ready" && !force) return;
@@ -599,13 +620,14 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 
 	const openTab = useCallback(
 		(path: string) => {
-			const normalized = normalizePath(path);
+			const normalized = toProjectRelativePath(path, projectRoot);
+			if (!normalized) return;
 			expandAncestors(normalized);
 			setTabs((current) => (current.includes(normalized) ? current : [...current, normalized]));
 			setActivePath(normalized);
 			void loadFile(normalized);
 		},
-		[expandAncestors, loadFile],
+		[expandAncestors, loadFile, projectRoot],
 	);
 
 	useEffect(() => {
