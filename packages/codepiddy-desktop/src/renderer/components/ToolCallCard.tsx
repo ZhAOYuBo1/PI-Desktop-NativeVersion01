@@ -60,10 +60,17 @@ export function ToolCallOutput({ item, showAll }: { item: ToolCallCardItem; show
 	return <pre className={terminal ? "terminal-output" : ""}>{text}</pre>;
 }
 
-export const ToolCallCard = memo(function ToolCallCard({ item }: { item: ToolCallCardItem }) {
+export const ToolCallCard = memo(function ToolCallCard({
+	item,
+	revealSearchMatch = false,
+}: {
+	item: ToolCallCardItem;
+	/** 当前搜索命中此工具卡时强制展开，避免参数或结果里的命中文本不可见。 */
+	revealSearchMatch?: boolean;
+}) {
 	const [pin, setPin] = useState<ToolPinMode>("auto");
 	const [showAll, setShowAll] = useState(false);
-	const expanded = resolveToolExpanded(pin, item.status);
+	const expanded = revealSearchMatch || resolveToolExpanded(pin, item.status);
 	const friendlyText = item.text;
 	const truncated = friendlyText.length > OUTPUT_PREVIEW_LIMIT;
 	const failureKind = item.isError ? classifyToolFailure(friendlyText) : null;
@@ -82,7 +89,12 @@ export const ToolCallCard = memo(function ToolCallCard({ item }: { item: ToolCal
 	return (
 		<div className={`tool-block ${item.isError ? "error" : ""}`}>
 			{duration ? <span className="tool-elapsed">用时 {duration}</span> : null}
-			<button className="tool-summary" type="button" onClick={() => setPin(toggleToolPin(expanded))}>
+			<button
+				className="tool-summary"
+				type="button"
+				aria-expanded={expanded}
+				onClick={() => setPin(toggleToolPin(expanded))}
+			>
 				<strong className="tool-title">
 					<ToolIcon name={toolIconForTool(item.name)} size={14} />
 					<span className="tool-action">{action ? toolActionLabel(action) : toolDisplayName(item.name)}</span>
