@@ -1,0 +1,91 @@
+import { rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
+
+const args = process.argv.slice(2);
+console.log = (...values) => console.error(...values);
+console.info = (...values) => console.error(...values);
+console.debug = (...values) => console.error(...values);
+
+function argument(name) {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : undefined;
+}
+
+const packageDir = argument("--package-dir");
+const agentDir = argument("--agent-dir");
+const projectRoot = argument("--project-root");
+const action = argument("--action");
+const sessionPath = argument("--session-path");
+const name = argument("--name");
+if (!packageDir || !agentDir || !projectRoot || !action) {
+  console.error("pi-session-helper requires --package-dir, --agent-dir, --project-root and --action");
+  process.exit(2);
+}
+
+const packageRoot = path.isAbsolute(packageDir) ? packageDir : path.resolve(process.cwd(), packageDir);
+const require = createRequire(import.meta.url);
+const { SessionManager } = require(path.join(packageRoot, "dist", "bundle", "index.js"));
+
+function output(value) {
+  process.stdout.write(JSON.stringify(value) + "\n");
+}
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function summary(info) {
+  return {
+    sessionId: info.id,
+    name: typeof info.name === "string" && info.name.trim() ? info.name.trim() : null,
+    path: info.path,
+    cwd: info.cwd || projectRoot,
+    preview: info.firstMessage || "",
+    messageCount: info.messageCount,
+    createdAt: info.created instanceof Date ? info.created.toISOString() : new Date(info.created).toISOString(),
+    updatedAt: info.modified instanceof Date ? info.modified.toISOString() : new Date(info.modified).toISOString(),
+  };
+}
+
+async function listSessions() {
+  const infos = await SessionManager.list(projectRoot);
+  return infos.map(summary).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+}
+
+async function main() {
+  if (action === "list") {
+    output({ type: "sessions", sessions: await listSessions() });
+    return;
+  }
+  if (action === "create") {
+    const manager = SessionManager.create(projectRoot);
+    const filePath = manager.getSessionFile();
+    const infos = await SessionManager.list(projectRoot);
+    const info = infos.find((entry) => entry.path === filePath) ?? infos[0] ?? null;
+    output({ type: "created", session: info ? summary(info) : null });
+    return;
+  }
+  if (action === "rename") {
+    if (!sessionPath || !name) throw new Error("rename requires --session-path and --name");
+    const manager = SessionManager.open(sessionPath);
+    manager.appendSessionInfo(name.trim());
+    output({ type: "renamed", sessions: await listSessions() });
+    return;
+  }
+  if (action === "delete") {
+    if (!sessionPath) throw new Error("delete requires --session-path");
+    const resolvedSessionPath = path.resolve(sessionPath);
+    const infos = await SessionManager.list(projectRoot);
+    if (!infos.some((info) => path.resolve(info.path) === resolvedSessionPath)) throw new Error("Session path is not a Pi session for this project");
+    await rm(resolvedSessionPath, { force: false });
+    output({ type: "deleted", sessions: await listSessions() });
+    return;
+  }
+  throw new Error("Unknown action: " + action);
+}
+
+main().catch((error) => {
+  output({ type: "error", error: errorMessage(error) });
+  process.exit(1);
+});

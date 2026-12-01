@@ -12,7 +12,9 @@ import type {
 	CodePIddyClientApi,
 	ContextCompactionSettings,
 	CreateAgentInput,
+	CreatePiSessionInput,
 	CreateWorkItemInput,
+	DeletePiSessionInput,
 	DiagnosticsExportInput,
 	DiagnosticsExportResult,
 	DiagnosticsInfo,
@@ -20,6 +22,7 @@ import type {
 	ForkAgentSessionInput,
 	InvokeAgentBuiltinCommandInput,
 	ListPiResourcesInput,
+	ListPiSessionsInput,
 	ListProjectSessionsInput,
 	LlamaCppActionEvent,
 	McpActionInput,
@@ -31,11 +34,13 @@ import type {
 	PiPackageListResult,
 	PiPackageUpdateSummary,
 	PiResourceSnapshot,
+	PiSessionSummary,
 	ProjectSessionSummary,
 	PromptTemplateInput,
 	PromptTemplateLocator,
 	PromptTemplateSummary,
 	ProviderInput,
+	RenamePiSessionInput,
 	RenameWorkItemInput,
 	ResetAgentInput,
 	RunLlamaCppActionInput,
@@ -49,6 +54,7 @@ import type {
 	ShareAgentSessionResult,
 	ShareSettingsStatus,
 	SwitchAgentSessionInput,
+	SwitchPiSessionInput,
 	TerminalClientEvent,
 	TerminalResizeInput,
 	TerminalStartInput,
@@ -100,6 +106,12 @@ const channels = {
 	listPiResources: "codepiddy:pi:resources:list",
 	setPiModelScope: "codepiddy:pi:model-scope:set",
 	listProjectSessions: "codepiddy:project:sessions:list",
+	listPiSessions: "codepiddy:pi:sessions:list",
+	createPiSession: "codepiddy:pi:sessions:create",
+	renamePiSession: "codepiddy:pi:sessions:rename",
+	deletePiSession: "codepiddy:pi:sessions:delete",
+	switchPiSession: "codepiddy:pi:sessions:switch",
+	ensureProjectAgent: "codepiddy:project:agent:ensure",
 	getProjectWriteLeaseStatus: "codepiddy:write-lease:get",
 	clearStaleProjectWriteLease: "codepiddy:write-lease:clear-stale",
 	setAgentModel: "codepiddy:agent:model:set",
@@ -220,6 +232,18 @@ const api: CodePIddyClientApi = {
 		ipcRenderer.invoke(channels.setPiModelScope, input),
 	listProjectSessions: (input: ListProjectSessionsInput): Promise<ProjectSessionSummary[]> =>
 		ipcRenderer.invoke(channels.listProjectSessions, input),
+	listPiSessions: (input: ListPiSessionsInput): Promise<PiSessionSummary[]> =>
+		ipcRenderer.invoke(channels.listPiSessions, input),
+	createPiSession: (input: CreatePiSessionInput): Promise<PiSessionSummary | null> =>
+		ipcRenderer.invoke(channels.createPiSession, input),
+	renamePiSession: (input: RenamePiSessionInput): Promise<PiSessionSummary[]> =>
+		ipcRenderer.invoke(channels.renamePiSession, input),
+	deletePiSession: (input: DeletePiSessionInput): Promise<PiSessionSummary[]> =>
+		ipcRenderer.invoke(channels.deletePiSession, input),
+	switchPiSession: (input: SwitchPiSessionInput): Promise<PiSessionSummary[]> =>
+		ipcRenderer.invoke(channels.switchPiSession, input),
+	ensureProjectAgent: (projectRoot: string): Promise<AgentInstanceLocator> =>
+		ipcRenderer.invoke(channels.ensureProjectAgent, projectRoot),
 	listAgentSkills: (input: AgentInstanceLocator): Promise<AgentSkillSummary[]> =>
 		ipcRenderer.invoke(channels.settingsListSkills, input),
 	openUserSkillsFolder: () => ipcRenderer.invoke(channels.settingsOpenUserSkills),

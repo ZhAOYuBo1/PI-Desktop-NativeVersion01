@@ -20,7 +20,7 @@ import type {
 	LaneKind,
 	PendingExtensionUiRequest,
 	PiRuntimeStatus,
-	ProjectSessionSummary,
+	PiSessionSummary,
 	ProjectSummary,
 	ProjectTrustStatus,
 	ProjectUiState,
@@ -72,7 +72,7 @@ import { ShareSettings } from "./components/ShareSettings.tsx";
 import { SlashCommandMenu } from "./components/SlashCommandMenu.tsx";
 import { StreamStats } from "./components/StreamStats.tsx";
 import { SelectMenu } from "./components/select-menu.tsx";
-import { demoProjectSessions, type ProjectSessionRow } from "./components/session-sidebar.ts";
+import { demoPiSessions, type PiSessionRow, sessionDisplayName } from "./components/session-sidebar.ts";
 import { SettingsCheckbox } from "./components/settings-checkbox.tsx";
 import { SettingsToastHost } from "./components/settings-toast-host.tsx";
 import { showSettingsToast } from "./components/settings-toast-store.ts";
@@ -177,18 +177,6 @@ function workspacePathsFromDrag(dataTransfer: DataTransfer): string[] {
 	}
 }
 
-interface WorkItemDialogState {
-	lane: LaneKind;
-	title: string;
-	description: string;
-}
-
-interface RenameDialogState {
-	lane: LaneKind;
-	item: WorkItemSummary;
-	title: string;
-}
-
 interface SessionRenameDialogState {
 	locator: AgentInstanceLocator;
 	displayName: string;
@@ -199,11 +187,6 @@ interface SessionDeleteDialogState {
 	locator: AgentInstanceLocator;
 	sessionId: string;
 	name: string;
-}
-
-interface DeleteDialogState {
-	lane: LaneKind;
-	item: WorkItemSummary;
 }
 
 interface ResetAgentDialogState {
@@ -377,7 +360,7 @@ interface AgentActivity {
 	queued: number;
 }
 
-const statusLabels: Record<AgentSlotSummary["status"], string> = {
+const _statusLabels: Record<AgentSlotSummary["status"], string> = {
 	"not-created": "创建",
 	idle: "空闲",
 	running: "运行中",
@@ -2409,19 +2392,18 @@ const TranscriptPane = memo(function TranscriptPane({
 export function App() {
 	const [project, setProject] = useState<ProjectSummary | null>(demoMode ? demoProject : null);
 	const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
-	const [projectSessions, setProjectSessions] = useState<ProjectSessionSummary[]>(
-		demoMode ? demoProjectSessions(demoProject) : [],
-	);
+	const [piSessions, setPiSessions] = useState<PiSessionSummary[]>(demoMode ? demoPiSessions() : []);
+	const [selectedPiSessionId, setSelectedPiSessionId] = useState<string | null>(null);
+	const [piSessionRenameTarget, setPiSessionRenameTarget] = useState<PiSessionRow | null>(null);
+	const [piSessionDeleteTarget, setPiSessionDeleteTarget] = useState<PiSessionRow | null>(null);
+	const [piSessionBusy, setPiSessionBusy] = useState(false);
 	const [selection, setSelection] = useState<Selection>(demoMode ? { type: "project" } : { type: "welcome" });
 	const [expanded, setExpanded] = useState<Set<string>>(
 		new Set(demoMode ? ["project:demo-project", "lane:requirements", "lane:bugs", "work-item:FEAT-001"] : []),
 	);
-	const [dialog, setDialog] = useState<WorkItemDialogState | null>(null);
 	const [sessionNotice, setSessionNotice] = useState<string | null>(null);
-	const [renameDialog, setRenameDialog] = useState<RenameDialogState | null>(null);
 	const [sessionRenameDialog, setSessionRenameDialog] = useState<SessionRenameDialogState | null>(null);
 	const [sessionDeleteDialog, setSessionDeleteDialog] = useState<SessionDeleteDialogState | null>(null);
-	const [deleteDialog, setDeleteDialog] = useState<DeleteDialogState | null>(null);
 	const [resetAgentDialog, setResetAgentDialog] = useState<ResetAgentDialogState | null>(null);
 	const [shellRestartDialog, setShellRestartDialog] = useState(false);
 	const [cacheWarmingSaving, setCacheWarmingSaving] = useState(false);
@@ -2799,43 +2781,25 @@ export function App() {
 		}
 	}, []);
 
-	const refreshProjectSessions = useCallback(async (): Promise<void> => {
+	const refreshPiSessions = useCallback(async (): Promise<void> => {
 		if (!project) {
-			setProjectSessions([]);
+			setPiSessions([]);
 			return;
 		}
 		if (demoMode || !("codepiddy" in window)) {
-			setProjectSessions(demoProjectSessions(project));
-			return;
-		}
-		const agents: AgentInstanceLocator[] = [];
-		for (const lane of project.lanes) {
-			for (const item of lane.workItems) {
-				for (const slot of item.agentSlots) {
-					if (!slot.currentInstanceId) continue;
-					agents.push({
-						agentInstanceId: slot.currentInstanceId,
-						projectId: project.id,
-						workItemId: item.id,
-						role: slot.role,
-					});
-				}
-			}
-		}
-		if (agents.length === 0) {
-			setProjectSessions([]);
+			setPiSessions(demoPiSessions());
 			return;
 		}
 		try {
-			setProjectSessions(await window.codepiddy.listProjectSessions({ projectId: project.id, agents }));
+			setPiSessions(await window.codepiddy.listPiSessions({ projectRoot: project.rootPath }));
 		} catch (caught) {
 			showSettingsToast(caught instanceof Error ? caught.message : "读取 Pi Sessions 失败", "error");
 		}
 	}, [project]);
 
 	useEffect(() => {
-		void refreshProjectSessions();
-	}, [refreshProjectSessions]);
+		void refreshPiSessions();
+	}, [refreshPiSessions]);
 
 	const activeAgentIdRef = useRef<string | null>(null);
 	activeAgentIdRef.current = activeAgentId;
@@ -4261,114 +4225,6 @@ export function App() {
 		});
 	}
 
-	async function createWorkItem(): Promise<void> {
-		if (!project || !dialog) return;
-		setBusy(true);
-		setError(null);
-		try {
-			const nextProject = await window.codepiddy.createWorkItem({
-				projectRoot: project.rootPath,
-				lane: dialog.lane,
-				title: dialog.title,
-				description: dialog.description,
-			});
-			const created = nextProject.lanes.find((lane) => lane.kind === dialog.lane)?.workItems[0];
-			setProject(nextProject);
-			setDialog(null);
-			if (created) {
-				setExpanded((current) => new Set([...current, `lane:${dialog.lane}`, `work-item:${created.id}`]));
-				setSelection({ type: "work-item", lane: dialog.lane, workItemId: created.id });
-			}
-		} catch (caught) {
-			setError(caught instanceof Error ? caught.message : "创建工作项失败");
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	async function archiveWorkItem(lane: LaneKind, item: WorkItemSummary): Promise<void> {
-		if (!project) return;
-		setBusy(true);
-		try {
-			const nextProject = await window.codepiddy.archiveWorkItem({
-				projectRoot: project.rootPath,
-				lane,
-				workItemId: item.id,
-			});
-			setProject(nextProject);
-			setSelection({ type: "lane", lane });
-			showSettingsToast(`“${item.title}”已归档`, "success", {
-				action: {
-					label: "撤销",
-					onClick: () => void restoreWorkItem(lane, item.id),
-				},
-			});
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	async function restoreWorkItem(lane: LaneKind, workItemId: string): Promise<void> {
-		if (!project) return;
-		setBusy(true);
-		setError(null);
-		try {
-			const nextProject = await window.codepiddy.restoreWorkItem({
-				projectRoot: project.rootPath,
-				lane,
-				workItemId,
-			});
-			setProject(nextProject);
-			setExpanded((current) => new Set([...current, `lane:${lane}`, `work-item:${workItemId}`]));
-			setSelection({ type: "work-item", lane, workItemId });
-		} catch (caught) {
-			setError(caught instanceof Error ? caught.message : "恢复工作项失败");
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	async function renameSelectedWorkItem(): Promise<void> {
-		if (!project || !renameDialog || !renameDialog.title.trim()) return;
-		setBusy(true);
-		setError(null);
-		try {
-			setProject(
-				await window.codepiddy.renameWorkItem({
-					projectRoot: project.rootPath,
-					lane: renameDialog.lane,
-					workItemId: renameDialog.item.id,
-					title: renameDialog.title,
-				}),
-			);
-			setRenameDialog(null);
-		} catch (caught) {
-			setError(caught instanceof Error ? caught.message : "重命名工作项失败");
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	async function permanentlyDeleteWorkItem(): Promise<void> {
-		if (!project || !deleteDialog) return;
-		setBusy(true);
-		setError(null);
-		try {
-			setProject(
-				await window.codepiddy.deleteWorkItem({
-					projectRoot: project.rootPath,
-					lane: deleteDialog.lane,
-					workItemId: deleteDialog.item.id,
-				}),
-			);
-			setDeleteDialog(null);
-		} catch (caught) {
-			setError(caught instanceof Error ? caught.message : "永久删除工作项失败");
-		} finally {
-			setBusy(false);
-		}
-	}
-
 	async function createAgent(slot: AgentSlotSummary): Promise<void> {
 		if (!project || !selectedWorkItem || !("codepiddy" in window)) return;
 		setBusy(true);
@@ -4740,71 +4596,104 @@ export function App() {
 		}
 	}
 
-	async function switchProjectSession(row: ProjectSessionRow): Promise<void> {
-		if (!project) return;
-		setSelection({ type: "agent", lane: row.lane, workItemId: row.workItemId, role: row.role });
-		if (demoMode || !("codepiddy" in window)) return;
-		const locator: AgentInstanceLocator = {
-			agentInstanceId: row.agentInstanceId,
-			projectId: project.id,
-			workItemId: row.workItemId,
-			role: row.role,
-		};
-		try {
-			const result = await window.codepiddy.switchAgentSession({ ...locator, sessionId: row.sessionId });
-			setAgentSessionSnapshots((current) => ({ ...current, [row.agentInstanceId]: result.snapshot }));
-			setDrafts((current) => ({ ...current, [row.agentInstanceId]: "" }));
-			setSessionPanel((current) =>
-				current && current.agentInstanceId === row.agentInstanceId
-					? { ...current, snapshot: result.snapshot, sessions: result.sessions }
-					: current,
-			);
-			await refreshProjectSessions();
-		} catch (caught) {
-			showSettingsToast(caught instanceof Error ? caught.message : "切换会话失败", "error");
-		}
-	}
-
-	function openNewProjectSession(): void {
-		if (!project) return;
-		for (const lane of project.lanes) {
-			for (const item of lane.workItems) {
-				for (const slot of item.agentSlots) {
-					if (!slot.currentInstanceId) continue;
-					setSelection({ type: "agent", lane: lane.kind, workItemId: item.id, role: slot.role });
-					void openSessionPanel(slot, item);
-					return;
+	async function ensureAgentSelection(): Promise<AgentInstanceLocator | null> {
+		if (!project) return null;
+		if (demoMode || !("codepiddy" in window)) {
+			for (const lane of project.lanes) {
+				for (const item of lane.workItems) {
+					for (const slot of item.agentSlots) {
+						if (!slot.currentInstanceId) continue;
+						setSelection({ type: "agent", lane: lane.kind, workItemId: item.id, role: slot.role });
+						return {
+							agentInstanceId: slot.currentInstanceId,
+							projectId: project.id,
+							workItemId: item.id,
+							role: slot.role,
+						};
+					}
 				}
 			}
+			return null;
+		}
+		const locator = await window.codepiddy.ensureProjectAgent(project.rootPath);
+		setSelection({ type: "agent", lane: "requirements", workItemId: locator.workItemId, role: locator.role });
+		return locator;
+	}
+
+	async function selectPiSession(row: PiSessionRow): Promise<void> {
+		if (!project) return;
+		setSelectedPiSessionId(row.sessionId);
+		const locator = await ensureAgentSelection();
+		if (!locator || demoMode || !("codepiddy" in window)) return;
+		try {
+			await window.codepiddy.switchPiSession({
+				agent: locator,
+				projectRoot: project.rootPath,
+				sessionPath: row.path,
+			});
+			await refreshPiSessions();
+		} catch (caught) {
+			showSettingsToast(caught instanceof Error ? caught.message : "切换 Pi Session 失败", "error");
 		}
 	}
 
-	function renameProjectSession(row: ProjectSessionRow): void {
+	async function createPiSession(): Promise<void> {
 		if (!project) return;
-		setSessionRenameDialog({
-			locator: {
-				agentInstanceId: row.agentInstanceId,
-				projectId: project.id,
-				workItemId: row.workItemId,
-				role: row.role,
-			},
-			displayName: row.displayName,
-			name: row.name === "未命名会话" ? "" : row.name,
-		});
+		setPiSessionBusy(true);
+		try {
+			const locator = await ensureAgentSelection();
+			if (!locator || demoMode || !("codepiddy" in window)) return;
+			const created = await window.codepiddy.createPiSession({ projectRoot: project.rootPath });
+			await refreshPiSessions();
+			if (created) {
+				await selectPiSession({ ...created, name: sessionDisplayName(created.name), selected: true });
+			}
+		} catch (caught) {
+			showSettingsToast(caught instanceof Error ? caught.message : "新建 Pi Session 失败", "error");
+		} finally {
+			setPiSessionBusy(false);
+		}
 	}
 
-	function deleteProjectSession(row: ProjectSessionRow): void {
-		if (!project) return;
-		setSessionDeleteDialog({
-			locator: {
-				agentInstanceId: row.agentInstanceId,
-				projectId: project.id,
-				workItemId: row.workItemId,
-				role: row.role,
-			},
-			sessionId: row.sessionId,
-			name: row.name,
-		});
+	async function renamePiSession(): Promise<void> {
+		if (!project || !piSessionRenameTarget || !piSessionRenameTarget.name.trim()) return;
+		setPiSessionBusy(true);
+		try {
+			setPiSessions(
+				await window.codepiddy.renamePiSession({
+					projectRoot: project.rootPath,
+					sessionPath: piSessionRenameTarget.path,
+					name: piSessionRenameTarget.name.trim(),
+				}),
+			);
+			setPiSessionRenameTarget(null);
+		} catch (caught) {
+			showSettingsToast(caught instanceof Error ? caught.message : "重命名 Pi Session 失败", "error");
+		} finally {
+			setPiSessionBusy(false);
+		}
+	}
+
+	async function deletePiSession(): Promise<void> {
+		if (!project || !piSessionDeleteTarget) return;
+		setPiSessionBusy(true);
+		try {
+			const sessions = await window.codepiddy.deletePiSession({
+				projectRoot: project.rootPath,
+				sessionPath: piSessionDeleteTarget.path,
+			});
+			setPiSessions(sessions);
+			setPiSessionDeleteTarget(null);
+			if (selectedPiSessionId === piSessionDeleteTarget.sessionId) {
+				const next = sessions[0] ?? null;
+				setSelectedPiSessionId(next?.sessionId ?? null);
+				if (next) await selectPiSession({ ...next, name: sessionDisplayName(next.name), selected: true });
+			}
+		} catch (caught) {
+			showSettingsToast(caught instanceof Error ? caught.message : "删除 Pi Session 失败", "error");
+		} finally {
+			setPiSessionBusy(false);
+		}
 	}
 
 	async function openSessionStats(locator: AgentInstanceLocator, displayName: string): Promise<void> {
@@ -4974,7 +4863,7 @@ export function App() {
 			setAgentSessionSnapshots((current) => ({ ...current, [locator.agentInstanceId]: snapshot }));
 			setSessionRenameDialog(null);
 			setSessionNotice(`Session 已重命名为：${name}`);
-			await refreshProjectSessions();
+			await refreshPiSessions();
 		} catch (caught) {
 			setError(caught instanceof Error ? caught.message : "重命名会话失败");
 		} finally {
@@ -5277,7 +5166,7 @@ export function App() {
 			setDrafts((current) => ({ ...current, [agentInstanceId]: "" }));
 			setSessionCreateDraft(null);
 			setSessionPanel(null);
-			await refreshProjectSessions();
+			await refreshPiSessions();
 			if (setupErrors.length > 0) {
 				setError(`新会话已创建，但${setupErrors.join("；")}`);
 			} else {
@@ -5321,7 +5210,7 @@ export function App() {
 				current ? { ...current, snapshot: result.snapshot, sessions: result.sessions } : current,
 			);
 			setDrafts((current) => ({ ...current, [sessionPanel.agentInstanceId]: "" }));
-			await refreshProjectSessions();
+			await refreshPiSessions();
 		} catch (caught) {
 			setError(caught instanceof Error ? caught.message : "切换会话失败");
 		} finally {
@@ -5355,7 +5244,7 @@ export function App() {
 				current && current.agentInstanceId === dialog.locator.agentInstanceId ? { ...current, sessions } : current,
 			);
 			setSessionDeleteDialog(null);
-			await refreshProjectSessions();
+			await refreshPiSessions();
 		} catch (caught) {
 			setError(caught instanceof Error ? caught.message : "删除会话失败");
 		} finally {
@@ -5551,7 +5440,11 @@ export function App() {
 		const handleKeyDown = (event: KeyboardEvent): void => {
 			if (event.key !== "Escape" || event.defaultPrevented) return;
 			if (extensionDialog) return;
-			if (sessionRenameDialog) {
+			if (piSessionRenameTarget) {
+				setPiSessionRenameTarget(null);
+			} else if (piSessionDeleteTarget) {
+				setPiSessionDeleteTarget(null);
+			} else if (sessionRenameDialog) {
 				setSessionRenameDialog(null);
 			} else if (sessionStatsDialog) {
 				setSessionStatsDialog(null);
@@ -5565,11 +5458,8 @@ export function App() {
 			} else if (sessionDeleteDialog) setSessionDeleteDialog(null);
 			else if (sessionPanel) setSessionPanel(null);
 			else if (shellRestartDialog) setShellRestartDialog(false);
-			else if (deleteDialog) setDeleteDialog(null);
 			else if (resetAgentDialog) setResetAgentDialog(null);
-			else if (renameDialog) setRenameDialog(null);
 			else if (writeLeaseDialog) setWriteLeaseDialog(null);
-			else if (dialog) setDialog(null);
 			else if (selection.type === "agent" && selectedWorkItem) {
 				const slot = selectedWorkItem.agentSlots.find((candidate) => candidate.role === selection.role);
 				const agentId = slot?.currentInstanceId;
@@ -5587,12 +5477,11 @@ export function App() {
 		return () => window.removeEventListener("keydown", handleKeyDown);
 	}, [
 		agentActivities,
-		deleteDialog,
-		dialog,
 		extensionDialog,
 		modelPickerAgentId,
+		piSessionRenameTarget,
+		piSessionDeleteTarget,
 		projectTrustPromptOpen,
-		renameDialog,
 		resetAgentDialog,
 		selectedWorkItem,
 		selection,
@@ -6145,7 +6034,7 @@ export function App() {
 						<img src="./codepiddy-icon.png" alt="CodePIddy" />
 					</div>
 					<h1>打开一个项目开始工作</h1>
-					<p>一个便于管理、适合程序员的 Coding Agent。</p>
+					<p>Pi 原生 Session 桌面客户端。</p>
 					<button className="primary-button" type="button" onClick={() => void openProject()} disabled={busy}>
 						选择项目
 					</button>
@@ -6163,6 +6052,7 @@ export function App() {
 			const toolRecoveryOffer = agentId ? toolRecoveryOffers[agentId] : undefined;
 			const sessionSnapshot = agentId ? agentSessionSnapshots[agentId] : undefined;
 			const canAbort = Boolean(agentId && (activity || slot.status === "running" || slot.status === "waiting"));
+			const selectedPiSession = piSessions.find((session) => session.sessionId === selectedPiSessionId) ?? null;
 			const latestTurn = groupTranscriptIntoTurns(items).at(-1);
 			const latestTurnToolItems =
 				latestTurn?.entries
@@ -6172,10 +6062,8 @@ export function App() {
 				<div className="agent-pane">
 					<header className="content-header">
 						<div>
-							<strong>{slot.displayName}</strong>
-							<span>
-								{selectedWorkItem.id} · {selectedWorkItem.title} · {statusLabels[slot.status]}
-							</span>
+							<strong>{selectedPiSession ? sessionDisplayName(selectedPiSession.name) : "Pi Session"}</strong>
+							<span>{project.name}</span>
 						</div>
 						{agentId ? (
 							<div className="agent-header-actions">
@@ -6714,84 +6602,21 @@ export function App() {
 				</div>
 			);
 		}
-		if (selectedWorkItem) {
-			return (
-				<div className="work-item-empty">
-					<div className="work-item-heading">
-						<div>
-							<span>{selectedWorkItem.id}</span>
-							<h1>{selectedWorkItem.title}</h1>
-							<p>{selectedWorkItem.description || "暂无描述"}</p>
-						</div>
-						<div className="work-item-actions">
-							<button
-								className="secondary-button"
-								type="button"
-								onClick={() =>
-									void window.codepiddy.openWorkItemFolder({
-										projectRoot: project.rootPath,
-										lane: selectedWorkItem.lane,
-										workItemId: selectedWorkItem.id,
-									})
-								}
-							>
-								打开文件夹
-							</button>
-							<button
-								className="secondary-button"
-								type="button"
-								onClick={() => void archiveWorkItem(selectedWorkItem.lane, selectedWorkItem)}
-							>
-								归档
-							</button>
-						</div>
-					</div>
-					<div className="agent-choice-list">
-						{selectedWorkItem.agentSlots.map((slot) => (
-							<button
-								type="button"
-								key={slot.role}
-								onClick={() =>
-									setSelection({
-										type: "agent",
-										lane: selectedWorkItem.lane,
-										workItemId: selectedWorkItem.id,
-										role: slot.role,
-									})
-								}
-							>
-								<span>
-									<strong>{slot.displayName}</strong>
-									<small>{statusLabels[slot.status]}</small>
-								</span>
-								<span className={`agent-create status-${slot.status}`}>{statusLabels[slot.status]}</span>
-							</button>
-						))}
-					</div>
-				</div>
-			);
-		}
 		return (
 			<div className="empty-state">
 				<div className="state-mark state-mark-muted">
-					<AppIcon name="folder" size={18} />
+					<AppIcon name="message-question" size={18} />
 				</div>
 				<h1>{project.name}</h1>
-				<p>从左侧选择一个 Pi Session，或先建立一个工作入口。</p>
+				<p>从左侧选择一个 Pi Session，或新建一个会话。</p>
 				<div className="work-item-actions">
 					<button
 						className="primary-button"
 						type="button"
-						onClick={() => setDialog({ lane: "requirements", title: "", description: "" })}
+						disabled={piSessionBusy}
+						onClick={() => void createPiSession()}
 					>
-						新建需求
-					</button>
-					<button
-						className="secondary-button"
-						type="button"
-						onClick={() => setDialog({ lane: "bugs", title: "", description: "" })}
-					>
-						新建问题
+						新建会话
 					</button>
 				</div>
 			</div>
@@ -6906,14 +6731,13 @@ export function App() {
 						))}
 					{project ? (
 						<ProjectSessionSidebar
-							project={project}
-							sessions={projectSessions}
-							selectedAgentId={activeAgentId}
+							sessions={piSessions}
+							selectedSessionId={selectedPiSessionId}
 							searchQuery={searchQuery}
-							onSelect={(row) => void switchProjectSession(row)}
-							onNewSession={openNewProjectSession}
-							onRename={renameProjectSession}
-							onDelete={deleteProjectSession}
+							onSelect={(row) => void selectPiSession(row)}
+							onNewSession={() => void createPiSession()}
+							onRename={(row) => setPiSessionRenameTarget(row)}
+							onDelete={(row) => setPiSessionDeleteTarget(row)}
 						/>
 					) : null}
 					{!project && recentProjects.length === 0 ? <div className="sidebar-hint">尚未打开项目</div> : null}
@@ -6948,6 +6772,67 @@ export function App() {
 				{renderMainContent()}
 			</main>
 			<SettingsToastHost />
+			{piSessionDeleteTarget ? (
+				<ModalShell
+					title="删除这个 Session？"
+					description={`将永久删除“${piSessionDeleteTarget.name}”。此操作不可撤销。`}
+					onClose={() => setPiSessionDeleteTarget(null)}
+					closeDisabled={piSessionBusy}
+					width="sm"
+					className="danger-modal"
+					footer={
+						<>
+							<button type="button" onClick={() => setPiSessionDeleteTarget(null)}>
+								取消
+							</button>
+							<button
+								className="danger-button"
+								type="button"
+								disabled={piSessionBusy}
+								onClick={() => void deletePiSession()}
+							>
+								{piSessionBusy ? "删除中…" : "删除 Session"}
+							</button>
+						</>
+					}
+				/>
+			) : null}
+			{piSessionRenameTarget ? (
+				<ModalShell
+					title="重命名 Session"
+					onClose={() => setPiSessionRenameTarget(null)}
+					closeDisabled={piSessionBusy}
+					width="sm"
+					className="session-rename-modal"
+					footer={
+						<>
+							<button type="button" onClick={() => setPiSessionRenameTarget(null)}>
+								取消
+							</button>
+							<button
+								className="primary-button"
+								type="button"
+								disabled={!piSessionRenameTarget.name.trim() || piSessionBusy}
+								onClick={() => void renamePiSession()}
+							>
+								{piSessionBusy ? "保存中…" : "保存"}
+							</button>
+						</>
+					}
+				>
+					<label>
+						<span>会话名称</span>
+						<input
+							value={piSessionRenameTarget.name}
+							disabled={piSessionBusy}
+							maxLength={200}
+							onChange={(event) =>
+								setPiSessionRenameTarget({ ...piSessionRenameTarget, name: event.target.value })
+							}
+						/>
+					</label>
+				</ModalShell>
+			) : null}
 			{sessionPanel ? (
 				<ModalShell
 					title={`${sessionPanel.displayName} 会话树`}
@@ -7391,95 +7276,6 @@ export function App() {
 						</>
 					}
 				/>
-			) : null}
-			{renameDialog ? (
-				<ModalShell title="重命名工作项" onClose={() => setRenameDialog(null)} closeDisabled={busy} width="sm">
-					<form
-						onSubmit={(event) => {
-							event.preventDefault();
-							void renameSelectedWorkItem();
-						}}
-					>
-						<label>
-							标题
-							<input
-								value={renameDialog.title}
-								onChange={(event) => setRenameDialog({ ...renameDialog, title: event.target.value })}
-							/>
-						</label>
-						<div className="modal-actions">
-							<button type="button" onClick={() => setRenameDialog(null)}>
-								取消
-							</button>
-							<button className="primary-button" type="submit" disabled={!renameDialog.title.trim() || busy}>
-								保存
-							</button>
-						</div>
-					</form>
-				</ModalShell>
-			) : null}
-			{deleteDialog ? (
-				<ModalShell
-					title="永久删除工作项？"
-					description={`将删除“${deleteDialog.item.id}：${deleteDialog.item.title}”的项目文件、Agent 会话和本地运行记录。此操作无法撤销。`}
-					onClose={() => setDeleteDialog(null)}
-					closeDisabled={busy}
-					width="sm"
-					className="danger-modal"
-				>
-					<div className="modal-actions">
-						<button type="button" onClick={() => setDeleteDialog(null)}>
-							取消
-						</button>
-						<button
-							className="danger-button"
-							type="button"
-							disabled={busy}
-							onClick={() => void permanentlyDeleteWorkItem()}
-						>
-							永久删除
-						</button>
-					</div>
-				</ModalShell>
-			) : null}
-			{dialog ? (
-				<ModalShell
-					title={dialog.lane === "requirements" ? "新建需求" : "新建修漏洞"}
-					onClose={() => setDialog(null)}
-					closeDisabled={busy}
-					width="sm"
-				>
-					<form
-						onSubmit={(event) => {
-							event.preventDefault();
-							void createWorkItem();
-						}}
-					>
-						<label>
-							标题
-							<input
-								value={dialog.title}
-								onChange={(event) => setDialog({ ...dialog, title: event.target.value })}
-							/>
-						</label>
-						<label>
-							初始描述
-							<textarea
-								rows={5}
-								value={dialog.description}
-								onChange={(event) => setDialog({ ...dialog, description: event.target.value })}
-							/>
-						</label>
-						<div className="modal-actions">
-							<button type="button" onClick={() => setDialog(null)}>
-								取消
-							</button>
-							<button className="primary-button" type="submit" disabled={!dialog.title.trim() || busy}>
-								创建
-							</button>
-						</div>
-					</form>
-				</ModalShell>
 			) : null}
 			{extensionDialog ? (
 				<ModalShell

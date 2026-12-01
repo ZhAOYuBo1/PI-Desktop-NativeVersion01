@@ -1,32 +1,44 @@
+import type { PiSessionSummary } from "@codepiddy/shared";
 import { describe, expect, it } from "vitest";
 import {
-	buildProjectSessionRows,
-	demoProjectSessions,
+	buildPiSessionRows,
+	demoPiSessions,
 	isDefaultSessionTitle,
 	sessionDisplayName,
 	UNTITLED_SESSION_NAME,
 } from "../src/renderer/components/session-sidebar.ts";
-import { demoProject } from "../src/renderer/demo-project.ts";
 
-describe("session-first sidebar", () => {
-	it("uses a neutral placeholder instead of the work item title", () => {
+function session(input: Partial<PiSessionSummary>): PiSessionSummary {
+	const now = new Date().toISOString();
+	return {
+		sessionId: "session-1",
+		name: null,
+		path: "C:/demo/session-1.jsonl",
+		cwd: "C:/demo",
+		preview: "",
+		messageCount: 0,
+		createdAt: now,
+		updatedAt: now,
+		...input,
+	};
+}
+
+describe("native Pi session sidebar", () => {
+	it("uses a neutral placeholder instead of a work item title", () => {
 		expect(sessionDisplayName(null)).toBe(UNTITLED_SESSION_NAME);
 		expect(isDefaultSessionTitle("新对话")).toBe(true);
 		expect(isDefaultSessionTitle("登录实现")).toBe(false);
 	});
 
-	it("builds rows from actual session names", () => {
-		const sessions = demoProjectSessions(demoProject).map((session) => ({ ...session, name: null }));
-		const rows = buildProjectSessionRows(demoProject, sessions, "CODE-001");
-		expect(rows.length).toBeGreaterThan(0);
-		expect(rows.every((row) => row.name === UNTITLED_SESSION_NAME)).toBe(true);
-		expect(rows.find((row) => row.agentInstanceId === "CODE-001")?.selected).toBe(true);
-		expect(rows.some((row) => row.name === "增加登录功能")).toBe(false);
+	it("builds rows from session names", () => {
+		const sessions = [session({ name: "登录实现" }), session({ sessionId: "session-2", name: null })];
+		const rows = buildPiSessionRows(sessions, "session-1");
+		expect(rows.map((row) => row.name).sort()).toEqual([UNTITLED_SESSION_NAME, "登录实现"]);
+		expect(rows.find((row) => row.sessionId === "session-1")?.selected).toBe(true);
+		expect(rows.some((row) => row.name === "FEAT-001 需求分析 Agent")).toBe(false);
 	});
 
-	it("filters by session name or work item id", () => {
-		const sessions = demoProjectSessions(demoProject);
-		expect(buildProjectSessionRows(demoProject, sessions, null, "登录实现").length).toBe(1);
-		expect(buildProjectSessionRows(demoProject, sessions, null, "FEAT-001").length).toBeGreaterThan(0);
+	it("filters by session name", () => {
+		expect(buildPiSessionRows(demoPiSessions(), null, "登录实现").length).toBe(1);
 	});
 });

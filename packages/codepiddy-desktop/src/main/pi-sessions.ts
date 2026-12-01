@@ -1,0 +1,105 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import type {
+	CreatePiSessionInput,
+	DeletePiSessionInput,
+	ListPiSessionsInput,
+	PiSessionSummary,
+	RenamePiSessionInput,
+	SwitchPiSessionInput,
+} from "@codepiddy/shared";
+
+const execFileAsync = promisify(execFile);
+
+interface PiSessionManagerOptions {
+	helperPath: string;
+	nodeExecutable: string;
+	packageDir: string;
+	agentDir: string;
+	switchCurrentSession(input: SwitchPiSessionInput): Promise<void>;
+}
+
+interface HelperResult {
+	type: string;
+	sessions?: PiSessionSummary[];
+	session?: PiSessionSummary | null;
+	error?: string;
+}
+
+export class PiSessionManager {
+	private readonly options: PiSessionManagerOptions;
+
+	constructor(options: PiSessionManagerOptions) {
+		this.options = options;
+	}
+
+	async listSessions(input: ListPiSessionsInput): Promise<PiSessionSummary[]> {
+		const result = await this.run(input.projectRoot, "list");
+		return result.sessions ?? [];
+	}
+
+	async createSession(input: CreatePiSessionInput): Promise<PiSessionSummary | null> {
+		const result = await this.run(input.projectRoot, "create");
+		return result.session ?? null;
+	}
+
+	async renameSession(input: RenamePiSessionInput): Promise<PiSessionSummary[]> {
+		const result = await this.run(input.projectRoot, "rename", input.sessionPath, input.name);
+		return result.sessions ?? [];
+	}
+
+	async deleteSession(input: DeletePiSessionInput): Promise<PiSessionSummary[]> {
+		const result = await this.run(input.projectRoot, "delete", input.sessionPath);
+		return result.sessions ?? [];
+	}
+
+	async switchSession(input: SwitchPiSessionInput): Promise<PiSessionSummary[]> {
+		const sessions = await this.listSessions({ projectRoot: input.projectRoot });
+		if (!sessions.some((session) => session.path === input.sessionPath)) throw new Error("找不到指定的 Pi Session");
+		await this.options.switchCurrentSession(input);
+		return this.listSessions({ projectRoot: input.projectRoot });
+	}
+
+	private async run(projectRoot: string, action: string, sessionPath?: string, name?: string): Promise<HelperResult> {
+		const args = [
+			this.options.helperPath,
+			"--package-dir",
+			this.options.packageDir,
+			"--agent-dir",
+			this.options.agentDir,
+			"--project-root",
+			projectRoot,
+			"--action",
+			action,
+			...(sessionPath ? ["--session-path", sessionPath] : []),
+			...(name ? ["--name", name] : []),
+		];
+		let stdout: string;
+		try {
+			const result = await execFileAsync(this.options.nodeExecutable, args, {
+				env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+				maxBuffer: 16 * 1024 * 1024,
+				windowsHide: true,
+				timeout: 30_000,
+			});
+			stdout = result.stdout;
+		} catch (error) {
+			stdout = (error as { stdout?: string }).stdout ?? "";
+		}
+		const result = stdout
+			.split("\n")
+			.map((line) => line.trim())
+			.filter(Boolean)
+			.flatMap((line): HelperResult[] => {
+				try {
+					return [JSON.parse(line) as HelperResult];
+				} catch {
+					return [];
+				}
+			})
+			.find((entry) => ["sessions", "created", "renamed", "deleted", "error"].includes(entry.type));
+		if (!result) throw new Error("Pi Session helper returned no JSON");
+		if (result.type === "error") throw new Error(result.error ?? "Pi Session helper failed");
+		return result;
+	}
+}

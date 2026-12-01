@@ -7118,6 +7118,5 @@ body {
 .project-session-copy { display: grid; min-width: 0; gap: 2px; }
 .project-session-copy strong { overflow: hidden; font-size: var(--cp-text-label); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .project-session-copy small { overflow: hidden; color: var(--cp-ink-muted); font-size: var(--cp-text-meta); text-overflow: ellipsis; white-space: nowrap; }
-.project-session-actions { display: none; align-items: center; gap: var(--cp-space-micro); padding-right: var(--cp-space-xs); }
-.project-session-row:hover .project-session-actions, .project-session-row:focus-within .project-session-actions { display: flex; }
+.project-session-actions { display: flex; align-items: center; gap: var(--cp-space-micro); padding-right: var(--cp-space-xs); }
 .settings-card-heading > h2 { margin: 0; }

@@ -1,33 +1,31 @@
-import type { ProjectSessionSummary, ProjectSummary } from "@codepiddy/shared";
+import type { PiSessionSummary } from "@codepiddy/shared";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo } from "react";
 import { AppIcon } from "./app-icon.tsx";
 import { PanelIconButton } from "./panel-icon-button.tsx";
-import { buildProjectSessionRows, type ProjectSessionRow } from "./session-sidebar.ts";
+import { buildPiSessionRows, type PiSessionRow } from "./session-sidebar.ts";
 import { StateBlock } from "./state-block.tsx";
 
 export function ProjectSessionSidebar({
-	project,
 	sessions,
-	selectedAgentId,
+	selectedSessionId,
 	searchQuery,
 	onSelect,
 	onNewSession,
 	onRename,
 	onDelete,
 }: {
-	project: ProjectSummary;
-	sessions: ProjectSessionSummary[];
-	selectedAgentId: string | null;
+	sessions: PiSessionSummary[];
+	selectedSessionId: string | null;
 	searchQuery: string;
-	onSelect(row: ProjectSessionRow): void;
+	onSelect(row: PiSessionRow): void;
 	onNewSession(): void;
-	onRename(row: ProjectSessionRow): void;
-	onDelete(row: ProjectSessionRow): void;
+	onRename(row: PiSessionRow): void;
+	onDelete(row: PiSessionRow): void;
 }) {
 	const rows = useMemo(
-		() => buildProjectSessionRows(project, sessions, selectedAgentId, searchQuery),
-		[project, searchQuery, selectedAgentId, sessions],
+		() => buildPiSessionRows(sessions, selectedSessionId, searchQuery),
+		[searchQuery, selectedSessionId, sessions],
 	);
 	return (
 		<div className="project-session-sidebar">
@@ -44,20 +42,17 @@ export function ProjectSessionSidebar({
 					<StateBlock tone="neutral" title="暂无 Pi Session" compact />
 				) : (
 					rows.map((row) => (
-						<div
-							className={`project-session-row${row.selected ? " selected" : ""}`}
-							key={`${row.agentInstanceId}:${row.sessionId}`}
-						>
+						<div className={`project-session-row${row.selected ? " selected" : ""}`} key={row.sessionId}>
 							<button
 								type="button"
 								className="project-session-open"
-								title={`${row.name} · ${row.workItemId}`}
+								title={row.name}
 								onClick={() => onSelect(row)}
 							>
-								<span className={`native-session-dot status-${row.status}`} aria-hidden="true" />
+								<span className="native-session-dot status-idle" aria-hidden="true" />
 								<span className="project-session-copy">
 									<strong>{row.name}</strong>
-									<small>{row.workItemId}</small>
+									<small>{row.preview || row.sessionId}</small>
 								</span>
 							</button>
 							<div className="project-session-actions">

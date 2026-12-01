@@ -74,6 +74,7 @@ import type {
 	SpecialModelCatalogEntry,
 	SpecialModelCatalogSnapshot,
 	SwitchAgentSessionInput,
+	SwitchPiSessionInput,
 	TerminalClientEvent,
 	TerminalSessionInfo,
 } from "@codepiddy/shared";
@@ -94,7 +95,9 @@ import {
 	parseCodemodeSettings,
 	parseContextCompactionSettings,
 	parseCreateAgentInput,
+	parseCreatePiSessionInput,
 	parseCreateWorkItemInput,
+	parseDeletePiSessionInput,
 	parseDiagnosticsExportInput,
 	parseExtensionUiResponseInput,
 	parseExternalUrl,
@@ -102,6 +105,7 @@ import {
 	parseInstallTelemetryEnabled,
 	parseInvokeAgentBuiltinCommandInput,
 	parseListPiResourcesInput,
+	parseListPiSessionsInput,
 	parseListProjectSessionsInput,
 	parseMcpActionInput,
 	parseMcpProjectOverrideInput,
@@ -116,6 +120,7 @@ import {
 	parsePromptTemplateInput,
 	parsePromptTemplateLocator,
 	parseProviderInput,
+	parseRenamePiSessionInput,
 	parseRenameWorkItemInput,
 	parseResetAgentInput,
 	parseRunLlamaCppActionInput,
@@ -128,6 +133,7 @@ import {
 	parseSetProjectTrustInput,
 	parseShellCommandPrefix,
 	parseSwitchAgentSessionInput,
+	parseSwitchPiSessionInput,
 	parseTerminalId,
 	parseTerminalResizeInput,
 	parseTerminalStartInput,
@@ -145,6 +151,7 @@ import { PiAuthManager } from "./pi-auth.ts";
 import { loadPiBuiltinCommands, mergePiCommands } from "./pi-builtin-commands.ts";
 import { PiPackageManager } from "./pi-packages.ts";
 import { PiResourceManager } from "./pi-resources.ts";
+import { PiSessionManager } from "./pi-sessions.ts";
 import { PiTrustManager } from "./pi-trust.ts";
 import { PromptTemplateManager } from "./prompt-templates.ts";
 import { RecentProjectStore } from "./recent-project-store.ts";
@@ -189,6 +196,12 @@ const channels = {
 	listPiResources: "codepiddy:pi:resources:list",
 	setPiModelScope: "codepiddy:pi:model-scope:set",
 	listProjectSessions: "codepiddy:project:sessions:list",
+	listPiSessions: "codepiddy:pi:sessions:list",
+	createPiSession: "codepiddy:pi:sessions:create",
+	renamePiSession: "codepiddy:pi:sessions:rename",
+	deletePiSession: "codepiddy:pi:sessions:delete",
+	switchPiSession: "codepiddy:pi:sessions:switch",
+	ensureProjectAgent: "codepiddy:project:agent:ensure",
 	getProjectWriteLeaseStatus: "codepiddy:write-lease:get",
 	clearStaleProjectWriteLease: "codepiddy:write-lease:clear-stale",
 	setAgentModel: "codepiddy:agent:model:set",
@@ -1309,6 +1322,46 @@ class AgentManager {
 			.sort((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""));
 	}
 
+	async getOrCreateProjectAgent(projectRoot: string): Promise<AgentInstanceLocator> {
+		let project = await openProject(projectRoot);
+		for (const lane of project.lanes) {
+			for (const item of lane.workItems) {
+				for (const slot of item.agentSlots) {
+					if (!slot.currentInstanceId) continue;
+					return {
+						agentInstanceId: slot.currentInstanceId,
+						projectId: project.id,
+						workItemId: item.id,
+						role: slot.role,
+					};
+				}
+			}
+		}
+		project = await createWorkItem({ projectRoot, lane: "requirements", title: "Pi Session", description: "" });
+		const item = project.lanes
+			.find((lane) => lane.kind === "requirements")
+			?.workItems.find((candidate) => candidate.title === "Pi Session");
+		if (!item) throw new Error("无法创建 Pi Session 工作入口");
+		const agent = await this.registry.create({
+			projectRoot,
+			projectId: project.id,
+			workItemId: item.id,
+			workItemDirectory: item.directoryPath,
+			lane: item.lane,
+			role: "coding",
+		});
+		return { agentInstanceId: agent.id, projectId: project.id, workItemId: item.id, role: "coding" };
+	}
+
+	async switchPiSession(input: SwitchPiSessionInput): Promise<void> {
+		const agent = await this.resolve(input.agent);
+		const process = await this.ensureProcess(agent);
+		const result = await process.switchSession(input.sessionPath);
+		if (result.cancelled) return;
+		await this.persistCurrentSession(agent, process);
+		await this.broadcastHistory(agent, process);
+	}
+
 	async listProjectSessions(input: ListProjectSessionsInput): Promise<ProjectSessionSummary[]> {
 		const result: ProjectSessionSummary[] = [];
 		for (const locator of input.agents) {
@@ -2240,6 +2293,7 @@ function registerIpcHandlers(
 	agentManager: AgentManager,
 	settingsStore: AppSettingsStore,
 	piResourceManager: PiResourceManager,
+	piSessionManager: PiSessionManager,
 	recentProjects: RecentProjectStore,
 	piAuthManager: PiAuthManager,
 	piTrustManager: PiTrustManager,
@@ -2395,6 +2449,24 @@ function registerIpcHandlers(
 	);
 	ipcMain.handle(channels.listProjectSessions, (_event, raw: unknown) =>
 		agentManager.listProjectSessions(parseListProjectSessionsInput(raw)),
+	);
+	ipcMain.handle(channels.listPiSessions, (_event, raw: unknown) =>
+		piSessionManager.listSessions(parseListPiSessionsInput(raw)),
+	);
+	ipcMain.handle(channels.createPiSession, (_event, raw: unknown) =>
+		piSessionManager.createSession(parseCreatePiSessionInput(raw)),
+	);
+	ipcMain.handle(channels.renamePiSession, (_event, raw: unknown) =>
+		piSessionManager.renameSession(parseRenamePiSessionInput(raw)),
+	);
+	ipcMain.handle(channels.deletePiSession, (_event, raw: unknown) =>
+		piSessionManager.deleteSession(parseDeletePiSessionInput(raw)),
+	);
+	ipcMain.handle(channels.switchPiSession, (_event, raw: unknown) =>
+		piSessionManager.switchSession(parseSwitchPiSessionInput(raw)),
+	);
+	ipcMain.handle(channels.ensureProjectAgent, (_event, raw: unknown) =>
+		agentManager.getOrCreateProjectAgent(parseProjectRoot(raw)),
 	);
 	ipcMain.handle(channels.settingsListSkills, (_event, raw: unknown) =>
 		agentManager.listSkills(parseAgentLocator(raw)),
@@ -2939,6 +3011,15 @@ if (!hasSingleInstanceLock) {
 			resolvePackageDir: async () => bundledPiPackageDir(repositoryRoot),
 		});
 		const llamaCppManager = new LlamaCppManager(resolvePiAgentDir());
+		const piSessionManager = new PiSessionManager({
+			helperPath: app.isPackaged
+				? path.join(repositoryRoot, "extensions", "pi-session-helper.mjs")
+				: path.join(app.getAppPath(), "dist", "runtime-extensions", "pi-session-helper.mjs"),
+			nodeExecutable: process.env.CODEPIDDY_NODE_EXECUTABLE ?? (app.isPackaged ? process.execPath : "node"),
+			packageDir: bundledPiPackageDir(repositoryRoot),
+			agentDir: resolvePiAgentDir(),
+			switchCurrentSession: (input) => agentManager.switchPiSession(input),
+		});
 		const piResourceManager = new PiResourceManager({
 			helperPath: app.isPackaged
 				? path.join(repositoryRoot, "extensions", "pi-resource-helper.mjs")
@@ -2966,6 +3047,7 @@ if (!hasSingleInstanceLock) {
 			agentManager,
 			settingsStore,
 			piResourceManager,
+			piSessionManager,
 			recentProjects,
 			piAuthManager,
 			piTrustManager,

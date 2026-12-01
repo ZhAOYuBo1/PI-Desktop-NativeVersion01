@@ -1,4 +1,4 @@
-import type { AgentRole, AgentStatus, LaneKind, ProjectSessionSummary, ProjectSummary } from "@codepiddy/shared";
+import type { PiSessionSummary } from "@codepiddy/shared";
 
 export const UNTITLED_SESSION_NAME = "未命名会话";
 
@@ -13,94 +13,60 @@ export function sessionDisplayName(name: string | null | undefined): string {
 	return trimmed && !isDefaultSessionTitle(trimmed) ? trimmed : UNTITLED_SESSION_NAME;
 }
 
-export interface ProjectSessionRow extends Omit<ProjectSessionSummary, "name"> {
+export interface PiSessionRow extends Omit<PiSessionSummary, "name"> {
 	name: string;
-	lane: LaneKind;
-	role: AgentRole;
-	status: Exclude<AgentStatus, "not-created">;
-	displayName: string;
 	selected: boolean;
 }
 
-export function buildProjectSessionRows(
-	project: ProjectSummary,
-	sessions: ProjectSessionSummary[],
-	selectedAgentId: string | null,
+export function buildPiSessionRows(
+	sessions: PiSessionSummary[],
+	selectedSessionId: string | null,
 	query = "",
-): ProjectSessionRow[] {
-	const byAgent = new Map<
-		string,
-		{ lane: LaneKind; role: AgentRole; status: Exclude<AgentStatus, "not-created">; displayName: string }
-	>();
-	for (const lane of project.lanes) {
-		for (const item of lane.workItems) {
-			if (item.status !== "active") continue;
-			for (const slot of item.agentSlots) {
-				if (!slot.currentInstanceId || slot.status === "not-created") continue;
-				byAgent.set(slot.currentInstanceId, {
-					lane: lane.kind,
-					role: slot.role,
-					status: slot.status,
-					displayName: slot.displayName,
-				});
-			}
-		}
-	}
+): PiSessionRow[] {
 	const normalizedQuery = query.trim().toLowerCase();
-	const rows: ProjectSessionRow[] = [];
-	for (const session of sessions) {
-		const meta = byAgent.get(session.agentInstanceId);
-		if (!meta) continue;
-		const name = sessionDisplayName(session.name);
-		if (
-			normalizedQuery &&
-			!name.toLowerCase().includes(normalizedQuery) &&
-			!session.sessionId.toLowerCase().includes(normalizedQuery) &&
-			!session.workItemId.toLowerCase().includes(normalizedQuery)
+	return sessions
+		.map((session) => ({
+			...session,
+			name: sessionDisplayName(session.name),
+			selected: session.sessionId === selectedSessionId,
+		}))
+		.filter(
+			(row) =>
+				!normalizedQuery ||
+				row.name.toLowerCase().includes(normalizedQuery) ||
+				row.sessionId.toLowerCase().includes(normalizedQuery) ||
+				row.preview.toLowerCase().includes(normalizedQuery),
 		)
-			continue;
-		rows.push({ ...session, ...meta, name, selected: session.agentInstanceId === selectedAgentId });
-	}
-	return rows.sort((left, right) => {
-		const leftRunning = left.status === "running" || left.status === "waiting" ? 0 : 1;
-		const rightRunning = right.status === "running" || right.status === "waiting" ? 0 : 1;
-		return (
-			leftRunning - rightRunning ||
-			(right.updatedAt ?? "").localeCompare(left.updatedAt ?? "") ||
-			left.name.localeCompare(right.name) ||
-			left.sessionId.localeCompare(right.sessionId)
+		.sort(
+			(left, right) =>
+				right.updatedAt.localeCompare(left.updatedAt) ||
+				left.name.localeCompare(right.name) ||
+				left.sessionId.localeCompare(right.sessionId),
 		);
-	});
 }
 
-export function demoProjectSessions(project: ProjectSummary): ProjectSessionSummary[] {
+export function demoPiSessions(): PiSessionSummary[] {
 	const now = new Date().toISOString();
-	const names = new Map<string, string>([
-		["RA-001", "登录需求澄清"],
-		["CODE-001", "登录实现"],
-		["RA-002", "导出报告梳理"],
-		["FIX-001", "白屏排查"],
-	]);
-	const result: ProjectSessionSummary[] = [];
-	for (const lane of project.lanes) {
-		for (const item of lane.workItems) {
-			for (const slot of item.agentSlots) {
-				if (!slot.currentInstanceId) continue;
-				result.push({
-					sessionId: `${slot.currentInstanceId}-session`,
-					name: names.get(slot.currentInstanceId) ?? UNTITLED_SESSION_NAME,
-					preview: "",
-					messageCount: 0,
-					createdAt: now,
-					updatedAt: now,
-					isCurrent: true,
-					agentInstanceId: slot.currentInstanceId,
-					projectId: project.id,
-					workItemId: item.id,
-					role: slot.role,
-				});
-			}
-		}
-	}
-	return result;
+	return [
+		{
+			sessionId: "demo-login",
+			name: "登录实现",
+			path: "C:/demo/login.jsonl",
+			cwd: "C:/demo",
+			preview: "实现登录",
+			messageCount: 6,
+			createdAt: now,
+			updatedAt: now,
+		},
+		{
+			sessionId: "demo-bug",
+			name: "白屏排查",
+			path: "C:/demo/bug.jsonl",
+			cwd: "C:/demo",
+			preview: "复现白屏",
+			messageCount: 3,
+			createdAt: now,
+			updatedAt: now,
+		},
+	];
 }

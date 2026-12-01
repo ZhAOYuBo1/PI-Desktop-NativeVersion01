@@ -197,6 +197,42 @@ export interface AgentSessionSummary {
 	isCurrent: boolean;
 }
 
+export interface PiSessionSummary {
+	sessionId: string;
+	name: string | null;
+	path: string;
+	cwd: string;
+	preview: string;
+	messageCount: number;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface ListPiSessionsInput {
+	projectRoot: string;
+}
+
+export interface CreatePiSessionInput {
+	projectRoot: string;
+}
+
+export interface RenamePiSessionInput {
+	projectRoot: string;
+	sessionPath: string;
+	name: string;
+}
+
+export interface DeletePiSessionInput {
+	projectRoot: string;
+	sessionPath: string;
+}
+
+export interface SwitchPiSessionInput {
+	agent: AgentInstanceLocator;
+	projectRoot: string;
+	sessionPath: string;
+}
+
 export interface ProjectSessionSummary extends AgentSessionSummary {
 	agentInstanceId: string;
 	projectId: string;
@@ -494,6 +530,12 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	listPiResources(input: ListPiResourcesInput): Promise<PiResourceSnapshot>;
 	setPiModelScope(input: SetPiModelScopeInput): Promise<PiResourceSnapshot>;
 	listProjectSessions(input: ListProjectSessionsInput): Promise<ProjectSessionSummary[]>;
+	listPiSessions(input: ListPiSessionsInput): Promise<PiSessionSummary[]>;
+	createPiSession(input: CreatePiSessionInput): Promise<PiSessionSummary | null>;
+	renamePiSession(input: RenamePiSessionInput): Promise<PiSessionSummary[]>;
+	deletePiSession(input: DeletePiSessionInput): Promise<PiSessionSummary[]>;
+	switchPiSession(input: SwitchPiSessionInput): Promise<PiSessionSummary[]>;
+	ensureProjectAgent(projectRoot: string): Promise<AgentInstanceLocator>;
 	listAgentSkills(input: AgentInstanceLocator): Promise<AgentSkillSummary[]>;
 	openUserSkillsFolder(): Promise<void>;
 	openProjectSkillsFolder(projectRoot: string): Promise<void>;

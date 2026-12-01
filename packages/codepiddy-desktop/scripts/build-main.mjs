@@ -79,4 +79,8 @@ await Promise.all([
     path.join(path.dirname(fileURLToPath(import.meta.url)), "pi-resource-helper.mjs"),
     path.join("dist", "runtime-extensions", "pi-resource-helper.mjs"),
   ),
+  cp(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "pi-session-helper.mjs"),
+    path.join("dist", "runtime-extensions", "pi-session-helper.mjs"),
+  ),
 ]);

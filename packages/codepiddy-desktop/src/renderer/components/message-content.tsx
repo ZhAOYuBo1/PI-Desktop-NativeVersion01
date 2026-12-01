@@ -14,9 +14,11 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
+import { sanitizeLatexContent } from "remark-math-sanitizer";
 import "katex/dist/katex.min.css";
 import { highlightCode } from "../file-syntax.ts";
 import { looksLikeFilePath } from "./file-path.ts";
+import { MermaidBlock } from "./mermaid-block.tsx";
 
 // 消息正文的 markdown 渲染。参考项目用 react-markdown 这一套（GFM + 数学 +
 // 原始 HTML 经 sanitize 后渲染），这里沿用它的插件组合，但代码块外观保留我们
@@ -112,6 +114,7 @@ function extractFencedCode(children: ReactNode): { code: string; lang: string } 
 function PreBlock({ node: _node, children, ...rest }: ComponentProps<"pre"> & { node?: unknown }) {
 	const info = extractFencedCode(children);
 	if (!info) return <pre {...rest}>{children}</pre>;
+	if (info.lang.toLowerCase() === "mermaid") return <MermaidBlock code={info.code} />;
 	return <MessageCodeBlock value={info.code} language={info.lang || undefined} />;
 }
 
@@ -192,11 +195,12 @@ export const MessageContent = memo(function MessageContent({
 	text: string;
 	onOpenFile?: (path: string) => void;
 }) {
+	const normalizedText = useMemo(() => sanitizeLatexContent(text), [text]);
 	return (
 		<MessageFileOpenContext.Provider value={onOpenFile ?? null}>
 			<div className="message-rich-text">
 				<ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={markdownComponents}>
-					{text}
+					{normalizedText}
 				</ReactMarkdown>
 			</div>
 		</MessageFileOpenContext.Provider>

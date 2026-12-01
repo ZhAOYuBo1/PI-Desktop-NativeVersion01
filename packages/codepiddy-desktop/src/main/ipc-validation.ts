@@ -10,7 +10,9 @@ import type {
 	CompactionModelOverride,
 	ContextCompactionSettings,
 	CreateAgentInput,
+	CreatePiSessionInput,
 	CreateWorkItemInput,
+	DeletePiSessionInput,
 	DiagnosticsExportInput,
 	ExtensionUiResponseInput,
 	ForkAgentSessionInput,
@@ -19,6 +21,7 @@ import type {
 	JsonValue,
 	LaneKind,
 	ListPiResourcesInput,
+	ListPiSessionsInput,
 	ListProjectSessionsInput,
 	LlamaCppAction,
 	McpActionInput,
@@ -40,6 +43,7 @@ import type {
 	ProviderInput,
 	ProviderModelInput,
 	ProviderModelOverride,
+	RenamePiSessionInput,
 	RenameWorkItemInput,
 	ResetAgentInput,
 	RunLlamaCppActionInput,
@@ -51,6 +55,7 @@ import type {
 	SetPiModelScopeInput,
 	SetProjectTrustInput,
 	SwitchAgentSessionInput,
+	SwitchPiSessionInput,
 	TerminalResizeInput,
 	TerminalStartInput,
 	TerminalWriteInput,
@@ -313,6 +318,40 @@ export function parseListProjectSessionsInput(value: unknown): ListProjectSessio
 	return { projectId, agents };
 }
 
+export function parseListPiSessionsInput(value: unknown): ListPiSessionsInput {
+	const input = record(value, "Pi Sessions");
+	return { projectRoot: parseProjectRoot(input.projectRoot) };
+}
+
+export function parseCreatePiSessionInput(value: unknown): CreatePiSessionInput {
+	return parseListPiSessionsInput(value);
+}
+
+export function parseRenamePiSessionInput(value: unknown): RenamePiSessionInput {
+	const input = record(value, "Rename Pi Session");
+	return {
+		projectRoot: parseProjectRoot(input.projectRoot),
+		sessionPath: path.resolve(text(input.sessionPath, "Session Path", 2048)),
+		name: text(input.name, "Session Name", 200),
+	};
+}
+
+export function parseDeletePiSessionInput(value: unknown): DeletePiSessionInput {
+	const input = record(value, "Delete Pi Session");
+	return {
+		projectRoot: parseProjectRoot(input.projectRoot),
+		sessionPath: path.resolve(text(input.sessionPath, "Session Path", 2048)),
+	};
+}
+
+export function parseSwitchPiSessionInput(value: unknown): SwitchPiSessionInput {
+	const input = record(value, "Switch Pi Session");
+	return {
+		agent: parseAgentLocator(input.agent),
+		projectRoot: parseProjectRoot(input.projectRoot),
+		sessionPath: path.resolve(text(input.sessionPath, "Session Path", 2048)),
+	};
+}
 export function parseCreateAgentInput(value: unknown): CreateAgentInput {
 	const input = record(value, "Create Agent");
 	return {
