@@ -44,6 +44,7 @@ import type {
 	AgentSessionStats,
 	AgentSessionSummary,
 	AgentSessionSwitchResult,
+	AgentSkillSummary,
 	ArchiveWorkItemInput,
 	AuthMethodType,
 	CacheWarmingDecisionSummary,
@@ -52,6 +53,7 @@ import type {
 	ForkAgentSessionInput,
 	ForkAgentSessionResult,
 	InvokeAgentBuiltinCommandInput,
+	ListProjectSessionsInput,
 	LlamaCppActionEvent,
 	McpActionInput,
 	McpActionResult,
@@ -59,6 +61,8 @@ import type {
 	PendingExtensionUiRequest,
 	PiPackageActionInput,
 	PiPackageExtensionInput,
+	PiRuntimeStatus,
+	ProjectSessionSummary,
 	ProjectSummary,
 	ResetAgentInput,
 	SendAgentPromptInput,
@@ -73,7 +77,10 @@ import type {
 	TerminalClientEvent,
 	TerminalSessionInfo,
 } from "@codepiddy/shared";
-import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, webContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, shell, webContents } from "electron";
+
+nativeTheme.themeSource = "light";
+
 import pty, { type IPty } from "node-pty";
 import { type DiagnosticsAgentSnapshot, type DiagnosticsErrorEntry, DiagnosticsManager } from "./diagnostics.ts";
 import { getGitHubCliStatus } from "./github-cli.ts";
@@ -94,6 +101,8 @@ import {
 	parseForkAgentSessionInput,
 	parseInstallTelemetryEnabled,
 	parseInvokeAgentBuiltinCommandInput,
+	parseListPiResourcesInput,
+	parseListProjectSessionsInput,
 	parseMcpActionInput,
 	parseMcpProjectOverrideInput,
 	parseMcpProjectOverrideLocator,
@@ -109,13 +118,13 @@ import {
 	parseProviderInput,
 	parseRenameWorkItemInput,
 	parseResetAgentInput,
-	parseRoleSkillAssignmentsInput,
 	parseRunLlamaCppActionInput,
 	parseSaveLlamaCppConfigInput,
 	parseSendAgentPromptInput,
 	parseSetAgentModelInput,
 	parseSetAgentModelScopeInput,
 	parseSetAgentThinkingInput,
+	parseSetPiModelScopeInput,
 	parseSetProjectTrustInput,
 	parseShellCommandPrefix,
 	parseSwitchAgentSessionInput,
@@ -135,13 +144,12 @@ import { LlamaCppManager } from "./llama-cpp-manager.ts";
 import { PiAuthManager } from "./pi-auth.ts";
 import { loadPiBuiltinCommands, mergePiCommands } from "./pi-builtin-commands.ts";
 import { PiPackageManager } from "./pi-packages.ts";
-import { type InstalledPiRuntime, PiRuntimeUpdater } from "./pi-runtime-updater.ts";
+import { PiResourceManager } from "./pi-resources.ts";
 import { PiTrustManager } from "./pi-trust.ts";
 import { PromptTemplateManager } from "./prompt-templates.ts";
 import { RecentProjectStore } from "./recent-project-store.ts";
 import { AppSettingsStore, resolvePiAgentDir } from "./settings-store.ts";
 import { SingleFlightMap } from "./single-flight.ts";
-import { discoverAgentSkills, resolveBuiltinSkillsDirectory, resolveRoleSkillPaths } from "./skill-catalog.ts";
 import { readWindowsTerminalProfile, type TerminalCursorStyle } from "./windows-terminal.ts";
 
 const channels = {
@@ -178,6 +186,9 @@ const channels = {
 	refreshAgentModelScope: "codepiddy:agent:model:scope:refresh",
 	getAgentModelCatalog: "codepiddy:agent:model:catalog:get",
 	getAgentCommands: "codepiddy:agent:commands:get",
+	listPiResources: "codepiddy:pi:resources:list",
+	setPiModelScope: "codepiddy:pi:model-scope:set",
+	listProjectSessions: "codepiddy:project:sessions:list",
 	getProjectWriteLeaseStatus: "codepiddy:write-lease:get",
 	clearStaleProjectWriteLease: "codepiddy:write-lease:clear-stale",
 	setAgentModel: "codepiddy:agent:model:set",
@@ -200,16 +211,14 @@ const channels = {
 	restoreWorkItem: "codepiddy:work-item:restore",
 	respondToExtensionUi: "codepiddy:agent:extension-ui-response",
 	getPendingExtensionUiRequest: "codepiddy:agent:extension-ui:get-pending",
-	settingsListSkills: "codepiddy:settings:skills:list",
-	settingsGetRoleSkills: "codepiddy:settings:role-skills:get",
-	settingsSetRoleSkills: "codepiddy:settings:role-skills:set",
 	settingsListPromptTemplates: "codepiddy:settings:prompt-templates:list",
 	settingsSavePromptTemplate: "codepiddy:settings:prompt-templates:save",
 	settingsDeletePromptTemplate: "codepiddy:settings:prompt-templates:delete",
 	settingsOpenPromptTemplateFolder: "codepiddy:settings:prompt-templates:open-folder",
 	settingsOpenPiConfig: "codepiddy:settings:pi-config:open",
+	settingsListSkills: "codepiddy:settings:skills:list",
+	settingsOpenUserSkills: "codepiddy:settings:user-skills:open",
 	settingsOpenProjectSkills: "codepiddy:settings:project-skills:open",
-	settingsOpenBuiltinSkills: "codepiddy:settings:builtin-skills:open",
 	settingsShareGet: "codepiddy:settings:share:get",
 	settingsShareChooseGitHubCli: "codepiddy:settings:share:github-cli:choose",
 	settingsShareSetGitHubCliPath: "codepiddy:settings:share:github-cli:set",
@@ -247,9 +256,6 @@ const channels = {
 	llamaCppEvent: "codepiddy:llama-cpp:event",
 	settingsStatus: "codepiddy:settings:status",
 	piRuntimeStatus: "codepiddy:pi-runtime:status",
-	piRuntimeCheck: "codepiddy:pi-runtime:check",
-	piRuntimeInstall: "codepiddy:pi-runtime:install",
-	piRuntimeRollback: "codepiddy:pi-runtime:rollback",
 	piRuntimeRestart: "codepiddy:pi-runtime:restart",
 	diagnosticsInfo: "codepiddy:diagnostics:info",
 	diagnosticsExport: "codepiddy:diagnostics:export",
@@ -788,7 +794,7 @@ function roleDocumentContract(agent: StoredAgentInstance): string {
 	const sharedRules = [
 		"Never read or write another Work Item directory unless the user explicitly names it.",
 		`Current Work Item directory: ${agent.workItemDirectory}.`,
-		"Inspect only materials that actually exist for this Work Item, including relevant project-level OpenSpec materials if present. Do not assume a named document or Change exists.",
+		"Inspect only materials that actually exist for this Work Item, including relevant project-level workflow materials if present. Do not assume a named document exists.",
 		"Use the user-provided title and description to identify related materials. If several candidates match, ask instead of guessing.",
 		"The actual materials, code changes, and tests are the handoff. Do not require or invent files with fixed names.",
 	];
@@ -796,7 +802,6 @@ function roleDocumentContract(agent: StoredAgentInstance): string {
 		return [
 			...sharedRules,
 			"Start from the user-provided title and description. There are no prerequisite handoff artifacts.",
-			"Use grill-with-docs to clarify the requirement, then the enabled Skills to create or refine the actual handoff materials.",
 			"Stop when the actual handoff materials are coherent and tell the user they are ready for manual approval. Do not implement code.",
 		].join("\n");
 	}
@@ -804,7 +809,7 @@ function roleDocumentContract(agent: StoredAgentInstance): string {
 		return [
 			...sharedRules,
 			"Inspect the current Work Item directory and any related project-level materials that actually exist before editing code.",
-			"If a matching OpenSpec Change exists, use openspec-apply-change and keep its task status synchronized. Otherwise work from the actual handoff and ask about essential missing decisions.",
+			"If a matching OpenSpec Change exists, keep its task status synchronized. Otherwise work from the actual handoff and ask about essential missing decisions.",
 			"The implementation handoff is the actual work materials plus the real Git diff and tests; do not require a fixed document name.",
 		].join("\n");
 	}
@@ -812,14 +817,14 @@ function roleDocumentContract(agent: StoredAgentInstance): string {
 		return [
 			...sharedRules,
 			"Start from the Bug title, description, and current Work Item directory; reproduce the issue and inspect only existing related materials.",
-			"Use OpenSpec explore/propose/update/apply as needed to keep the problem, decision, tasks, fix, and validation coherent.",
+			"Use the project's actual workflow materials as needed to keep the problem, decision, tasks, fix, and validation coherent.",
 			"The fix handoff is the actual work materials plus the real Git diff and tests; do not require a fixed document name.",
 		].join("\n");
 	}
 	return [
 		...sharedRules,
 		"Read the materials actually present for this Work Item and independently inspect the real Git diff and tests.",
-		"Use open-code-review for structured findings. Add or modify tests when useful, but do not modify production code.",
+		"Report structured findings. Add or modify tests when useful, but do not modify production code.",
 		"Record findings in a relevant existing location or a user-selected project location; no fixed document name is required.",
 	].join("\n");
 }
@@ -837,7 +842,7 @@ async function rolePrompt(agent: StoredAgentInstance): Promise<string> {
 		`Work item directory: ${agent.workItemDirectory}`,
 		`User-provided title: ${workItem.title}`,
 		`User-provided description: ${workItem.description || "No description provided."}`,
-		"Actually existing materials produced by the enabled Skills and related to this Work Item are the workflow handoff source of truth; do not assume any specific file exists.",
+		"Actually existing work materials related to this Work Item are the handoff source of truth; do not assume any specific file exists.",
 		"",
 		profile,
 		"# Work Item and OpenSpec Contract",
@@ -848,62 +853,22 @@ async function rolePrompt(agent: StoredAgentInstance): Promise<string> {
 	].join("\n");
 }
 
-async function probePiUpdate(runtime: InstalledPiRuntime, stagingRoot: string, repositoryRoot: string): Promise<void> {
-	const packaged = app.isPackaged;
-	const extensions = packaged
-		? path.join(repositoryRoot, "extensions")
-		: path.join(app.getAppPath(), "dist", "runtime-extensions");
-	const probeDirectories = ["probe-project", "probe-sessions", "probe-logs", "probe-agent"].map((name) =>
-		path.join(stagingRoot, name),
-	);
-	if (probeDirectories.some((directory) => path.dirname(directory) !== stagingRoot))
-		throw new Error("Pi 校验目录无效");
-	const [projectRoot] = probeDirectories;
-	if (!projectRoot) throw new Error("Pi 校验目录无效");
-	await mkdir(projectRoot, { recursive: true });
-	const rpc = new PiRpcProcess({
-		command: process.env.CODEPIDDY_NODE_EXECUTABLE ?? (packaged ? process.execPath : "node"),
-		cwd: projectRoot,
-		env: {
-			...(packaged ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
-			PI_PACKAGE_DIR: runtime.packageDir,
-			PI_CODING_AGENT_DIR: path.join(stagingRoot, "probe-agent"),
-		},
-		args: [
-			runtime.cliPath,
-			"--mode",
-			"rpc",
-			"--no-extensions",
-			"--session-dir",
-			path.join(stagingRoot, "probe-sessions"),
-			"--continue",
-			"--extension",
-			"builtin:codemode",
-			"--extension",
-			"builtin:tool-search",
-			"--extension",
-			"builtin:mcp",
-			"--extension",
-			path.join(extensions, "review.js"),
-			"--extension",
-			path.join(extensions, "retry.js"),
-			"--extension",
-			path.join(extensions, "cache-warming.js"),
-			"--extension",
-			path.join(extensions, "model-catalog.js"),
-			"--approve",
-		],
-	});
-	try {
-		await rpc.start();
-		const commands = await rpc.getCommands();
-		if (commands.length === 0) throw new Error("Pi 更新校验失败：RPC 命令列表为空");
-		await rpc.getMessages();
-		await rpc.getAvailableModels();
-	} finally {
-		await rpc.stop().catch(() => undefined);
-		for (const directory of probeDirectories) await rm(directory, { recursive: true, force: true });
-	}
+function bundledPiPackageDir(repositoryRoot: string): string {
+	return app.isPackaged
+		? path.join(repositoryRoot, "coding-agent-package")
+		: path.join(repositoryRoot, "packages", "coding-agent-runtime");
+}
+
+function bundledPiCliPath(repositoryRoot: string): string {
+	return path.join(bundledPiPackageDir(repositoryRoot), "dist", "bundle", "cli.js");
+}
+
+function bundledPiRuntimeStatus(version: string): PiRuntimeStatus {
+	return {
+		bundledVersion: version,
+		runningVersion: version,
+		managedBy: "developer",
+	};
 }
 
 class AgentManager {
@@ -912,7 +877,6 @@ class AgentManager {
 	private readonly runtimeRoot: string;
 	private readonly writeLeases: ProjectWriteLeaseManager;
 	private readonly settingsStore: AppSettingsStore;
-	private readonly piRuntimeUpdater: PiRuntimeUpdater;
 	private readonly processes = new Map<string, PiRpcProcess>();
 	private readonly processAgents = new Map<string, StoredAgentInstance>();
 	private readonly processStarts = new SingleFlightMap<string, PiRpcProcess>();
@@ -920,20 +884,13 @@ class AgentManager {
 	private readonly builtinCommandsCache = new Map<string, AgentCommandOption[]>();
 	private readonly recentDiagnosticsErrors: DiagnosticsErrorEntry[] = [];
 	private resolvePackageExtensions: ((projectRoot: string) => Promise<string[]>) | null = null;
-	private resolvePackageSkills: ((projectRoot: string) => Promise<string[]>) | null = null;
 
-	constructor(
-		runtimeRoot: string,
-		repositoryRoot: string,
-		settingsStore: AppSettingsStore,
-		piRuntimeUpdater: PiRuntimeUpdater,
-	) {
+	constructor(runtimeRoot: string, repositoryRoot: string, settingsStore: AppSettingsStore) {
 		this.registry = new AgentRegistry(runtimeRoot);
 		this.runtimeRoot = runtimeRoot;
 		this.writeLeases = new ProjectWriteLeaseManager(runtimeRoot);
 		this.repositoryRoot = repositoryRoot;
 		this.settingsStore = settingsStore;
-		this.piRuntimeUpdater = piRuntimeUpdater;
 	}
 
 	get repositoryPath(): string {
@@ -942,10 +899,6 @@ class AgentManager {
 
 	setPackageExtensionResolver(resolver: (projectRoot: string) => Promise<string[]>): void {
 		this.resolvePackageExtensions = resolver;
-	}
-
-	setPackageSkillResolver(resolver: (projectRoot: string) => Promise<string[]>): void {
-		this.resolvePackageSkills = resolver;
 	}
 
 	decorate(project: ProjectSummary): Promise<ProjectSummary> {
@@ -1022,17 +975,35 @@ class AgentManager {
 				source: command.source,
 			}),
 		);
-		const packageDir =
-			this.piRuntimeUpdater.getLaunchRuntime()?.packageDir ??
-			(app.isPackaged
-				? path.join(this.repositoryRoot, "coding-agent-package")
-				: path.join(this.repositoryRoot, "packages", "coding-agent-runtime"));
+		const packageDir = bundledPiPackageDir(this.repositoryRoot);
 		// stock Pi 的 `get_commands` 只返回扩展与 Skill，不含内置命令，所以内置项
 		// 一律走 `loadPiBuiltinCommands` —— 它直接读当前运行的那份 Pi 的
 		// slash-commands.js，不碰 Pi 源码，因此用户从 npm 升级后菜单依然是全的。
 		return remote.some((command) => command.source === "builtin")
 			? mergePiCommands(remote, [])
 			: mergePiCommands(remote, await this.piBuiltinCommands(packageDir));
+	}
+
+	async listSkills(input: AgentInstanceLocator): Promise<AgentSkillSummary[]> {
+		const rpc = await this.ensureProcess(await this.resolve(input));
+		const commands = await rpc.getCommands();
+		return commands
+			.filter((command) => command.source === "skill")
+			.map((command) => {
+				const info = command.sourceInfo;
+				const source: AgentSkillSummary["source"] =
+					info?.origin === "package" ? "package" : (info?.scope ?? "user");
+				const sourceLabel = source === "package" ? info?.source || "package" : source;
+				return {
+					id: info?.path || command.name,
+					name: command.name,
+					description: command.description ?? "",
+					filePath: info?.path ?? "",
+					source,
+					sourceLabel,
+				};
+			})
+			.sort((left, right) => left.source.localeCompare(right.source) || left.name.localeCompare(right.name));
 	}
 
 	private async piBuiltinCommands(packageDir: string): Promise<AgentCommandOption[]> {
@@ -1049,15 +1020,9 @@ class AgentManager {
 
 	async runMcpAction(input: McpActionInput): Promise<McpActionResult> {
 		const packaged = app.isPackaged;
-		const updatedRuntime = this.piRuntimeUpdater.getLaunchRuntime();
 		const externalCli = Boolean(process.env.CODEPIDDY_PI_CLI);
-		const compiledRuntime = packaged || updatedRuntime !== null || !externalCli;
-		const cliPath =
-			process.env.CODEPIDDY_PI_CLI ??
-			updatedRuntime?.cliPath ??
-			(packaged
-				? path.join(this.repositoryRoot, "coding-agent-package", "dist", "bundle", "cli.js")
-				: path.join(this.repositoryRoot, "packages", "coding-agent-runtime", "dist", "bundle", "cli.js"));
+		const compiledRuntime = packaged || !externalCli;
+		const cliPath = process.env.CODEPIDDY_PI_CLI ?? bundledPiCliPath(this.repositoryRoot);
 		const nodeExecutable = process.env.CODEPIDDY_NODE_EXECUTABLE ?? (packaged ? process.execPath : "node");
 		const args = [
 			...(compiledRuntime
@@ -1080,11 +1045,7 @@ class AgentManager {
 			...(await this.settingsStore.getMcpEnv()),
 			...(compiledRuntime
 				? {
-						PI_PACKAGE_DIR:
-							updatedRuntime?.packageDir ??
-							(packaged
-								? path.join(this.repositoryRoot, "coding-agent-package")
-								: path.join(this.repositoryRoot, "packages", "coding-agent-runtime")),
+						PI_PACKAGE_DIR: bundledPiPackageDir(this.repositoryRoot),
 					}
 				: {}),
 		};
@@ -1348,6 +1309,37 @@ class AgentManager {
 			.sort((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""));
 	}
 
+	async listProjectSessions(input: ListProjectSessionsInput): Promise<ProjectSessionSummary[]> {
+		const result: ProjectSessionSummary[] = [];
+		for (const locator of input.agents) {
+			const agent = await this.registry.get(locator.projectId, locator.workItemId, locator.role);
+			if (!agent || agent.id !== locator.agentInstanceId) continue;
+			const selectedSessionId = await readSelectedSessionId(agent.sessionDirectory);
+			let fileNames: string[] = [];
+			try {
+				fileNames = (await readdir(agent.sessionDirectory)).filter((name) => name.endsWith(SESSION_FILE_SUFFIX));
+			} catch {
+				fileNames = [];
+			}
+			const summaries = await Promise.all(
+				fileNames.map((name) =>
+					readSessionFileSummary(path.join(agent.sessionDirectory, name), selectedSessionId ?? ""),
+				),
+			);
+			for (const summary of summaries) {
+				if (!summary) continue;
+				result.push({
+					...summary,
+					agentInstanceId: agent.id,
+					projectId: locator.projectId,
+					workItemId: locator.workItemId,
+					role: locator.role,
+				});
+			}
+		}
+		return result.sort((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""));
+	}
+
 	async listAgentSessions(input: AgentInstanceLocator): Promise<AgentSessionSummary[]> {
 		const agent = await this.resolve(input);
 		return this.listSessions(await this.ensureProcess(agent), agent);
@@ -1565,11 +1557,7 @@ class AgentManager {
 		try {
 			const htmlFile = path.join(tempDir, "session.html");
 			await rpcProcess.exportHtml(htmlFile);
-			const packageDir =
-				this.piRuntimeUpdater.getLaunchRuntime()?.packageDir ??
-				(app.isPackaged
-					? path.join(this.repositoryRoot, "coding-agent-package")
-					: path.join(this.repositoryRoot, "packages", "coding-agent-runtime"));
+			const packageDir = bundledPiPackageDir(this.repositoryRoot);
 			const helperPath = app.isPackaged
 				? path.join(this.repositoryRoot, "extensions", "pi-share-helper.mjs")
 				: path.join(app.getAppPath(), "dist", "runtime-extensions", "pi-share-helper.mjs");
@@ -1824,21 +1812,14 @@ class AgentManager {
 			return { message: "项目信任由 CodePIddy 客户端设置页维护；修改后需要重启当前 Agent 才会重新加载项目资源。" };
 		}
 		if (input.name === "changelog") {
-			const [desktopManifestText, piManifestText, changelogText] = await Promise.all([
+			const [desktopManifestText, piManifestText] = await Promise.all([
 				readFile(path.join(this.repositoryRoot, "packages", "codepiddy-desktop", "package.json"), "utf8"),
-				readFile(path.join(this.repositoryRoot, "packages", "coding-agent", "package.json"), "utf8"),
-				readFile(path.join(this.repositoryRoot, "packages", "coding-agent", "CHANGELOG.md"), "utf8"),
+				readFile(path.join(bundledPiPackageDir(this.repositoryRoot), "package.json"), "utf8"),
 			]);
 			const desktopManifest = JSON.parse(desktopManifestText) as { version?: string };
 			const piManifest = JSON.parse(piManifestText) as { version?: string };
-			const latestSection = changelogText
-				.split(/\n## (?=\[?\d|Unreleased)/)
-				.slice(0, 2)
-				.join("\n## ")
-				.trim()
-				.slice(0, 3500);
 			return {
-				message: `CodePIddy ${desktopManifest.version ?? "unknown"}\nPi Coding Agent ${piManifest.version ?? "unknown"}\n\n${latestSection}`,
+				message: `CodePIddy ${desktopManifest.version ?? "unknown"}\nPi Coding Agent ${piManifest.version ?? "unknown"}\n\nPi 内置 runtime 不随 npm 包携带 CHANGELOG；最新版本说明请查看 https://pi.dev/changelog。`,
 			};
 		}
 		if (input.name === "hotkeys") {
@@ -1903,31 +1884,14 @@ class AgentManager {
 
 	private async startProcess(agent: StoredAgentInstance): Promise<PiRpcProcess> {
 		const packaged = app.isPackaged;
-		const updatedRuntime = this.piRuntimeUpdater.getLaunchRuntime();
 		const externalCli = Boolean(process.env.CODEPIDDY_PI_CLI);
-		const compiledRuntime = packaged || updatedRuntime !== null || !externalCli;
+		const compiledRuntime = packaged || !externalCli;
 		const extensionRoot = packaged
 			? path.join(this.repositoryRoot, "extensions")
 			: path.join(app.getAppPath(), "dist", "runtime-extensions");
-		const cliPath =
-			process.env.CODEPIDDY_PI_CLI ??
-			updatedRuntime?.cliPath ??
-			(packaged
-				? path.join(this.repositoryRoot, "coding-agent-package", "dist", "bundle", "cli.js")
-				: path.join(this.repositoryRoot, "packages", "coding-agent-runtime", "dist", "bundle", "cli.js"));
+		const cliPath = process.env.CODEPIDDY_PI_CLI ?? bundledPiCliPath(this.repositoryRoot);
 		const nodeExecutable = process.env.CODEPIDDY_NODE_EXECUTABLE ?? (packaged ? process.execPath : "node");
-		const [roleSkillAssignments, excludedBuiltinTools] = await Promise.all([
-			this.settingsStore.getRoleSkillAssignments(),
-			this.settingsStore.getBuiltinToolExclusions(),
-		]);
-		const packageSkillPaths = this.resolvePackageSkills ? await this.resolvePackageSkills(agent.projectRoot) : [];
-		const roleSkillPaths = await resolveRoleSkillPaths(
-			this.repositoryRoot,
-			agent.projectRoot,
-			agent.role,
-			roleSkillAssignments,
-			packageSkillPaths,
-		);
+		const excludedBuiltinTools = await this.settingsStore.getBuiltinToolExclusions();
 		const packageExtensionPaths = this.resolvePackageExtensions
 			? await this.resolvePackageExtensions(agent.projectRoot)
 			: [];
@@ -1946,15 +1910,7 @@ class AgentManager {
 				...(await this.settingsStore.getProviderEnv()),
 				...(await this.settingsStore.getMcpEnv()),
 				TSX_TSCONFIG_PATH: path.join(this.repositoryRoot, "tsconfig.json"),
-				...(compiledRuntime
-					? {
-							PI_PACKAGE_DIR:
-								updatedRuntime?.packageDir ??
-								(packaged
-									? path.join(this.repositoryRoot, "coding-agent-package")
-									: path.join(this.repositoryRoot, "packages", "coding-agent-runtime")),
-						}
-					: {}),
+				...(compiledRuntime ? { PI_PACKAGE_DIR: bundledPiPackageDir(this.repositoryRoot) } : {}),
 				// shellPath 不走环境变量：Pi 原生从 settings.json 读，AppSettingsStore.setShellPath
 				// 已写进 PI_CODING_AGENT_DIR/settings.json。曾经传的 PI_SHELL_PATH 需要 Pi 源码里的
 				// 私有补丁，用户从 npm 升级 Pi 后失效且无人察觉。
@@ -2002,7 +1958,6 @@ class AgentManager {
 				compiledRuntime
 					? path.join(extensionRoot, "model-catalog.js")
 					: path.join(this.repositoryRoot, "packages", "codepiddy-model-catalog-extension", "index.ts"),
-				...roleSkillPaths.flatMap((skillPath) => ["--skill", skillPath]),
 				"--append-system-prompt",
 				await rolePrompt(agent),
 			],
@@ -2067,10 +2022,8 @@ class AgentManager {
 				void this.recoverProcess(agent);
 			}
 		});
-		let handshakeComplete = false;
 		try {
 			await rpc.start();
-			handshakeComplete = true;
 			this.processes.set(agent.id, rpc);
 			this.processAgents.set(agent.id, agent);
 			await this.ensureDefaultSessionName(agent, rpc);
@@ -2088,24 +2041,6 @@ class AgentManager {
 			if (this.processes.get(agent.id) === rpc) this.processes.delete(agent.id);
 			this.processAgents.delete(agent.id);
 			await rpc.stop().catch(() => undefined);
-			if (
-				!handshakeComplete &&
-				updatedRuntime &&
-				!process.env.CODEPIDDY_PI_CLI &&
-				(await this.piRuntimeUpdater.fallbackAfterStartupFailure())
-			) {
-				this.broadcast({
-					agentInstanceId: agent.id,
-					projectId: agent.projectId,
-					workItemId: agent.workItemId,
-					role: agent.role,
-					event: {
-						type: "agent_configuration_warning",
-						error: `新版 Pi 启动失败，已自动回退到 v${this.piRuntimeUpdater.status().currentVersion}。`,
-					},
-				});
-				return this.startProcess(agent);
-			}
 			throw error;
 		}
 	}
@@ -2257,7 +2192,7 @@ function createWindow(stateStore: RecentProjectStore): BrowserWindow {
 		...(process.platform === "win32"
 			? {
 					titleBarStyle: "hidden" as const,
-					titleBarOverlay: { color: "#f2f2f4", symbolColor: "#17181a", height: 34 },
+					titleBarOverlay: { color: "#00000000", symbolColor: "#17181a", height: 34 },
 					...(useBackgroundMaterial ? { backgroundMaterial: "acrylic" as const } : {}),
 				}
 			: {}),
@@ -2304,12 +2239,13 @@ function createWindow(stateStore: RecentProjectStore): BrowserWindow {
 function registerIpcHandlers(
 	agentManager: AgentManager,
 	settingsStore: AppSettingsStore,
+	piResourceManager: PiResourceManager,
 	recentProjects: RecentProjectStore,
-	piRuntimeUpdater: PiRuntimeUpdater,
 	piAuthManager: PiAuthManager,
 	piTrustManager: PiTrustManager,
 	llamaCppManager: LlamaCppManager,
 	diagnosticsManager: DiagnosticsManager,
+	getPiRuntimeStatus: () => PiRuntimeStatus,
 	repositoryRoot: string,
 ): void {
 	const openedProjects = new Map<string, string>();
@@ -2345,19 +2281,13 @@ function registerIpcHandlers(
 			: path.join(app.getAppPath(), "dist", "runtime-extensions", "pi-package-helper.mjs"),
 		nodeExecutable: process.env.CODEPIDDY_NODE_EXECUTABLE ?? (app.isPackaged ? process.execPath : "node"),
 		agentDir: resolvePiAgentDir(),
-		resolvePackageDir: async () =>
-			piRuntimeUpdater.getLaunchRuntime()?.packageDir ??
-			path.join(
-				repositoryRoot,
-				app.isPackaged ? "coding-agent-package" : path.join("packages", "coding-agent-runtime"),
-			),
+		resolvePackageDir: async () => bundledPiPackageDir(repositoryRoot),
 		isProjectTrusted: async (projectRoot) => {
 			const status = await piTrustManager.getStatus(projectRoot);
 			return !status.requiresTrust || status.decision === true;
 		},
 	});
 	agentManager.setPackageExtensionResolver((projectRoot) => piPackageManager.enabledExtensionPaths(projectRoot));
-	agentManager.setPackageSkillResolver((projectRoot) => piPackageManager.packageSkillPaths(projectRoot));
 	const assertWorkspaceMutationAllowed = async (rawProjectId: string): Promise<void> => {
 		const status = await agentManager.getWriteLeaseStatus(rawProjectId);
 		if (status.lease && !status.stale) {
@@ -2457,6 +2387,30 @@ function registerIpcHandlers(
 	ipcMain.handle(channels.getAgentCommands, (_event, raw: unknown) =>
 		agentManager.getCommands(parseAgentLocator(raw)),
 	);
+	ipcMain.handle(channels.listPiResources, (_event, raw: unknown) =>
+		piResourceManager.listResources(parseListPiResourcesInput(raw)),
+	);
+	ipcMain.handle(channels.setPiModelScope, (_event, raw: unknown) =>
+		piResourceManager.setModelScope(parseSetPiModelScopeInput(raw)),
+	);
+	ipcMain.handle(channels.listProjectSessions, (_event, raw: unknown) =>
+		agentManager.listProjectSessions(parseListProjectSessionsInput(raw)),
+	);
+	ipcMain.handle(channels.settingsListSkills, (_event, raw: unknown) =>
+		agentManager.listSkills(parseAgentLocator(raw)),
+	);
+	ipcMain.handle(channels.settingsOpenUserSkills, async () => {
+		const directory = path.join(resolvePiAgentDir(), "skills");
+		await mkdir(directory, { recursive: true });
+		const error = await shell.openPath(directory);
+		if (error) throw new Error(error);
+	});
+	ipcMain.handle(channels.settingsOpenProjectSkills, async (_event, rawProjectRoot: unknown) => {
+		const directory = path.join(requireOpenProjectRoot(rawProjectRoot), ".pi", "skills");
+		await mkdir(directory, { recursive: true });
+		const error = await shell.openPath(directory);
+		if (error) throw new Error(error);
+	});
 	ipcMain.handle(channels.getProjectWriteLeaseStatus, (_event, rawProjectId: unknown) =>
 		agentManager.getWriteLeaseStatus(parseProjectId(rawProjectId)),
 	);
@@ -2699,12 +2653,7 @@ function registerIpcHandlers(
 		stopTerminalSession(terminalId);
 	});
 	ipcMain.handle(channels.settingsStatus, () => settingsStore.status());
-	ipcMain.handle(channels.piRuntimeStatus, () => piRuntimeUpdater.status());
-	ipcMain.handle(channels.piRuntimeCheck, () => piRuntimeUpdater.checkLatest());
-	ipcMain.handle(channels.piRuntimeInstall, (_event, rawVersion: unknown) =>
-		piRuntimeUpdater.installLatest(parseBoundedText(rawVersion, "Pi 版本", 40)),
-	);
-	ipcMain.handle(channels.piRuntimeRollback, () => piRuntimeUpdater.rollback());
+	ipcMain.handle(channels.piRuntimeStatus, getPiRuntimeStatus);
 	ipcMain.handle(channels.piRuntimeRestart, () => {
 		app.relaunch();
 		app.quit();
@@ -2857,23 +2806,6 @@ function registerIpcHandlers(
 	ipcMain.handle(channels.llamaCppDetails, (_event, rawModelId: unknown) =>
 		llamaCppManager.getModelDetails(parseBoundedText(rawModelId, "Hugging Face 模型 ID", 300)),
 	);
-	ipcMain.handle(channels.settingsListSkills, (_event, rawProjectRoot?: unknown) => {
-		const projectRoot = rawProjectRoot === undefined ? undefined : requireOpenProjectRoot(rawProjectRoot);
-		return piPackageManager
-			.packageSkillPaths(projectRoot ?? process.cwd())
-			.then((packageSkillPaths) => discoverAgentSkills(agentManager.repositoryPath, projectRoot, packageSkillPaths));
-	});
-	ipcMain.handle(channels.settingsGetRoleSkills, () => settingsStore.getRoleSkillAssignments());
-	ipcMain.handle(channels.settingsSetRoleSkills, async (_event, raw: unknown) => {
-		const input = parseRoleSkillAssignmentsInput(raw);
-		const projectRoot = input.projectRoot ? requireOpenProjectRoot(input.projectRoot) : undefined;
-		const packageSkillPaths = await piPackageManager.packageSkillPaths(projectRoot ?? process.cwd());
-		const catalog = await discoverAgentSkills(agentManager.repositoryPath, projectRoot, packageSkillPaths);
-		const allowedIds = new Set(catalog.map((skill) => skill.id));
-		if (input.skillIds.some((skillId) => !allowedIds.has(skillId)))
-			throw new Error("Skill ID 不存在或不在允许目录中");
-		return settingsStore.setRoleSkillAssignments(input);
-	});
 	ipcMain.handle(channels.settingsListPromptTemplates, async (_event, rawProjectRoot?: unknown) => {
 		const projectRoot = rawProjectRoot === undefined ? undefined : requireOpenProjectRoot(rawProjectRoot);
 		const packagePrompts = await piPackageManager.packagePromptFiles(projectRoot ?? process.cwd());
@@ -2902,19 +2834,6 @@ function registerIpcHandlers(
 	ipcMain.handle(channels.settingsOpenPiConfig, async () => {
 		const directory = path.join(app.getPath("home"), ".pi", "agent");
 		await mkdir(directory, { recursive: true });
-		const error = await shell.openPath(directory);
-		if (error) throw new Error(error);
-	});
-	ipcMain.handle(channels.settingsOpenProjectSkills, async (_event, rawProjectRoot: unknown) => {
-		const projectRoot = requireOpenProjectRoot(rawProjectRoot);
-		const directory = path.join(projectRoot, ".codepiddy", ".pi", "skills");
-		await mkdir(directory, { recursive: true });
-		const error = await shell.openPath(directory);
-		if (error) throw new Error(error);
-	});
-	ipcMain.handle(channels.settingsOpenBuiltinSkills, async () => {
-		const directory = await resolveBuiltinSkillsDirectory(agentManager.repositoryPath);
-		if (!directory) throw new Error("未找到内置 Skill 目录");
 		const error = await shell.openPath(directory);
 		if (error) throw new Error(error);
 	});
@@ -2995,31 +2914,17 @@ if (!hasSingleInstanceLock) {
 		const recentProjects = new RecentProjectStore(app.getPath("userData"), {
 			discoverKnownRoots: process.env.CODEPIDDY_DISABLE_PROJECT_DISCOVERY !== "1",
 		});
-		const bundledManifestPath = app.isPackaged
-			? path.join(repositoryRoot, "coding-agent-package", "package.json")
-			: path.join(repositoryRoot, "packages", "coding-agent-runtime", "package.json");
+		const bundledManifestPath = path.join(bundledPiPackageDir(repositoryRoot), "package.json");
 		const bundledManifest = JSON.parse(await readFile(bundledManifestPath, "utf8")) as { version: string };
-		const piRuntimeUpdater = new PiRuntimeUpdater({
-			userDataPath: app.getPath("userData"),
-			bundledVersion: bundledManifest.version,
-			nodeExecutable: process.execPath,
-			...(app.isPackaged ? { npmCliPath: path.join(repositoryRoot, "npm", "bin", "npm-cli.js") } : {}),
-			probe: (runtime, stagingRoot) => probePiUpdate(runtime, stagingRoot, repositoryRoot),
-		});
-		await piRuntimeUpdater.initialize();
-		const agentManager = new AgentManager(app.getPath("userData"), repositoryRoot, settingsStore, piRuntimeUpdater);
+		const getPiRuntimeStatus = (): PiRuntimeStatus => bundledPiRuntimeStatus(bundledManifest.version);
+		const agentManager = new AgentManager(app.getPath("userData"), repositoryRoot, settingsStore);
 		const piAuthManager = new PiAuthManager({
 			helperPath: app.isPackaged
 				? path.join(repositoryRoot, "extensions", "pi-auth-helper.mjs")
 				: path.join(app.getAppPath(), "dist", "runtime-extensions", "pi-auth-helper.mjs"),
 			nodeExecutable: process.env.CODEPIDDY_NODE_EXECUTABLE ?? (app.isPackaged ? process.execPath : "node"),
 			agentDir: resolvePiAgentDir(),
-			resolvePackageDir: async () =>
-				piRuntimeUpdater.getLaunchRuntime()?.packageDir ??
-				path.join(
-					repositoryRoot,
-					app.isPackaged ? "coding-agent-package" : path.join("packages", "coding-agent-runtime"),
-				),
+			resolvePackageDir: async () => bundledPiPackageDir(repositoryRoot),
 			onEvent: (event) => {
 				if (event.type === "auth_url") void shell.openExternal(event.url);
 				mainWindow?.webContents.send(channels.authEvent, event);
@@ -3031,18 +2936,22 @@ if (!hasSingleInstanceLock) {
 				: path.join(app.getAppPath(), "dist", "runtime-extensions", "pi-trust-helper.mjs"),
 			nodeExecutable: process.env.CODEPIDDY_NODE_EXECUTABLE ?? (app.isPackaged ? process.execPath : "node"),
 			agentDir: resolvePiAgentDir(),
-			resolvePackageDir: async () =>
-				piRuntimeUpdater.getLaunchRuntime()?.packageDir ??
-				path.join(
-					repositoryRoot,
-					app.isPackaged ? "coding-agent-package" : path.join("packages", "coding-agent-runtime"),
-				),
+			resolvePackageDir: async () => bundledPiPackageDir(repositoryRoot),
 		});
 		const llamaCppManager = new LlamaCppManager(resolvePiAgentDir());
+		const piResourceManager = new PiResourceManager({
+			helperPath: app.isPackaged
+				? path.join(repositoryRoot, "extensions", "pi-resource-helper.mjs")
+				: path.join(app.getAppPath(), "dist", "runtime-extensions", "pi-resource-helper.mjs"),
+			nodeExecutable: process.env.CODEPIDDY_NODE_EXECUTABLE ?? (app.isPackaged ? process.execPath : "node"),
+			packageDir: bundledPiPackageDir(repositoryRoot),
+			agentDir: resolvePiAgentDir(),
+			settingsStore,
+		});
 		const diagnosticsManager = new DiagnosticsManager({
 			agentDir: resolvePiAgentDir(),
 			appVersion: app.getVersion(),
-			getPiRuntimeStatus: () => piRuntimeUpdater.status(),
+			getPiRuntimeStatus,
 			listAuthProviders: () => piAuthManager.listProviders(),
 			listConfiguredProviders: () => settingsStore.listProviders(),
 			getMcpSnapshot: async () => {
@@ -3056,12 +2965,13 @@ if (!hasSingleInstanceLock) {
 		registerIpcHandlers(
 			agentManager,
 			settingsStore,
+			piResourceManager,
 			recentProjects,
-			piRuntimeUpdater,
 			piAuthManager,
 			piTrustManager,
 			llamaCppManager,
 			diagnosticsManager,
+			getPiRuntimeStatus,
 			repositoryRoot,
 		);
 		mainWindow = createWindow(recentProjects);

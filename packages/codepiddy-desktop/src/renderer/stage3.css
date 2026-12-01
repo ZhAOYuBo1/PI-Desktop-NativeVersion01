@@ -8,7 +8,7 @@
 .session-rename-modal p {
   margin: 0;
   color: var(--cp-ink-muted);
-  font-size: 12.5px;
+  font-size: var(--cp-text-mono);
   line-height: 1.55;
 }
 
@@ -72,14 +72,14 @@
 
 .share-setting-heading h3 {
   margin: 0 0 var(--cp-space-micro);
-  font-size: 13px;
+  font-size: var(--cp-text-body);
   font-weight: 600;
 }
 
 .share-setting-heading p {
   margin: 0;
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   line-height: 1.5;
 }
 
@@ -93,11 +93,11 @@
 
 .share-setting-details span {
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .share-setting-details strong {
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   font-weight: 560;
 }
 
@@ -106,7 +106,7 @@
   overflow: hidden;
   padding-left: 42px;
   color: var(--cp-ink-secondary);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -126,7 +126,7 @@
   flex: 1;
   overflow: hidden;
   color: var(--cp-ink-secondary);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -143,7 +143,7 @@
   background: var(--cp-surface);
   color: var(--cp-ink-secondary);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   cursor: pointer;
 }
 
@@ -168,7 +168,7 @@
   padding-top: var(--cp-space-md);
   border-top: 0.5px solid var(--cp-line-subtle);
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   line-height: 1.5;
 }
 
@@ -179,7 +179,7 @@
   align-items: flex-start;
   gap: var(--cp-space-sm);
   color: var(--cp-ink-secondary);
-  font-size: 12px;
+  font-size: var(--cp-text-label);
 }
 
 .settings-checkbox-control > input {
@@ -275,13 +275,13 @@
 }
 
 .state-block-copy strong {
-  font-size: 12.5px;
+  font-size: var(--cp-text-mono);
   font-weight: 560;
 }
 
 .state-block-detail {
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -356,7 +356,7 @@
 
 .modal-shell-heading h2 {
   margin: 0 0 var(--cp-space-xxs);
-  font-size: 15px;
+  font-size: var(--cp-text-subtitle);
   font-weight: 560;
 }
 
@@ -364,7 +364,7 @@
   max-width: 58ch;
   margin: 0;
   color: var(--cp-ink-muted);
-  font-size: 12.5px;
+  font-size: var(--cp-text-mono);
   line-height: 1.5;
 }
 
@@ -423,12 +423,12 @@
 .diagnostics-log-paths span,
 .diagnostics-export-summary span {
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
 }
 
 .diagnostics-version-grid strong {
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: var(--cp-text-mono);
   font-weight: 560;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -448,7 +448,7 @@
 .diagnostics-log-paths code {
   overflow: hidden;
   color: var(--cp-ink-secondary);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -471,13 +471,13 @@
 }
 
 .diagnostics-session-checkbox-control .settings-checkbox-content strong {
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   font-weight: 560;
 }
 
 .diagnostics-session-checkbox-control .settings-checkbox-content small {
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   line-height: 1.5;
 }
 
@@ -500,14 +500,14 @@
 .diagnostics-privacy strong {
   display: block;
   margin-bottom: var(--cp-space-micro);
-  font-size: 12.5px;
+  font-size: var(--cp-text-mono);
   font-weight: 560;
 }
 
 .diagnostics-privacy p {
   margin: 0;
   color: var(--cp-ink-secondary);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   line-height: 1.55;
 }
 
@@ -528,7 +528,7 @@
 }
 
 .diagnostics-export-summary strong {
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   font-weight: 560;
 }
 
@@ -569,14 +569,14 @@
 .llama-connection-heading strong,
 .llama-model-heading strong {
   display: block;
-  font-size: 12.5px;
+  font-size: var(--cp-text-mono);
   font-weight: 560;
 }
 
 .llama-connection-heading small,
 .llama-model-heading small {
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
 }
 
 .llama-connection-grid {
@@ -677,13 +677,13 @@
 }
 
 .llama-search-results strong {
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   font-weight: 520;
 }
 
 .llama-search-results small {
   color: var(--cp-ink-muted);
-  font-size: 10.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .llama-quantization {
@@ -697,12 +697,12 @@
 }
 
 .llama-quantization > div:first-child strong {
-  font-size: 12px;
+  font-size: var(--cp-text-label);
 }
 
 .llama-quantization > div:first-child small {
   color: var(--cp-ink-muted);
-  font-size: 10.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .llama-quantization-list {
@@ -732,13 +732,13 @@
 }
 
 .llama-quantization-list span {
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   font-weight: 520;
 }
 
 .llama-quantization-list small {
   color: inherit;
-  font-size: 10px;
+  font-size: var(--cp-text-meta);
   opacity: 0.72;
 }
 
@@ -784,13 +784,13 @@
 }
 
 .llama-model-copy strong {
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   font-weight: 540;
 }
 
 .llama-model-copy small {
   color: var(--cp-ink-muted);
-  font-size: 10.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .llama-inline-progress,
@@ -812,7 +812,7 @@
   height: 100%;
   border-radius: inherit;
   background: var(--cp-accent);
-  transition: width 180ms ease-out;
+  transition: opacity 180ms ease-out;
 }
 
 .llama-status-chip {
@@ -821,7 +821,7 @@
   border-radius: var(--cp-radius-full);
   background: var(--cp-surface-inset);
   color: var(--cp-ink-muted);
-  font-size: 10px;
+  font-size: var(--cp-text-meta);
 }
 
 .llama-status-chip.is-success {
@@ -867,13 +867,13 @@
 }
 
 .llama-progress strong {
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   font-weight: 520;
 }
 
 .llama-progress small {
   color: var(--cp-ink-muted);
-  font-size: 10px;
+  font-size: var(--cp-text-meta);
 }
 
 .llama-progress-bar {
@@ -891,7 +891,7 @@
   justify-content: space-between;
   gap: var(--cp-space-md);
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
 }
 
 @keyframes llama-spin {
@@ -964,7 +964,7 @@
   box-shadow: none !important;
   background: transparent;
   line-height: normal;
-  font-size: 12px;
+  font-size: var(--cp-text-label);
 }
 
 .model-scope-bulk-actions {
@@ -995,13 +995,13 @@
 }
 
 .model-scope-provider-heading strong {
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   font-weight: 560;
 }
 
 .model-scope-provider-heading span {
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .model-scope-provider-toggle {
@@ -1012,7 +1012,7 @@
   background: transparent;
   color: var(--cp-accent);
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .model-scope-provider-toggle:hover {
@@ -1062,13 +1062,13 @@
 }
 
 .model-scope-model-copy strong {
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   font-weight: 520;
 }
 
 .model-scope-model-copy small {
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
 }
 
 .model-scope-reorder {
@@ -1133,7 +1133,7 @@
   box-shadow: none !important;
   background: transparent;
   line-height: normal;
-  font-size: 12px;
+  font-size: var(--cp-text-label);
 }
 
 .model-catalog-groups {
@@ -1157,21 +1157,21 @@
 }
 
 .model-catalog-group-heading strong {
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   font-weight: 560;
 }
 
 .model-catalog-group-heading span {
   overflow: hidden;
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .model-catalog-group-heading em {
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
   font-style: normal;
 }
 
@@ -1205,13 +1205,13 @@
 }
 
 .model-catalog-copy strong {
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   font-weight: 520;
 }
 
 .model-catalog-copy small {
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
 }
 
 .model-catalog-source {
@@ -1219,7 +1219,7 @@
   border-radius: var(--cp-radius-full);
   background: var(--cp-surface-inset);
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
   white-space: nowrap;
 }
 
@@ -1235,7 +1235,7 @@
   justify-content: flex-end;
   gap: var(--cp-space-xs);
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
   white-space: nowrap;
 }
 
@@ -1272,7 +1272,7 @@
   background: transparent;
   color: var(--cp-accent);
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .model-catalog-more:hover {
@@ -1281,7 +1281,7 @@
 
 .model-catalog-updated {
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
 }
 
 .project-trust-summary {
@@ -1299,13 +1299,13 @@
 }
 
 .project-trust-summary strong {
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   font-weight: 560;
 }
 
 .project-trust-summary small {
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .project-trust-icon {
@@ -1380,7 +1380,7 @@
 
 .session-stats-identity code {
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
 }
 
 .session-stats-grid {
@@ -1411,18 +1411,18 @@
 }
 
 .session-stats-grid strong {
-  font-size: 17px;
+  font-size: var(--cp-text-title);
   font-weight: 620;
 }
 
 .session-stats-grid small {
   color: var(--cp-ink-secondary);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .session-stats-grid em {
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
   font-style: normal;
 }
 
@@ -1443,11 +1443,11 @@
 
 .session-stats-tokens span {
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
 }
 
 .session-stats-tokens strong {
-  font-size: 13px;
+  font-size: var(--cp-text-body);
   font-weight: 560;
 }
 
@@ -1460,13 +1460,13 @@
 
 .cache-warming-checkbox .settings-checkbox-content strong {
   color: var(--cp-ink);
-  font-size: 12.5px;
+  font-size: var(--cp-text-mono);
   font-weight: 560;
 }
 
 .cache-warming-checkbox .settings-checkbox-content small {
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .session-stats-cache-warming {
@@ -1492,13 +1492,13 @@
 }
 
 .session-stats-cache-warming-head strong {
-  font-size: 13px;
+  font-size: var(--cp-text-body);
   font-weight: 560;
 }
 
 .session-stats-cache-warming-head small {
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .session-stats-cache-warming-grid {
@@ -1515,11 +1515,11 @@
 
 .session-stats-cache-warming-grid span {
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
 }
 
 .session-stats-cache-warming-grid strong {
-  font-size: 13px;
+  font-size: var(--cp-text-body);
   font-weight: 560;
 }
 
@@ -1549,13 +1549,13 @@
 
 .session-share-summary span {
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .session-share-summary strong {
   min-width: 0;
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: var(--cp-text-mono);
   font-weight: 560;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1590,7 +1590,7 @@
   flex: 1;
   overflow: hidden;
   color: var(--cp-ink-secondary);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1607,7 +1607,7 @@
   background: var(--cp-surface);
   color: var(--cp-ink-secondary);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   cursor: pointer;
 }
 
@@ -1642,7 +1642,7 @@
 
 .compaction-section-heading h3 {
   color: var(--cp-ink);
-  font-size: 13px;
+  font-size: var(--cp-text-body);
   font-weight: 560;
 }
 
@@ -1650,7 +1650,7 @@
   max-width: 620px;
   margin-top: var(--cp-space-xxs);
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .compaction-token-grid {
@@ -1661,12 +1661,12 @@
 
 .compaction-token-grid .settings-field small {
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
 }
 
 .compaction-inline-label {
   color: var(--cp-ink-secondary);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   white-space: nowrap;
 }
 
@@ -1676,13 +1676,13 @@
 
 .compaction-checkbox .settings-checkbox-content strong {
   color: var(--cp-ink);
-  font-size: 12.5px;
+  font-size: var(--cp-text-mono);
   font-weight: 560;
 }
 
 .compaction-checkbox .settings-checkbox-content small {
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .compaction-override-add {
@@ -1728,13 +1728,13 @@
 
 .compaction-override-model strong {
   color: var(--cp-ink);
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   font-weight: 560;
 }
 
 .compaction-override-model small {
   color: var(--cp-ink-muted);
-  font-size: 10.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .compaction-override-field {
@@ -1744,7 +1744,7 @@
 
 .compaction-override-field span {
   color: var(--cp-ink-muted);
-  font-size: 10.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .compaction-override-field input {
@@ -1757,7 +1757,7 @@
   background: var(--cp-surface-inset);
   color: var(--cp-ink);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .compaction-override-field input:focus {
@@ -1895,14 +1895,14 @@
 .tool-settings-option-copy strong {
   color: var(--cp-ink);
   font-family: var(--cp-font-mono);
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   font-weight: 560;
 }
 
 .tool-settings-option-copy small {
   overflow: hidden;
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1912,7 +1912,7 @@
   border-radius: var(--cp-radius-full);
   background: var(--cp-surface-inset);
   color: var(--cp-ink-muted);
-  font-size: 10px;
+  font-size: var(--cp-text-meta);
   line-height: 1.4;
 }
 
@@ -1937,7 +1937,7 @@
   overflow: hidden;
   color: var(--cp-accent);
   font-family: var(--cp-font-mono);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1950,13 +1950,13 @@
 
 .tool-exposure-row strong {
   color: var(--cp-ink);
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   font-weight: 560;
 }
 
 .tool-exposure-row small {
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
   line-height: 1.45;
 }
 
@@ -1976,7 +1976,7 @@
 
 .tool-catalog-heading h3 {
   color: var(--cp-ink);
-  font-size: 13px;
+  font-size: var(--cp-text-body);
   font-weight: 560;
 }
 
@@ -1984,7 +1984,7 @@
   max-width: 620px;
   margin-top: var(--cp-space-xxs);
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   line-height: 1.5;
 }
 
@@ -2029,7 +2029,7 @@
   overflow: hidden;
   color: var(--cp-ink);
   font-family: var(--cp-font-mono);
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   font-weight: 560;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2039,7 +2039,7 @@
 .tool-mcp-copy small {
   overflow: hidden;
   color: var(--cp-ink-muted);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
   line-height: 1.45;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2058,7 +2058,7 @@
   border-radius: var(--cp-radius-full);
   background: var(--cp-surface-inset);
   color: var(--cp-ink-muted);
-  font-size: 10.5px;
+  font-size: var(--cp-text-meta);
   line-height: 1.4;
   white-space: nowrap;
 }
@@ -2120,21 +2120,21 @@
   gap: var(--cp-space-sm);
   padding: 0 var(--cp-space-xs);
   color: var(--cp-ink-secondary);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   font-weight: 560;
 }
 
 .prompt-template-group-heading small {
-  color: var(--cp-ink-faint);
-  font-size: 10.5px;
+  color: var(--cp-ink-muted);
+  font-size: var(--cp-text-meta);
 }
 
 .prompt-template-group-empty {
   padding: var(--cp-space-md);
   border-radius: var(--cp-radius-md);
   background: var(--cp-surface-secondary);
-  color: var(--cp-ink-faint);
-  font-size: 11.5px;
+  color: var(--cp-ink-muted);
+  font-size: var(--cp-text-meta);
 }
 
 .prompt-template-list {
@@ -2172,7 +2172,7 @@
   gap: var(--cp-space-micro);
   padding: var(--cp-space-sm);
   border: 0;
-  border-radius: calc(var(--cp-radius-md) - 2px);
+  border-radius: var(--cp-radius-sm);
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -2188,7 +2188,7 @@
   overflow: hidden;
   color: var(--cp-accent);
   font-family: var(--cp-font-mono);
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2198,7 +2198,7 @@
   display: -webkit-box;
   overflow: hidden;
   color: var(--cp-ink-secondary);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
   line-height: 1.45;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -2206,9 +2206,9 @@
 
 .prompt-template-row-main code {
   overflow: hidden;
-  color: var(--cp-ink-faint);
+  color: var(--cp-ink-muted);
   font-family: var(--cp-font-mono);
-  font-size: 10.5px;
+  font-size: var(--cp-text-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2250,21 +2250,21 @@
 
 .prompt-template-editor-heading strong {
   color: var(--cp-ink);
-  font-size: 13px;
+  font-size: var(--cp-text-body);
   font-weight: 600;
 }
 
 .prompt-template-editor-heading small {
   color: var(--cp-ink-muted);
   font-family: var(--cp-font-mono);
-  font-size: 10.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .prompt-template-content-field textarea {
   min-height: 240px;
   resize: vertical;
   font-family: var(--cp-font-mono);
-  font-size: 12px;
+  font-size: var(--cp-text-label);
   line-height: 1.55;
 }
 
@@ -2288,7 +2288,7 @@
   justify-content: space-between;
   gap: var(--cp-space-md);
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .pi-package-groups {
@@ -2306,7 +2306,7 @@
   align-items: center;
   gap: var(--cp-space-sm);
   color: var(--cp-ink-secondary);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   font-weight: 600;
 }
 
@@ -2319,7 +2319,7 @@
   border-radius: var(--cp-radius-full);
   background: var(--cp-surface-inset);
   color: var(--cp-ink-muted);
-  font-size: 10.5px;
+  font-size: var(--cp-text-meta);
   font-weight: 500;
 }
 
@@ -2328,7 +2328,7 @@
   border-radius: var(--cp-radius-md);
   background: var(--cp-surface-secondary);
   color: var(--cp-ink-muted);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   text-align: center;
 }
 
@@ -2376,7 +2376,7 @@
 .pi-package-title strong {
   overflow: hidden;
   color: var(--cp-ink);
-  font-size: 12.5px;
+  font-size: var(--cp-text-mono);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2391,7 +2391,7 @@
   border-radius: var(--cp-radius-full);
   background: var(--cp-surface-inset);
   color: var(--cp-ink-secondary);
-  font-size: 10.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .pi-package-scope.is-project {
@@ -2405,13 +2405,13 @@
   overflow: hidden;
   color: var(--cp-ink-muted);
   font-family: var(--cp-font-mono);
-  font-size: 10.5px;
+  font-size: var(--cp-text-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .pi-package-path {
-  color: var(--cp-ink-faint);
+  color: var(--cp-ink-muted);
 }
 
 .pi-package-meta {
@@ -2420,7 +2420,7 @@
   flex-wrap: wrap;
   gap: var(--cp-space-xs);
   color: var(--cp-ink-muted);
-  font-size: 10.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .pi-package-actions {
@@ -2432,7 +2432,7 @@
 .pi-package-actions .secondary-button {
   min-height: 28px;
   padding: 0 var(--cp-space-sm);
-  font-size: 11px;
+  font-size: var(--cp-text-meta);
 }
 
 .pi-package-source-field {
@@ -2464,13 +2464,13 @@
 
 .pi-package-extension-copy strong {
   color: var(--cp-ink-secondary);
-  font-size: 11.5px;
+  font-size: var(--cp-text-meta);
   font-weight: 560;
 }
 
 .pi-package-extension-copy small {
   color: var(--cp-ink-muted);
-  font-size: 10.5px;
+  font-size: var(--cp-text-meta);
 }
 
 .pi-package-install-modal .modal-shell-body {

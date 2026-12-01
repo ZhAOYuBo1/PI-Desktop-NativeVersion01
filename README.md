@@ -28,7 +28,7 @@ CodePIddy 是 [Pi](https://github.com/earendil-works/pi) 的原生桌面客户�
 - 做一个新需求；
 - 修一个已经存在的问题。
 
-每个工作项下可以挂固定职责的长期 Agent：需求分析、Coding、Bug Fix、Review。它们不靠隐藏的进程内记忆互相调用，交接依靠项目里的真实产物：OpenSpec 文档、Git diff、测试结果和会话记录。
+左侧导航以项目和 Pi Session 为主，展示实际 Session 名称，支持切换、重命名和删除；不再把需求分析、Coding、Bug Fix、Review 等内部角色当作会话分类。
 
 Pi 仍然是底层事实源。模型、Provider、Session、Tool、Skill、Slash Command、MCP、Codemode、compaction 和 session 存储都来自 Pi。CodePIddy 负责项目与 Agent 编排、桌面 UI、工作区、终端、设置和本地展示层。
 
@@ -63,14 +63,14 @@ Pi 仍然是底层事实源。模型、Provider、Session、Tool、Skill、Slash
 
 设置页覆盖：
 
-- Pi 运行时检查、更新和回退；
+- Pi 运行时版本和内置 runtime 状态；升级由 CodePIddy 发布流程统一管理；
 - Provider、模型、认证、常用模型范围，以及加密 Key / Shell 命令型 Key；
 - MCP 服务与工具 exposure；
 - Shell 路径和 Pi 原生 `shellCommandPrefix`；
 - 上下文压缩、分支摘要和 per-model override；
 - 内置工具 `defaultTools`（保留 Pi 1.1.0 高级 `+name` / `-name` 条目）；
 - Cache Warming、Telemetry、Codemode 和 Tool Search；
-- Agent Skills、Prompt 模板和 Pi Packages；
+- Pi Session 实际发现的 Skills、Prompt 模板和 Pi Packages；
 - 消息页的 thinking 显示模式与平滑流式偏好。
 
 客户端只读写 Pi 原生 `settings.json`、`models.json`、`mcp.json` 或自己明确的本地设置文件，不复制 Pi core 的内部实现。
@@ -97,7 +97,7 @@ Pi 仍然是底层事实源。模型、Provider、Session、Tool、Skill、Slash
 
 ### 设置
 
-设置页左侧按常规、集成和 Agent 分类，运行时、Provider、MCP、Skill、消息页等配置都在这里完成。
+设置页左侧按常规、集成和 Agent 分类，运行时、Provider、MCP、Skill、Prompt、Packages 和消息页等配置都在这里完成。
 
 <img src="docs/images/codepiddy-settings.png" alt="设置页" width="100%" />
 
@@ -108,13 +108,10 @@ Pi 仍然是底层事实源。模型、Provider、Session、Tool、Skill、Slash
 ```text
 用户想法
   -> Requirement Analysis Agent
-       -> Grill With Docs：逐项澄清需求
-       -> OpenSpec：proposal / specs / design / tasks
+       -> 澄清需求并整理项目中的真实交接材料
   -> Coding Agent
-       -> openspec-apply-change
        -> 代码、测试、任务状态与 Git diff
   -> Review Agent
-       -> open-code-review
        -> 测试、Findings 与 Verdict
   -> 用户决定继续修正或归档
 ```
@@ -124,29 +121,19 @@ Pi 仍然是底层事实源。模型、Provider、Session、Tool、Skill、Slash
 ```text
 Bug 描述
   -> Bug Fix Agent
-       -> OpenSpec：问题、根因、决策与任务
        -> 修复代码并补充测试
   -> Review Agent
-       -> OpenSpec + Git diff + open-code-review
+       -> 审查材料、Git diff 和测试
   -> 用户决定继续修正或归档
 ```
 
-Agent 之间不做隐藏的进程内编排。Grill 和 OpenSpec 产生的真实文件就是交接文档，不要求固定的 `requirement.md`、`implementation.md`、`fix.md` 或 `review.md`。
+Agent 之间不做隐藏的进程内编排。项目里的真实材料、Git diff、测试结果和会话记录就是交接来源，不要求固定文件名。
 
-## 内置 Skill
+## Skill 与 Pi Package
 
-以下 Skill 随客户端分发，不要求用户单独下载：
+CodePIddy 不再分发固定 Skill，也不维护按 Agent 角色分配 Skill 的客户端私有机制。Skill 由 Pi 原生发现规则加载：用户 Skill、项目 `.pi/skills` 和 Pi Package 中的 Skill 都以 Pi 运行时为准。设置页的 Skills 视图通过当前 Agent 的 Pi `get_commands` 结果展示实际可用 Skill、来源和路径，并可直接打开用户或项目 Skill 目录。
 
-| Agent | 默认启用 |
-| --- | --- |
-| Requirement Analysis | `grill-with-docs`、`openspec-explore`、`openspec-propose`、`openspec-update-change` |
-| Coding | `openspec-apply-change`、`openspec-sync-specs` |
-| Bug Fix | `openspec-explore`、`openspec-propose`、`openspec-apply-change`、`openspec-sync-specs` |
-| Review | `open-code-review` |
-
-另外内置 `openspec-archive-change`，默认不主动分配。所有 Skill 都可以在设置中按 Agent 角色启用或停用。项目自己的 Skill 放在 `<project>/.codepiddy/.pi/skills`。
-
-> OpenSpec Skill 调用 `openspec` CLI，Open Code Review Skill 调用 `ocr` CLI。Skill 指令随应用分发，使用对应能力时仍需要相应 CLI 和模型 Provider 可用。
+Pi Package 中启用的 extension 会作为显式 `--extension` 交给 Pi；其余第三方 extension 仍通过 `--no-extensions` 隔离。
 
 ## 下载与运行
 
@@ -156,7 +143,7 @@ Agent 之间不做隐藏的进程内编排。Grill 和 OpenSpec 产生的真实�
 Windows 10 / Windows 11 · x64
 ```
 
-首次运行后，需要在 Pi 原生配置中准备至少一个可用模型或 Provider，也可以在 Agent 里用 `/login` 完成受支持 Provider 的 OAuth 登录：
+首次运行后，在「设置 > Provider 与模型」配置模型或 Provider；OAuth 登录也走设置页。Pi 配置位置与上游一致：
 
 ```text
 ~/.pi/agent/models.json
@@ -225,14 +212,13 @@ npm run package:win --workspace=@codepiddy/desktop
 packages/codepiddy-desktop/              Electron Main、Preload 与 React Renderer
 packages/codepiddy-core/                 Work Item、Agent Registry、Pi RPC 与写锁
 packages/codepiddy-shared/               共享 IPC 与工作流类型
-packages/codepiddy-agent-skills/         随应用分发的固定 Skill
 packages/coding-agent-runtime/          固定内置 Pi Runtime（当前 1.1.0）
 docs/images/                             README 截图
 ```
 
 ## 更新 Pi 内核
 
-内置 Runtime 固定在 `packages/coding-agent-runtime`，当前为 Pi `1.1.0`。在 **设置 → Pi 运行时** 检查新版本，确认后从 npm 安装 `@earendil-works/pi-coding-agent`。CodePIddy 会先在独立目录校验 SDK、RPC、模型列表、命令和内置扩展，再切换到新版；现有 Agent 不会在运行中被强制中断，重启客户端后生效。安装或校验失败时保留原版本，新版启动失败会自动回退，也可以手动逐次回退。
+内置 Runtime 固定在 `packages/coding-agent-runtime`，当前为 Pi `1.1.0`。它不是用户可替换的插件：runtime 版本由 CodePIddy 开发者更新、验证并随客户端发布。设置页只显示当前版本和管理边界。
 
 源码开发模式更新内置 Runtime：
 
@@ -241,7 +227,7 @@ npm run update:pi-runtime -- <version>
 npm run build:codepiddy-runtime
 ```
 
-这只更新 Pi 内核，不更新 CodePIddy UI 或项目文件。Windows 安装包自带更新所需的 npm；源码开发模式使用本机 npm。
+开发者更新 runtime 后，必须重新构建客户端并完成会话、模型、工具、MCP、Package 和扩展 smoke test，再发布新版本。
 
 ## 安全
 
@@ -257,4 +243,4 @@ npm run build:codepiddy-runtime
 
 CodePIddy 基于开源 Pi Agent Harness 开发。Pi 继续负责模型、Provider、Session、Tool、Skill 与 Slash Command，CodePIddy 提供桌面客户端、项目管理和工作流层。
 
-本仓库保留上游 MIT License，详见 [LICENSE](LICENSE)。Bundled Skills 保留各自文件中声明的许可证和作者信息。
+本仓库保留上游 MIT License，详见 [LICENSE](LICENSE)。

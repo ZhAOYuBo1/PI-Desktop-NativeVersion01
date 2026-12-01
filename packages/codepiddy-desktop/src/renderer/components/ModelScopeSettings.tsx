@@ -1,10 +1,9 @@
-import type { AgentInstanceLocator, AgentModelOption, AgentModelScope, AgentModelSelection } from "@codepiddy/shared";
+import type { AgentInstanceLocator, AgentModelOption, AgentModelSelection } from "@codepiddy/shared";
 import { ChevronDown, ChevronUp, RefreshCw, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ProviderIcon } from "./provider-icon.tsx";
 import { SettingsCheckbox } from "./settings-checkbox.tsx";
 import { showSettingsToast } from "./settings-toast-store.ts";
-import { StateBlock } from "./state-block.tsx";
 
 const demoMode = import.meta.env.DEV && new URLSearchParams(window.location.search).has("demo");
 
@@ -12,7 +11,6 @@ const DEMO_MODELS: AgentModelOption[] = [
 	{ provider: "openai", id: "gpt-5.5", name: "GPT-5.5", reasoning: true },
 	{ provider: "openai", id: "gpt-5.4-mini", name: "GPT-5.4 Mini", reasoning: true },
 	{ provider: "anthropic", id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", reasoning: true },
-	{ provider: "deepseek", id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", reasoning: true },
 ];
 
 function modelId(model: AgentModelOption): string {
@@ -24,81 +22,60 @@ function normalizeSelection(selection: string[], allIds: string[]): string[] | n
 }
 
 export function ModelScopeSettings({
+	projectRoot,
 	activeAgent,
 	refreshToken = 0,
 	onSelectionChange,
 }: {
-	activeAgent: AgentInstanceLocator | null;
+	projectRoot: string | null;
+	activeAgent?: AgentInstanceLocator | null;
 	refreshToken?: number;
 	onSelectionChange?: (locator: AgentInstanceLocator, selection: AgentModelSelection) => void;
 }) {
-	const [scope, setScope] = useState<AgentModelScope | null>(null);
+	const [models, setModels] = useState<AgentModelOption[]>(demoMode ? DEMO_MODELS : []);
+	const [enabledModelIds, setEnabledModelIds] = useState<string[] | null>(null);
 	const [draft, setDraft] = useState<string[] | null>(null);
 	const [search, setSearch] = useState("");
 	const [loading, setLoading] = useState(false);
 	const [saving, setSaving] = useState(false);
 
-	/*
-	 * preserveDraft 用于「刷新常用模型」：只重新拉取可用模型列表，保留用户尚未
-	 * 保存的勾选和排序。Pi 原生 scoped-models-selector 的 updateModels 也是这个
-	 * 语义，刷新模型目录不应该清空用户正在编辑的选择。
-	 */
-	const load = useCallback(
-		async (options?: { preserveDraft?: boolean; reloadAgent?: boolean }): Promise<void> => {
-			if (refreshToken < 0) return;
-			if (demoMode) {
-				const next = { enabledModelIds: null, availableModels: DEMO_MODELS, applyPending: false };
-				setScope(next);
-				if (!options?.preserveDraft) setDraft(next.enabledModelIds);
-				return;
-			}
-			if (!activeAgent || !("codepiddy" in window)) {
-				setScope(null);
-				setDraft(null);
-				return;
-			}
-			setLoading(true);
-			try {
-				if (options?.reloadAgent) {
-					const result = await window.codepiddy.refreshAgentModelScope(activeAgent);
-					setScope(result.scope);
-					if (!options.preserveDraft) setDraft(result.scope.enabledModelIds);
-					onSelectionChange?.(activeAgent, result.selection);
-				} else {
-					const next = await window.codepiddy.getAgentModelScope(activeAgent);
-					setScope(next);
-					if (!options?.preserveDraft) setDraft(next.enabledModelIds);
-				}
-			} catch (caught) {
-				showSettingsToast(caught instanceof Error ? caught.message : "读取常用模型失败", "error");
-			} finally {
-				setLoading(false);
-			}
-		},
-		[activeAgent, onSelectionChange, refreshToken],
-	);
+	const load = useCallback(async (): Promise<void> => {
+		if (refreshToken < 0 || demoMode || !("codepiddy" in window)) return;
+		setLoading(true);
+		try {
+			const snapshot = await window.codepiddy.listPiResources(projectRoot ? { projectRoot } : {});
+			setModels(snapshot.models);
+			setEnabledModelIds(snapshot.enabledModelIds);
+			setDraft(snapshot.enabledModelIds);
+			if (snapshot.errors.length > 0) showSettingsToast(snapshot.errors[0] ?? "读取模型目录失败", "error");
+		} catch (caught) {
+			showSettingsToast(caught instanceof Error ? caught.message : "读取模型目录失败", "error");
+		} finally {
+			setLoading(false);
+		}
+	}, [projectRoot, refreshToken]);
 
 	useEffect(() => {
 		void load();
 	}, [load]);
 
-	const allIds = useMemo(() => (scope?.availableModels ?? []).map(modelId), [scope]);
+	const allIds = useMemo(() => models.map(modelId), [models]);
 	const enabledIds = useMemo(() => (draft === null ? allIds : draft), [allIds, draft]);
 	const enabledSet = useMemo(() => new Set(enabledIds), [enabledIds]);
 	const dirty = useMemo(() => {
-		const saved = scope?.enabledModelIds ?? null;
-		if (draft === null || saved === null) return draft !== saved;
-		return draft.length !== saved.length || draft.some((id, index) => id !== saved[index]);
-	}, [draft, scope]);
+		if (draft === null || enabledModelIds === null) return draft !== enabledModelIds;
+		return draft.length !== enabledModelIds.length || draft.some((id, index) => id !== enabledModelIds[index]);
+	}, [draft, enabledModelIds]);
 	const normalizedSearch = search.trim().toLowerCase();
 	const visibleModels = useMemo(
 		() =>
-			(scope?.availableModels ?? []).filter((model) =>
+			models.filter((model) =>
 				`${model.provider} ${model.name} ${model.id}`.toLowerCase().includes(normalizedSearch),
 			),
-		[normalizedSearch, scope],
+		[models, normalizedSearch],
 	);
 	const visibleProviders = useMemo(() => [...new Set(visibleModels.map((model) => model.provider))], [visibleModels]);
+
 	function materializedSelection(): string[] {
 		return draft === null ? [...allIds] : [...draft];
 	}
@@ -110,7 +87,7 @@ export function ModelScopeSettings({
 	}
 
 	function toggleProvider(provider: string): void {
-		const providerIds = (scope?.availableModels ?? []).filter((model) => model.provider === provider).map(modelId);
+		const providerIds = models.filter((model) => model.provider === provider).map(modelId);
 		const allProviderEnabled = providerIds.every((id) => enabledSet.has(id));
 		const current = materializedSelection();
 		const next = allProviderEnabled
@@ -119,33 +96,30 @@ export function ModelScopeSettings({
 		setDraft(normalizeSelection(next, allIds));
 	}
 
-	function moveModel(id: string, delta: -1 | 1): void {
+	function moveModel(id: string, direction: -1 | 1): void {
 		const current = materializedSelection();
 		const index = current.indexOf(id);
-		if (index < 0) return;
-		const target = index + delta;
-		if (target < 0 || target >= current.length) return;
+		const nextIndex = index + direction;
+		if (index < 0 || nextIndex < 0 || nextIndex >= current.length) return;
 		const next = [...current];
-		[next[index], next[target]] = [next[target]!, next[index]!];
-		setDraft(next);
+		next[index] = current[nextIndex] ?? "";
+		next[nextIndex] = id;
+		setDraft(normalizeSelection(next, allIds));
 	}
 
 	async function save(): Promise<void> {
-		if (!scope || !activeAgent) return;
-		if (demoMode || !("codepiddy" in window)) {
-			setScope({ ...scope, enabledModelIds: draft });
-			showSettingsToast("常用模型已保存。", "success");
-			return;
-		}
+		if (demoMode || !("codepiddy" in window)) return;
 		setSaving(true);
 		try {
-			const next = await window.codepiddy.setAgentModelScope({ ...activeAgent, enabledModelIds: draft });
-			setScope(next);
-			setDraft(next.enabledModelIds);
-			showSettingsToast(
-				next.applyPending ? "常用模型已保存；当前 Agent 运行结束后重新连接生效。" : "常用模型已保存。",
-				"success",
-			);
+			const nextEnabled = draft === null ? null : materializedSelection();
+			const snapshot = await window.codepiddy.setPiModelScope({ enabledModelIds: nextEnabled });
+			setModels(snapshot.models);
+			setEnabledModelIds(snapshot.enabledModelIds);
+			setDraft(snapshot.enabledModelIds);
+			if (activeAgent) {
+				const result = await window.codepiddy.refreshAgentModelScope(activeAgent);
+				onSelectionChange?.(activeAgent, result.selection);
+			}
 		} catch (caught) {
 			showSettingsToast(caught instanceof Error ? caught.message : "保存常用模型失败", "error");
 		} finally {
@@ -153,58 +127,27 @@ export function ModelScopeSettings({
 		}
 	}
 
-	if (!activeAgent && !demoMode) {
-		return (
-			<section className="settings-card model-scope-card">
-				<div className="settings-card-heading">
-					<div>
-						<h2>常用模型范围</h2>
-						<p>选择要固定显示在模型选择器顶部的模型。先在左侧打开一个 Agent，再配置常用模型。</p>
-					</div>
-					<div className="settings-status">需要 Agent</div>
-				</div>
-			</section>
-		);
-	}
-
 	return (
 		<section className="settings-card model-scope-card">
 			<div className="settings-card-heading">
-				<div>
-					<h2>常用模型范围</h2>
-					<p>
-						选择并排序后写入 Pi 原生 <code>settings.json</code>
-						。常用模型会显示在模型选择器顶部，仍然可以切换到全部模型。
-					</p>
-				</div>
-				<div className="skill-settings-actions">
+				<h2>常用模型</h2>
+				<div className="model-scope-actions">
 					<div className={`settings-status${dirty ? " is-warning" : ""}`}>
 						{draft === null ? "全部常用" : `${enabledIds.length} / ${allIds.length} 常用`}
 						{dirty ? " · 未保存" : ""}
 					</div>
-					{dirty ? (
-						<button
-							className="secondary-button"
-							type="button"
-							disabled={loading || saving}
-							onClick={() => void load()}
-						>
-							撤销更改
-						</button>
-					) : null}
 					<button
 						className="work-panel-icon-button"
 						type="button"
-						aria-label="刷新常用模型"
-						title="刷新常用模型"
+						aria-label="刷新模型"
+						title="刷新模型"
 						disabled={loading || saving}
-						onClick={() => void load({ preserveDraft: true, reloadAgent: true })}
+						onClick={() => void load()}
 					>
 						<RefreshCw size={14} strokeWidth={2} />
 					</button>
 				</div>
 			</div>
-
 			<div className="model-scope-toolbar">
 				<label className="model-scope-search">
 					<Search size={14} strokeWidth={2} aria-hidden="true" />
@@ -224,13 +167,6 @@ export function ModelScopeSettings({
 					</button>
 				</div>
 			</div>
-
-			{scope?.applyPending ? (
-				<StateBlock className="model-scope-pending" tone="warning" title="模型目录待重连" compact>
-					当前 Agent 正在运行，停止或重新连接后会重新读取最新模型目录。
-				</StateBlock>
-			) : null}
-
 			<div className="model-scope-list">
 				{visibleProviders.map((provider) => {
 					const providerModels = visibleModels.filter((model) => model.provider === provider);
@@ -257,7 +193,6 @@ export function ModelScopeSettings({
 								{providerModels.map((model) => {
 									const id = modelId(model);
 									const enabled = enabledSet.has(id);
-									const order = enabled ? enabledIds.indexOf(id) + 1 : 0;
 									return (
 										<div className={`model-scope-row${enabled ? " is-enabled" : ""}`} key={id}>
 											<SettingsCheckbox
@@ -270,42 +205,22 @@ export function ModelScopeSettings({
 													<small title={id}>{id}</small>
 												</span>
 											</SettingsCheckbox>
-											{enabled ? (
-												<span
-													title={`常用顺序 ${order}`}
-													style={{
-														flex: "none",
-														minWidth: 20,
-														padding: "1px 5px",
-														borderRadius: 999,
-														background: "var(--cp-accent-soft)",
-														color: "var(--cp-accent)",
-														fontSize: 10.5,
-														fontWeight: 600,
-														textAlign: "center",
-													}}
-												>
-													{order}
-												</span>
-											) : null}
 											<span className="model-scope-reorder">
 												<button
 													type="button"
 													aria-label={`上移 ${model.name}`}
-													title="上移"
 													disabled={!enabled}
 													onClick={() => moveModel(id, -1)}
 												>
-													<ChevronUp size={14} strokeWidth={2} />
+													<ChevronUp size={14} />
 												</button>
 												<button
 													type="button"
 													aria-label={`下移 ${model.name}`}
-													title="下移"
 													disabled={!enabled}
 													onClick={() => moveModel(id, 1)}
 												>
-													<ChevronDown size={14} strokeWidth={2} />
+													<ChevronDown size={14} />
 												</button>
 											</span>
 										</div>
@@ -317,12 +232,11 @@ export function ModelScopeSettings({
 				})}
 				{visibleModels.length === 0 ? <p className="provider-empty">没有匹配的模型。</p> : null}
 			</div>
-
 			<div className="settings-actions">
 				<button
 					className="primary-button"
 					type="button"
-					disabled={saving || loading || !scope}
+					disabled={saving || loading || !dirty}
 					onClick={() => void save()}
 				>
 					{saving ? "保存中…" : "保存常用模型"}

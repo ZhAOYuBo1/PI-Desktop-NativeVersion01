@@ -6,31 +6,8 @@ import { promisify } from "node:util";
 import type { AgentCommandOption } from "@codepiddy/shared";
 
 const execFileAsync = promisify(execFile);
-// Only commands for which this desktop client has an implementation should be offered.
-const DESKTOP_BUILTINS = new Set([
-	"settings",
-	"debug",
-	"mcp",
-	"llama",
-	"model",
-	"tree",
-	"thinking",
-	"export",
-	"share",
-	"copy",
-	"name",
-	"session",
-	"changelog",
-	"hotkeys",
-	"fork",
-	"clone",
-	"trust",
-	"new",
-	"compact",
-	"resume",
-	"reload",
-	"quit",
-]);
+// GUI 已有等价入口的命令不再进入聊天斜杠菜单。
+const DESKTOP_BUILTINS = new Set(["copy", "export", "compact"]);
 
 function toBuiltinCommands(raw: unknown): AgentCommandOption[] {
 	if (!Array.isArray(raw)) return [];
@@ -59,7 +36,6 @@ export async function loadPiBuiltinCommands(packageDir: string, nodeExecutable: 
 	const file = path.join(packageDir, "dist", "core", "slash-commands.js");
 	try {
 		await access(file);
-		// Pi's RPC get_commands excludes TUI built-ins in newer versions. Read the list shipped by that exact Pi version.
 		const source = `import { BUILTIN_SLASH_COMMANDS } from ${JSON.stringify(pathToFileURL(file).href)}; process.stdout.write(JSON.stringify(BUILTIN_SLASH_COMMANDS));`;
 		const { stdout } = await execFileAsync(nodeExecutable, ["--input-type=module", "--eval", source], {
 			env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
@@ -70,7 +46,7 @@ export async function loadPiBuiltinCommands(packageDir: string, nodeExecutable: 
 		const commands = toBuiltinCommands(JSON.parse(stdout) as unknown);
 		if (commands.length > 0) return commands;
 	} catch {
-		// Keep the desktop's built-in commands available if a future Pi moves its internal module.
+		// Keep the desktop commands available if a future Pi moves its internal module.
 	}
 	return toBuiltinCommands([...DESKTOP_BUILTINS].map((name) => ({ name, description: "Pi 内置命令" })));
 }

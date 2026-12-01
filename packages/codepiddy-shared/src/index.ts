@@ -197,6 +197,35 @@ export interface AgentSessionSummary {
 	isCurrent: boolean;
 }
 
+export interface ProjectSessionSummary extends AgentSessionSummary {
+	agentInstanceId: string;
+	projectId: string;
+	workItemId: string;
+	role: AgentRole;
+}
+
+export interface ListProjectSessionsInput {
+	projectId: string;
+	agents: AgentInstanceLocator[];
+}
+
+export interface ListPiResourcesInput {
+	projectRoot?: string;
+}
+
+export interface SetPiModelScopeInput {
+	enabledModelIds: string[] | null;
+}
+
+export interface PiResourceSnapshot {
+	updatedAt: string;
+	skills: AgentSkillSummary[];
+	models: AgentModelOption[];
+	enabledModelIds: string[] | null;
+	catalog: SpecialModelCatalogSnapshot;
+	errors: string[];
+}
+
 export interface SwitchAgentSessionInput extends AgentInstanceLocator {
 	sessionId: string;
 }
@@ -447,9 +476,6 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	getPiRuntimeStatus(): Promise<PiRuntimeStatus>;
 	getDiagnosticsInfo(): Promise<DiagnosticsInfo>;
 	exportDiagnostics(input: DiagnosticsExportInput): Promise<DiagnosticsExportResult | null>;
-	checkPiRuntimeUpdate(): Promise<PiRuntimeStatus>;
-	installPiRuntimeUpdate(version: string): Promise<PiRuntimeStatus>;
-	rollbackPiRuntime(): Promise<PiRuntimeStatus>;
 	restartCodePIddy(): Promise<void>;
 	saveShellPath(shellPath: string): Promise<SettingsStatus>;
 	saveShellCommandPrefix(prefix: string): Promise<SettingsStatus>;
@@ -465,6 +491,12 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	updatePiPackage(input: PiPackageActionInput): Promise<PiPackageListResult>;
 	setPiPackageExtensionEnabled(input: PiPackageExtensionInput): Promise<PiPackageListResult>;
 	choosePiPackageLocalPath(): Promise<string | null>;
+	listPiResources(input: ListPiResourcesInput): Promise<PiResourceSnapshot>;
+	setPiModelScope(input: SetPiModelScopeInput): Promise<PiResourceSnapshot>;
+	listProjectSessions(input: ListProjectSessionsInput): Promise<ProjectSessionSummary[]>;
+	listAgentSkills(input: AgentInstanceLocator): Promise<AgentSkillSummary[]>;
+	openUserSkillsFolder(): Promise<void>;
+	openProjectSkillsFolder(projectRoot: string): Promise<void>;
 	listMcpServers(projectRoot?: string): Promise<McpServerSummary[]>;
 	saveMcpServer(input: McpServerInput): Promise<McpServerSummary[]>;
 	deleteMcpServer(name: string): Promise<McpServerSummary[]>;
@@ -482,16 +514,11 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	searchLlamaCppModels(query: string): Promise<HuggingFaceModelSummary[]>;
 	getLlamaCppModelDetails(modelId: string): Promise<HuggingFaceModelDetails>;
 	onLlamaCppEvent(listener: (event: LlamaCppActionEvent) => void): () => void;
-	listAgentSkills(projectRoot?: string): Promise<AgentSkillSummary[]>;
-	getRoleSkillAssignments(): Promise<RoleSkillAssignments>;
-	setRoleSkillAssignments(input: SetRoleSkillAssignmentsInput): Promise<RoleSkillAssignments>;
 	listPromptTemplates(projectRoot?: string): Promise<PromptTemplateSummary[]>;
 	savePromptTemplate(input: PromptTemplateInput): Promise<PromptTemplateSummary[]>;
 	deletePromptTemplate(input: PromptTemplateLocator): Promise<PromptTemplateSummary[]>;
 	openPromptTemplateFolder(input: Pick<PromptTemplateLocator, "scope" | "projectRoot">): Promise<void>;
 	openPiConfigFolder(): Promise<void>;
-	openProjectSkillsFolder(projectRoot: string): Promise<void>;
-	openBuiltinSkillsFolder(): Promise<void>;
 	openExternalUrl(url: string): Promise<void>;
 	getAgentModelSelection(input: AgentInstanceLocator): Promise<AgentModelSelection>;
 	getAgentModelScope(input: AgentInstanceLocator): Promise<AgentModelScope>;
@@ -1083,14 +1110,9 @@ export interface HuggingFaceModelDetails {
 
 export interface PiRuntimeStatus {
 	bundledVersion: string;
-	currentVersion: string;
-	rollbackVersion: string | null;
 	runningVersion: string;
-	latestVersion: string | null;
-	updateAvailable: boolean;
-	restartRequired: boolean;
-	npmAvailable: boolean;
-	warning: string | null;
+	// Runtime upgrades are shipped with CodePIddy and are never installed by the renderer.
+	managedBy: "developer";
 }
 
 export interface DiagnosticsInfo {
@@ -1120,7 +1142,7 @@ export interface DiagnosticsExportResult {
 	includedSession: boolean;
 }
 
-export type AgentSkillSource = "builtin" | "codex" | "agents" | "pi" | "project" | "package";
+export type AgentSkillSource = "user" | "project" | "temporary" | "package";
 
 export interface AgentSkillSummary {
 	id: string;
@@ -1128,14 +1150,7 @@ export interface AgentSkillSummary {
 	description: string;
 	filePath: string;
 	source: AgentSkillSource;
-}
-
-export type RoleSkillAssignments = Record<AgentRole, string[]>;
-
-export interface SetRoleSkillAssignmentsInput {
-	role: AgentRole;
-	skillIds: string[];
-	projectRoot?: string;
+	sourceLabel: string;
 }
 
 export const PROMPT_TEMPLATE_SCOPES = ["user", "project"] as const;

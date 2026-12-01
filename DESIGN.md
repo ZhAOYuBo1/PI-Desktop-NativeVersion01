@@ -186,7 +186,7 @@ components:
 
 **The Two-Layer Font Rule.** UI 固定使用 `Monaspace Argon -> Maple Mono NF CN`。前者有字形时优先走前者，中文和前者没有的象形字符由后者接住。不要再引入第三种 UI 字体。
 
-**The Fixed Scale Rule.** 产品界面不使用 `clamp()` 流体字号。字号是固定的梯级，由全局 `--font-scale` 统一缩放。
+**The Fixed Scale Rule.** 产品界面不使用 `clamp()` 流体字号。字号由 `--cp-text-meta / label / mono / body / subtitle / title` 固定梯级表达，组件不写裸 px。
 
 **The Mono-Is-Code Rule.** 等宽字体只用于代码、路径、命令、数值。按钮文案、标签、标题一律用 sans——给 UI 文字套 monospace 是最容易暴露"AI 生成感"的细节之一。
 
@@ -316,7 +316,7 @@ components:
 
 ### Settings
 
-设置页是左侧分类导航 + 右侧内容，一次只显示一个分类：`常规`（Pi 运行时、Shell、工具、Codemode、缓存预热、上下文压缩、诊断）、`集成`（Provider 与模型、llama.cpp、MCP 服务、分享）、`Agent`（Agent Skills、Prompt 模板、Pi Packages）。导航是 208px 的次级底色列，选中项白底抬起；不再把所有设置堆在同一页。
+设置页是左侧分类导航 + 右侧内容，一次只显示一个分类：`常规`（Pi 运行时、Shell、工具、Codemode、缓存预热、上下文压缩、诊断）、`集成`（Provider 与模型、llama.cpp、MCP 服务、分享）、`Agent`（Skills、Prompt 模板、Pi Packages）。Pi 运行时页只显示版本和管理边界，不提供用户自行更新或回退。Skills 页只读展示当前 Pi Session 实际发现的 Skill、来源和路径，不提供客户端自建的按 Agent 角色分配。导航是 208px 的次级底色列，选中项白底抬起；不再把所有设置堆在同一页。
 
 - **Provider 与模型**：读写 Pi 原生 `~/.pi/agent/models.json`。直接 API Key 用 Electron safeStorage 加密保存在本机，models.json 里只写 `$ENV` 引用，启动 Agent 时通过环境变量注入，不落明文；也可选择 Pi 原生 `!command`，客户端只保存命令文本，由 Pi 使用 configured shell 执行并读取 stdout。下方“常用模型范围”把选中的模型写入 Pi 原生 `settings.json` 的 `enabledModels`；模型选择器优先显示“常用模型 · provider”，部分选择时再显示“其他模型”，明确清空常用列表时才显示“全部模型”。
 - **Pi 运行时 / 项目信任**：读取 Pi 原生 `~/.pi/agent/trust.json`。只有项目存在需要信任的本地资源且没有已保存或继承决定时才弹窗；可选择信任当前项目、信任父目录、不信任或稍后。Agent 不再无条件使用 `--approve`，项目资源是否加载由 trust 决定。

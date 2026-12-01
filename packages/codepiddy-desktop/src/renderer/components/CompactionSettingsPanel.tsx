@@ -1,5 +1,4 @@
 import type {
-	AgentInstanceLocator,
 	AgentModelOption,
 	CompactionModelOverride,
 	ContextCompactionSettings,
@@ -116,11 +115,11 @@ function modelKey(model: AgentModelOption): string {
 
 export function CompactionSettingsPanel({
 	settings,
-	activeAgent,
+	projectRoot,
 	onStatusChange,
 }: {
 	settings: ContextCompactionSettings | null;
-	activeAgent: AgentInstanceLocator | null;
+	projectRoot: string | null;
 	onStatusChange?: (status: SettingsStatus) => void;
 }) {
 	const [draft, setDraft] = useState<CompactionDraft>(() => toDraft(settings ?? defaultContextCompactionSettings()));
@@ -139,20 +138,20 @@ export function CompactionSettingsPanel({
 			setModels(DEMO_MODELS);
 			return;
 		}
-		if (!activeAgent || !("codepiddy" in window)) {
+		if (!("codepiddy" in window)) {
 			setModels([]);
 			return;
 		}
 		setModelsLoading(true);
 		try {
-			const scope = await window.codepiddy.getAgentModelScope(activeAgent);
-			setModels(scope.availableModels);
+			const snapshot = await window.codepiddy.listPiResources(projectRoot ? { projectRoot } : {});
+			setModels(snapshot.models);
 		} catch (caught) {
 			showSettingsToast(caught instanceof Error ? caught.message : "读取可用模型失败", "error");
 		} finally {
 			setModelsLoading(false);
 		}
-	}, [activeAgent]);
+	}, [projectRoot]);
 
 	useEffect(() => {
 		void loadModels();
@@ -238,10 +237,6 @@ export function CompactionSettingsPanel({
 			<div className="settings-card-heading">
 				<div>
 					<h2>上下文压缩</h2>
-					<p>
-						配置 Pi 原生的自动压缩和分支摘要参数。手动 <code>/compact</code> 仍然可用；这里控制的是自动触发阈值和
-						压缩后保留的上下文。
-					</p>
 				</div>
 				<div className="skill-settings-actions">
 					<div className="settings-status">{saving ? "保存中" : dirty ? "未保存" : "已保存"}</div>
@@ -262,7 +257,6 @@ export function CompactionSettingsPanel({
 				<div className="compaction-section-heading">
 					<div>
 						<h3>自动压缩</h3>
-						<p>上下文接近模型窗口上限时，Pi 自动压缩旧消息并继续对话。</p>
 					</div>
 					<SettingsCheckbox checked={draft.enabled} onChange={(enabled) => updateDraft({ enabled })}>
 						<span className="compaction-inline-label">{draft.enabled ? "已启用" : "已关闭"}</span>
@@ -278,7 +272,6 @@ export function CompactionSettingsPanel({
 							value={draft.reserveTokens}
 							onChange={(event) => updateDraft({ reserveTokens: event.target.value })}
 						/>
-						<small>越大越早触发压缩，给下一轮请求和回复留出空间。</small>
 					</label>
 					<label className="settings-field">
 						<span>保留最近 Token</span>
@@ -289,7 +282,6 @@ export function CompactionSettingsPanel({
 							value={draft.keepRecentTokens}
 							onChange={(event) => updateDraft({ keepRecentTokens: event.target.value })}
 						/>
-						<small>压缩后保留的最近原始对话越多，上下文越完整，请求也越大。</small>
 					</label>
 				</div>
 			</div>
@@ -298,7 +290,6 @@ export function CompactionSettingsPanel({
 				<div className="compaction-section-heading">
 					<div>
 						<h3>分支摘要</h3>
-						<p>Pi 在会话树切换分支时生成摘要，避免离开的分支上下文完全丢失。</p>
 					</div>
 				</div>
 				<div className="compaction-token-grid">
@@ -311,7 +302,6 @@ export function CompactionSettingsPanel({
 							value={draft.branchSummaryReserveTokens}
 							onChange={(event) => updateDraft({ branchSummaryReserveTokens: event.target.value })}
 						/>
-						<small>用于摘要请求的预留空间。</small>
 					</label>
 				</div>
 				<SettingsCheckbox
@@ -320,7 +310,6 @@ export function CompactionSettingsPanel({
 					onChange={(skipPrompt) => updateDraft({ branchSummarySkipPrompt: skipPrompt })}
 				>
 					<strong>跳过分支摘要确认</strong>
-					<small>开启后切换分支时不询问，默认不生成摘要；关闭时保留 Pi 的确认流程。</small>
 				</SettingsCheckbox>
 			</div>
 
@@ -328,7 +317,6 @@ export function CompactionSettingsPanel({
 				<div className="compaction-section-heading">
 					<div>
 						<h3>单模型覆盖</h3>
-						<p>这是全局自动压缩的补充：未配置的模型继续使用上面的全局参数，只有这里添加的模型使用自己的值。</p>
 					</div>
 					<span className="settings-status">{configuredOverrideKeys.length} 个</span>
 				</div>
@@ -337,7 +325,7 @@ export function CompactionSettingsPanel({
 					<SelectMenu
 						label="添加模型覆盖"
 						value=""
-						placeholder={models.length > 0 ? "选择模型" : "打开一个 Agent 后读取模型"}
+						placeholder={models.length > 0 ? "选择模型" : "读取模型中"}
 						searchable
 						searchPlaceholder="搜索模型或 Provider"
 						options={availableModels.map((model) => ({
@@ -417,7 +405,6 @@ export function CompactionSettingsPanel({
 					{saving ? "保存中…" : "保存压缩设置"}
 				</button>
 			</div>
-			<small>设置写入 Pi 原生 settings.json；修改后，新启动或重置后的 Agent 才会使用新值。</small>
 		</section>
 	);
 }

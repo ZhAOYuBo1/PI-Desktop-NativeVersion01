@@ -1,4 +1,4 @@
-import type { AgentCommandOption, AgentModelSelection } from "@codepiddy/shared";
+import type { AgentCommandOption } from "@codepiddy/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isExecutableSlashInvocation, shouldExecuteCommandOnSelect } from "./slash-command-utils.ts";
 
@@ -14,14 +14,12 @@ export function SlashCommandMenu({
 	query,
 	commands,
 	loading = false,
-	modelSelection,
 	onSelect,
 	onExecute,
 }: {
 	query: string;
 	commands: AgentCommandOption[];
 	loading?: boolean;
-	modelSelection?: AgentModelSelection;
 	onSelect(command: string): void;
 	onExecute(command: string): void;
 }) {
@@ -31,71 +29,19 @@ export function SlashCommandMenu({
 	const keyboardScrollRef = useRef(false);
 	const items = useMemo<MenuItem[]>(() => {
 		if (!query.startsWith("/")) return [];
-		const firstSpace = query.indexOf(" ");
-		if (firstSpace === -1) {
-			const normalized = query.slice(1).toLowerCase();
-			return commands
-				.filter((item) => `${item.name} ${item.description} ${item.source}`.toLowerCase().includes(normalized))
-				.map((item) => ({
-					value: `${item.command} `,
-					label: `${item.command}${item.argumentHint ? ` ${item.argumentHint}` : ""}`,
-					description: item.description || "Pi command",
-					source: item.source,
-					executeOnSelect: shouldExecuteCommandOnSelect(item),
-				}));
-		}
-		const commandName = query.slice(1, firstSpace);
-		const argumentPrefix = query
-			.slice(firstSpace + 1)
-			.trim()
-			.toLowerCase();
-		if (commandName === "model" && modelSelection) {
-			const models = modelSelection.availableModels.filter((model) =>
-				`${model.provider}/${model.id} ${model.name}`.toLowerCase().includes(argumentPrefix),
-			);
-			return [
-				{
-					value: "/model ",
-					label: "/model",
-					description: "打开 Pi 模型选择器",
-					source: "builtin",
-					executeOnSelect: true,
-				},
-				...models.map((model) => ({
-					value: `/model ${model.provider}/${model.id} `,
-					label: model.id,
-					description: `${model.provider} · ${model.name}`,
-					source: "model",
-					executeOnSelect: true,
-				})),
-			];
-		}
-		if (commandName === "thinking" && modelSelection) {
-			return [
-				{
-					value: "/thinking ",
-					label: "/thinking",
-					description: "打开 Pi Thinking Level 选择器",
-					source: "builtin",
-					executeOnSelect: true,
-				},
-				...modelSelection.availableThinkingLevels
-					.filter((level) => level.toLowerCase().includes(argumentPrefix))
-					.map((level) => ({
-						value: `/thinking ${level} `,
-						label: level,
-						description: "Thinking Level",
-						source: "thinking",
-						executeOnSelect: true,
-					})),
-			];
-		}
-		return [];
-	}, [commands, modelSelection, query]);
-	const invocationIsExecutable = useMemo(
-		() => isExecutableSlashInvocation(query, commands, modelSelection),
-		[commands, modelSelection, query],
-	);
+		if (query.includes(" ")) return [];
+		const normalized = query.slice(1).toLowerCase();
+		return commands
+			.filter((item) => `${item.name} ${item.description} ${item.source}`.toLowerCase().includes(normalized))
+			.map((item) => ({
+				value: `${item.command} `,
+				label: `${item.command}${item.argumentHint ? ` ${item.argumentHint}` : ""}`,
+				description: item.description || "Pi command",
+				source: item.source,
+				executeOnSelect: shouldExecuteCommandOnSelect(item),
+			}));
+	}, [commands, query]);
+	const invocationIsExecutable = useMemo(() => isExecutableSlashInvocation(query, commands), [commands, query]);
 
 	const visible = items.length > 0 && dismissedQuery !== query;
 

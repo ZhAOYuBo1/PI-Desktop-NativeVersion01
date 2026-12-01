@@ -2,6 +2,7 @@ import type {
 	AgentClientEvent,
 	AgentInstanceLocator,
 	AgentModelRefreshResult,
+	AgentSkillSummary,
 	ArchiveWorkItemInput,
 	AuthClientEvent,
 	AuthMethodType,
@@ -18,6 +19,8 @@ import type {
 	ExtensionUiResponseInput,
 	ForkAgentSessionInput,
 	InvokeAgentBuiltinCommandInput,
+	ListPiResourcesInput,
+	ListProjectSessionsInput,
 	LlamaCppActionEvent,
 	McpActionInput,
 	McpProjectOverrideInput,
@@ -27,6 +30,8 @@ import type {
 	PiPackageExtensionInput,
 	PiPackageListResult,
 	PiPackageUpdateSummary,
+	PiResourceSnapshot,
+	ProjectSessionSummary,
 	PromptTemplateInput,
 	PromptTemplateLocator,
 	PromptTemplateSummary,
@@ -39,8 +44,8 @@ import type {
 	SetAgentModelInput,
 	SetAgentModelScopeInput,
 	SetAgentThinkingInput,
+	SetPiModelScopeInput,
 	SetProjectTrustInput,
-	SetRoleSkillAssignmentsInput,
 	ShareAgentSessionResult,
 	ShareSettingsStatus,
 	SwitchAgentSessionInput,
@@ -92,6 +97,9 @@ const channels = {
 	refreshAgentModelScope: "codepiddy:agent:model:scope:refresh",
 	getAgentModelCatalog: "codepiddy:agent:model:catalog:get",
 	getAgentCommands: "codepiddy:agent:commands:get",
+	listPiResources: "codepiddy:pi:resources:list",
+	setPiModelScope: "codepiddy:pi:model-scope:set",
+	listProjectSessions: "codepiddy:project:sessions:list",
 	getProjectWriteLeaseStatus: "codepiddy:write-lease:get",
 	clearStaleProjectWriteLease: "codepiddy:write-lease:clear-stale",
 	setAgentModel: "codepiddy:agent:model:set",
@@ -114,16 +122,14 @@ const channels = {
 	restoreWorkItem: "codepiddy:work-item:restore",
 	respondToExtensionUi: "codepiddy:agent:extension-ui-response",
 	getPendingExtensionUiRequest: "codepiddy:agent:extension-ui:get-pending",
-	settingsListSkills: "codepiddy:settings:skills:list",
-	settingsGetRoleSkills: "codepiddy:settings:role-skills:get",
-	settingsSetRoleSkills: "codepiddy:settings:role-skills:set",
 	settingsListPromptTemplates: "codepiddy:settings:prompt-templates:list",
 	settingsSavePromptTemplate: "codepiddy:settings:prompt-templates:save",
 	settingsDeletePromptTemplate: "codepiddy:settings:prompt-templates:delete",
 	settingsOpenPromptTemplateFolder: "codepiddy:settings:prompt-templates:open-folder",
 	settingsOpenPiConfig: "codepiddy:settings:pi-config:open",
+	settingsListSkills: "codepiddy:settings:skills:list",
+	settingsOpenUserSkills: "codepiddy:settings:user-skills:open",
 	settingsOpenProjectSkills: "codepiddy:settings:project-skills:open",
-	settingsOpenBuiltinSkills: "codepiddy:settings:builtin-skills:open",
 	settingsShareGet: "codepiddy:settings:share:get",
 	settingsShareChooseGitHubCli: "codepiddy:settings:share:github-cli:choose",
 	settingsShareSetGitHubCliPath: "codepiddy:settings:share:github-cli:set",
@@ -161,9 +167,6 @@ const channels = {
 	llamaCppEvent: "codepiddy:llama-cpp:event",
 	settingsStatus: "codepiddy:settings:status",
 	piRuntimeStatus: "codepiddy:pi-runtime:status",
-	piRuntimeCheck: "codepiddy:pi-runtime:check",
-	piRuntimeInstall: "codepiddy:pi-runtime:install",
-	piRuntimeRollback: "codepiddy:pi-runtime:rollback",
 	piRuntimeRestart: "codepiddy:pi-runtime:restart",
 	diagnosticsInfo: "codepiddy:diagnostics:info",
 	diagnosticsExport: "codepiddy:diagnostics:export",
@@ -211,6 +214,17 @@ const api: CodePIddyClientApi = {
 		ipcRenderer.invoke(channels.refreshAgentModelScope, input),
 	getAgentModelCatalog: (input: AgentInstanceLocator) => ipcRenderer.invoke(channels.getAgentModelCatalog, input),
 	getAgentCommands: (input: AgentInstanceLocator) => ipcRenderer.invoke(channels.getAgentCommands, input),
+	listPiResources: (input: ListPiResourcesInput): Promise<PiResourceSnapshot> =>
+		ipcRenderer.invoke(channels.listPiResources, input),
+	setPiModelScope: (input: SetPiModelScopeInput): Promise<PiResourceSnapshot> =>
+		ipcRenderer.invoke(channels.setPiModelScope, input),
+	listProjectSessions: (input: ListProjectSessionsInput): Promise<ProjectSessionSummary[]> =>
+		ipcRenderer.invoke(channels.listProjectSessions, input),
+	listAgentSkills: (input: AgentInstanceLocator): Promise<AgentSkillSummary[]> =>
+		ipcRenderer.invoke(channels.settingsListSkills, input),
+	openUserSkillsFolder: () => ipcRenderer.invoke(channels.settingsOpenUserSkills),
+	openProjectSkillsFolder: (projectRoot: string) =>
+		ipcRenderer.invoke(channels.settingsOpenProjectSkills, projectRoot),
 	getProjectWriteLeaseStatus: (projectId: string) =>
 		ipcRenderer.invoke(channels.getProjectWriteLeaseStatus, projectId),
 	clearStaleProjectWriteLease: (projectId: string) =>
@@ -289,9 +303,6 @@ const api: CodePIddyClientApi = {
 	getDiagnosticsInfo: (): Promise<DiagnosticsInfo> => ipcRenderer.invoke(channels.diagnosticsInfo),
 	exportDiagnostics: (input: DiagnosticsExportInput): Promise<DiagnosticsExportResult | null> =>
 		ipcRenderer.invoke(channels.diagnosticsExport, input),
-	checkPiRuntimeUpdate: () => ipcRenderer.invoke(channels.piRuntimeCheck),
-	installPiRuntimeUpdate: (version: string) => ipcRenderer.invoke(channels.piRuntimeInstall, version),
-	rollbackPiRuntime: () => ipcRenderer.invoke(channels.piRuntimeRollback),
 	restartCodePIddy: () => ipcRenderer.invoke(channels.piRuntimeRestart),
 	saveShellPath: (shellPath: string) => ipcRenderer.invoke(channels.settingsSaveShell, shellPath),
 	saveShellCommandPrefix: (prefix: string) => ipcRenderer.invoke(channels.settingsSaveShellCommandPrefix, prefix),
@@ -339,10 +350,6 @@ const api: CodePIddyClientApi = {
 		ipcRenderer.on(channels.llamaCppEvent, handler);
 		return () => ipcRenderer.removeListener(channels.llamaCppEvent, handler);
 	},
-	listAgentSkills: (projectRoot?: string) => ipcRenderer.invoke(channels.settingsListSkills, projectRoot),
-	getRoleSkillAssignments: () => ipcRenderer.invoke(channels.settingsGetRoleSkills),
-	setRoleSkillAssignments: (input: SetRoleSkillAssignmentsInput) =>
-		ipcRenderer.invoke(channels.settingsSetRoleSkills, input),
 	listPromptTemplates: (projectRoot?: string): Promise<PromptTemplateSummary[]> =>
 		ipcRenderer.invoke(channels.settingsListPromptTemplates, projectRoot),
 	savePromptTemplate: (input: PromptTemplateInput): Promise<PromptTemplateSummary[]> =>
@@ -352,9 +359,6 @@ const api: CodePIddyClientApi = {
 	openPromptTemplateFolder: (input: Pick<PromptTemplateLocator, "scope" | "projectRoot">): Promise<void> =>
 		ipcRenderer.invoke(channels.settingsOpenPromptTemplateFolder, input),
 	openPiConfigFolder: () => ipcRenderer.invoke(channels.settingsOpenPiConfig),
-	openProjectSkillsFolder: (projectRoot: string) =>
-		ipcRenderer.invoke(channels.settingsOpenProjectSkills, projectRoot),
-	openBuiltinSkillsFolder: () => ipcRenderer.invoke(channels.settingsOpenBuiltinSkills),
 	openExternalUrl: (url: string) => ipcRenderer.invoke(channels.openExternalUrl, url),
 	onAgentEvent: (listener) => {
 		const handler = (_event: Electron.IpcRendererEvent, event: AgentClientEvent) => listener(event);

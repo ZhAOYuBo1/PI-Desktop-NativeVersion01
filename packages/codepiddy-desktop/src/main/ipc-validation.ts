@@ -18,6 +18,8 @@ import type {
 	JsonObject,
 	JsonValue,
 	LaneKind,
+	ListPiResourcesInput,
+	ListProjectSessionsInput,
 	LlamaCppAction,
 	McpActionInput,
 	McpClientRegistration,
@@ -46,8 +48,8 @@ import type {
 	SetAgentModelInput,
 	SetAgentModelScopeInput,
 	SetAgentThinkingInput,
+	SetPiModelScopeInput,
 	SetProjectTrustInput,
-	SetRoleSkillAssignmentsInput,
 	SwitchAgentSessionInput,
 	TerminalResizeInput,
 	TerminalStartInput,
@@ -279,6 +281,38 @@ export function parseAgentLocator(value: unknown): AgentInstanceLocator {
 	};
 }
 
+function stringIdArray(value: unknown, label: string, maximum: number): string[] {
+	if (!Array.isArray(value)) throw new Error(`${label} 必须是数组`);
+	if (value.length > maximum) throw new Error(`${label} 超过最大长度 ${maximum}`);
+	return value.map((item, index) => text(item, `${label}[${index}]`, 256));
+}
+
+export function parseListPiResourcesInput(value: unknown): ListPiResourcesInput {
+	const input = record(value, "Pi Resources");
+	const projectRoot =
+		input.projectRoot === undefined || input.projectRoot === null ? undefined : parseProjectRoot(input.projectRoot);
+	return projectRoot ? { projectRoot } : {};
+}
+
+export function parseSetPiModelScopeInput(value: unknown): SetPiModelScopeInput {
+	const input = record(value, "Pi Model Scope");
+	const enabledModelIds =
+		input.enabledModelIds === null ? null : stringIdArray(input.enabledModelIds, "Enabled Model IDs", 1000);
+	return { enabledModelIds };
+}
+
+export function parseListProjectSessionsInput(value: unknown): ListProjectSessionsInput {
+	const input = record(value, "Project Sessions");
+	const projectId = parseProjectId(input.projectId);
+	if (!Array.isArray(input.agents) || input.agents.length > 200) throw new Error("Agent 列表格式无效");
+	const agents = input.agents.map((item) => {
+		const locator = parseAgentLocator(item);
+		if (locator.projectId !== projectId) throw new Error("Agent 不属于当前项目");
+		return locator;
+	});
+	return { projectId, agents };
+}
+
 export function parseCreateAgentInput(value: unknown): CreateAgentInput {
 	const input = record(value, "Create Agent");
 	return {
@@ -398,16 +432,6 @@ export function parseExtensionUiResponseInput(value: unknown): ExtensionUiRespon
 		result.cancelled = true;
 	}
 	return result;
-}
-
-export function parseRoleSkillAssignmentsInput(value: unknown): SetRoleSkillAssignmentsInput {
-	const input = record(value, "Role Skills");
-	if (!Array.isArray(input.skillIds)) throw new Error("Skill IDs 必须是数组");
-	return {
-		role: role(input.role),
-		skillIds: [...new Set(input.skillIds.map((item) => text(item, "Skill ID", 2048)))],
-		...(input.projectRoot === undefined ? {} : { projectRoot: projectRoot(input.projectRoot) }),
-	};
 }
 
 export function parseProjectId(value: unknown): string {
@@ -541,7 +565,7 @@ export function parseWorkspaceRevealEntryInput(value: unknown): WorkspaceRevealE
 	if (input.kind !== "file" && input.kind !== "dir") throw new Error("条目类型无效");
 	return {
 		projectRoot: projectRoot(input.projectRoot),
-		relativePath: workspaceRelativePath(input.relativePath, "路径"),
+		relativePath: input.relativePath === "" ? "" : workspaceRelativePath(input.relativePath, "路径"),
 		kind: input.kind,
 	};
 }

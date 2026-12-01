@@ -563,7 +563,6 @@ export function McpSettings({
 			<div className="mcp-settings-toolbar">
 				<div>
 					<strong>连接控制</strong>
-					<small>{activeAgent ? "重连当前 Agent 会重新连接全部 MCP 服务。" : "打开一个 Agent 后可重连。"}</small>
 				</div>
 				<div className="mcp-settings-actions">
 					<button

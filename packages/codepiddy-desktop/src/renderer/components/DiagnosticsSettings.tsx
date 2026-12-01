@@ -8,15 +8,9 @@ import { showSettingsToast } from "./settings-toast-store.ts";
 const DEMO_INFO: DiagnosticsInfo = {
 	codepiddyVersion: "0.1.0",
 	piRuntime: {
-		bundledVersion: "1.0.1",
-		currentVersion: "1.0.1",
-		rollbackVersion: null,
-		runningVersion: "1.0.1",
-		latestVersion: null,
-		updateAvailable: false,
-		restartRequired: false,
-		npmAvailable: true,
-		warning: null,
+		bundledVersion: "1.1.0",
+		runningVersion: "1.1.0",
+		managedBy: "developer",
 	},
 	platform: "win32",
 	architecture: "x64",
@@ -114,7 +108,6 @@ export function DiagnosticsSettings({
 			<div className="settings-card-heading">
 				<div>
 					<h2>诊断</h2>
-					<p>导出 CodePIddy、Pi、系统环境、Agent、Provider、MCP、信任状态和日志，便于定位问题。</p>
 				</div>
 				<button className="secondary-button" type="button" disabled={loading} onClick={() => void loadInfo()}>
 					<RefreshCw size={13} strokeWidth={2} /> {loading ? "刷新中…" : "刷新状态"}
@@ -214,7 +207,6 @@ export function DiagnosticsSettings({
 						<ShieldAlert size={16} strokeWidth={2} />
 						<div>
 							<strong>隐私确认</strong>
-							<p>日志和会话可能包含文件路径、命令输出和凭据片段。基础脱敏不能保证覆盖所有自由文本。</p>
 						</div>
 					</div>
 					<div className="diagnostics-export-summary">
