@@ -113,6 +113,9 @@ Pi 1.7.0 用以下四项取代 `showCacheMissNotices`：
 
 Pi 1.5.2 起在恢复 Session 时，如果原工作目录已不存在，会提供 `Continue` / `Fork` / `Cancel`；Fork 会把 Session 复制到当前目录并生成新 ID。客户端当前 Session 切换入口需要验证并补同样决策。
 
+状态：已完成（批次 80，代码提交 `dd9007691`）。Continue 使用公开 SDK 的 cwd override；
+Fork 使用 `SessionManager.forkFrom()`；新建 Session 的 `cwdExists` 和跨项目异步列表覆盖也已修复。
+
 验收：
 
 - 删除或重命名测试项目目录后打开旧 Session。
@@ -122,6 +125,9 @@ Pi 1.5.2 起在恢复 Session 时，如果原工作目录已不存在，会提�
 ### 5. 分享目标设置
 
 Pi 1.3.0 新增 `sessionShareDestination: "auto" | "gist" | "radius"`。客户端分享页目前有自己的选择状态，需要与 Pi 原生设置对齐，避免 GUI 和 `/share` 行为不同。
+
+状态：已完成（批次 80）。设置页只读写 Pi 原生 `settings.json`；`auto` 在 Radius 可用时使用
+Radius，否则使用 GitHub gist。
 
 验收：
 
@@ -152,6 +158,9 @@ Pi 1.3.0 新增 `sessionShareDestination: "auto" | "gist" | "radius"`。客户�
 ### 7. 模型配置诊断
 
 Pi 1.7 会在 `createAgentSessionServices()` 的 `diagnostics` 中报告非法 `models.json`，例如把 `contextWindow` 写成字符串。客户端需要把 Agent 启动诊断显示为持久 `StateBlock`，而不是只在后续表现为“模型不存在”或“没有 API Key”。
+
+状态：已完成（批次 80）。Agent stderr 中的 `models.json error` 会进入运行时诊断，Provider /
+模型页的 resources helper 也返回完整 schema 错误。
 
 验收：
 
@@ -255,7 +264,7 @@ Pi 1.6.0 把内置 llama.cpp 默认连接从 `http://127.0.0.1:8080` 改为 `htt
 | 批次 | 范围 | 依赖 |
 | --- | --- | --- |
 | 79 | P0 Telemetry 删除、Cache notices 四项、扩展类型基线 | 已验收，代码提交 `f9ade1426` |
-| 80 | Session 缺失目录 Fork、分享目标、模型诊断 | 批次 79 |
+| 80 | Session 缺失目录 Fork、分享目标、模型诊断 | 已验收，代码提交 `dd9007691` |
 | 81 | Codemode 图片、usage 实际成本、responseModel | 批次 80 |
 | 82 | Pi Package 更新摘要 / changelog、模型目录刷新、Bash 截断错误、llama.cpp 默认端口 | 批次 81 |
 | 83 | 真实 Electron 全量回归、README / PRODUCT / DESIGN / audit 收口、版本发布 | 批次 79-82 |
