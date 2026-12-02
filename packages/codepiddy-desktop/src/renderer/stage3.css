@@ -83,6 +83,11 @@
   line-height: 1.5;
 }
 
+.share-destination-field {
+  max-width: 520px;
+  padding-left: 42px;
+}
+
 .share-setting-details {
   display: flex;
   align-items: center;
@@ -1887,6 +1892,7 @@
 
   .share-setting-details,
   .share-setting-path,
+  .share-destination-field,
   .share-path-field,
   .share-setting-section > .settings-actions {
     padding-left: 0;

@@ -1,6 +1,6 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import type { AgentImageAttachment } from "@codepiddy/shared";
+import type { AgentImageAttachment, AgentRuntimeDiagnostic } from "@codepiddy/shared";
 
 interface PendingRequest {
 	resolve(value: Record<string, unknown>): void;
@@ -9,6 +9,18 @@ interface PendingRequest {
 }
 
 const STDERR_LIMIT = 64 * 1024;
+const ANSI_ESCAPE_PATTERN = /\u001b\[[0-?]*[ -/]*[@-~]/gu;
+
+export function parsePiRuntimeDiagnosticLine(line: string): Omit<AgentRuntimeDiagnostic, "createdAt"> | null {
+	const clean = line.replace(ANSI_ESCAPE_PATTERN, "").trim();
+	const match = /^(Warning|Error):\s+(models\.json error:\s+.+)$/u.exec(clean);
+	if (!match?.[2]) return null;
+	return {
+		source: "models",
+		level: match[1] === "Error" ? "error" : "warning",
+		message: match[2].trim(),
+	};
+}
 
 export function rpcRequestTimeoutMs(commandType: string): number {
 	if (commandType === "compact") return 10 * 60_000;
@@ -53,8 +65,25 @@ export class PiRpcProcess {
 			stdio: ["pipe", "pipe", "pipe"],
 		});
 		this.child = child;
+		const stderrDecoder = new StringDecoder("utf8");
+		let stderrBuffer = "";
 		child.stderr.on("data", (chunk: Buffer) => {
-			this.stderr = `${this.stderr}${chunk.toString("utf8")}`.slice(-STDERR_LIMIT);
+			const text = stderrDecoder.write(chunk);
+			this.stderr = `${this.stderr}${text}`.slice(-STDERR_LIMIT);
+			stderrBuffer += text;
+			let newline = stderrBuffer.indexOf("\n");
+			while (newline !== -1) {
+				const line = stderrBuffer.slice(0, newline);
+				stderrBuffer = stderrBuffer.slice(newline + 1);
+				const diagnostic = parsePiRuntimeDiagnosticLine(line);
+				if (diagnostic) {
+					this.emit({
+						type: "runtime_diagnostic",
+						diagnostic: { ...diagnostic, createdAt: new Date().toISOString() },
+					});
+				}
+				newline = stderrBuffer.indexOf("\n");
+			}
 		});
 		const decoder = new StringDecoder("utf8");
 		let buffer = "";

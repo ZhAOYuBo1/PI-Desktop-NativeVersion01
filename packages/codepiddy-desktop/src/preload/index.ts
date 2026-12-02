@@ -2,6 +2,7 @@ import type {
 	AgentClientEvent,
 	AgentInstanceLocator,
 	AgentModelRefreshResult,
+	AgentRuntimeDiagnostic,
 	AgentSkillSummary,
 	AgentToolInventorySnapshot,
 	ArchiveWorkItemInput,
@@ -48,6 +49,7 @@ import type {
 	RunLlamaCppActionInput,
 	SaveLlamaCppConfigInput,
 	SendAgentPromptInput,
+	SessionShareDestination,
 	SetAgentModelInput,
 	SetAgentModelScopeInput,
 	SetAgentThinkingInput,
@@ -78,6 +80,7 @@ const channels = {
 	invokeAgentBuiltinCommand: "codepiddy:agent:command:invoke",
 	cloneAgentSession: "codepiddy:agent:session:clone",
 	getAgentSessionSnapshot: "codepiddy:agent:session:get",
+	getAgentRuntimeDiagnostics: "codepiddy:agent:diagnostics:get",
 	forkAgentSession: "codepiddy:agent:session:fork",
 	shareAgentSession: "codepiddy:agent:session:share",
 	listAgentSessions: "codepiddy:agent:session:list",
@@ -148,6 +151,7 @@ const channels = {
 	settingsShareGet: "codepiddy:settings:share:get",
 	settingsShareChooseGitHubCli: "codepiddy:settings:share:github-cli:choose",
 	settingsShareSetGitHubCliPath: "codepiddy:settings:share:github-cli:set",
+	settingsShareSetDestination: "codepiddy:settings:share:destination:set",
 	openExternalUrl: "codepiddy:app:open-external-url",
 	settingsSaveShell: "codepiddy:settings:shell:save",
 	settingsSaveShellCommandPrefix: "codepiddy:settings:shell-command-prefix:save",
@@ -275,6 +279,8 @@ const api: CodePIddyClientApi = {
 	cloneAgentSession: (input: AgentInstanceLocator) => ipcRenderer.invoke(channels.cloneAgentSession, input),
 	getAgentSessionSnapshot: (input: AgentInstanceLocator) =>
 		ipcRenderer.invoke(channels.getAgentSessionSnapshot, input),
+	getAgentRuntimeDiagnostics: (input: AgentInstanceLocator): Promise<AgentRuntimeDiagnostic[]> =>
+		ipcRenderer.invoke(channels.getAgentRuntimeDiagnostics, input),
 	listAgentSessions: (input: AgentInstanceLocator) => ipcRenderer.invoke(channels.listAgentSessions, input),
 	newAgentSession: (input: AgentInstanceLocator) => ipcRenderer.invoke(channels.newAgentSession, input),
 	switchAgentSession: (input: SwitchAgentSessionInput) => ipcRenderer.invoke(channels.switchAgentSession, input),
@@ -288,6 +294,8 @@ const api: CodePIddyClientApi = {
 	chooseGitHubCliPath: (): Promise<string | null> => ipcRenderer.invoke(channels.settingsShareChooseGitHubCli),
 	setGitHubCliPath: (path: string | null): Promise<ShareSettingsStatus> =>
 		ipcRenderer.invoke(channels.settingsShareSetGitHubCliPath, path),
+	setSessionShareDestination: (destination: SessionShareDestination): Promise<ShareSettingsStatus> =>
+		ipcRenderer.invoke(channels.settingsShareSetDestination, destination),
 	listAuthProviders: (): Promise<AuthProviderSummary[]> => ipcRenderer.invoke(channels.listAuthProviders),
 	startAuthLogin: (input: { providerId: string; authType: AuthMethodType }): Promise<string> =>
 		ipcRenderer.invoke(channels.startAuthLogin, input),

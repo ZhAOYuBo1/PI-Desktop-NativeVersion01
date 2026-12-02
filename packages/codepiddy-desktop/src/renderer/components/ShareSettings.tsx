@@ -1,11 +1,19 @@
-import type { AuthProviderSummary, GitHubCliSource, ShareSettingsStatus } from "@codepiddy/shared";
+import type {
+	AuthProviderSummary,
+	GitHubCliSource,
+	SessionShareDestination,
+	ShareSettingsStatus,
+} from "@codepiddy/shared";
 import { Check, Copy, ExternalLink, FolderOpen, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import githubCliIconUrl from "../../../../../codepiddy-icons/github-cli.svg?url";
 import radiusIconUrl from "../../../../../codepiddy-icons/radius.svg?url";
+import { SelectMenu } from "./select-menu.tsx";
+import { showSettingsToast } from "./settings-toast-store.ts";
 import { StateBlock } from "./state-block.tsx";
 
 const DEMO_SHARE_SETTINGS: ShareSettingsStatus = {
+	destination: "auto",
 	radius: {
 		id: "radius",
 		name: "Radius",
@@ -54,7 +62,7 @@ export function ShareSettings({
 }) {
 	const [status, setStatus] = useState<ShareSettingsStatus | null>(null);
 	const [pathDraft, setPathDraft] = useState("");
-	const [busy, setBusy] = useState<"load" | "save" | "choose" | null>(null);
+	const [busy, setBusy] = useState<"load" | "save" | "choose" | "destination" | null>(null);
 	const [copied, setCopied] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
@@ -122,6 +130,21 @@ export function ShareSettings({
 		}
 	}
 
+	async function saveDestination(destination: SessionShareDestination): Promise<void> {
+		if (!status || status.destination === destination || !("codepiddy" in window)) return;
+		setBusy("destination");
+		setError(null);
+		try {
+			const next = await window.codepiddy.setSessionShareDestination(destination);
+			setStatus(next);
+			showSettingsToast("分享目标已更新。", "success");
+		} catch (caught) {
+			setError(caught instanceof Error ? caught.message : "保存分享目标失败");
+		} finally {
+			setBusy(null);
+		}
+	}
+
 	const radius = status?.radius ?? null;
 	const githubCli = status?.githubCli ?? null;
 	const githubStatus = !githubCli?.path ? "未找到" : githubCli.authenticated ? "已登录" : "未登录";
@@ -131,7 +154,7 @@ export function ShareSettings({
 			<div className="settings-card-heading">
 				<div>
 					<h2>分享</h2>
-					<p>分享当前 Session 时优先使用 Radius；未登录时使用 GitHub CLI 创建 secret gist。</p>
+					<p>分享目标使用 Pi 原生设置；下面的账户状态用于完成对应上传。</p>
 				</div>
 				<button
 					className="secondary-button"
@@ -144,6 +167,27 @@ export function ShareSettings({
 			</div>
 
 			<div className="share-settings-list">
+				<section className="share-setting-section">
+					<div className="share-setting-heading">
+						<div>
+							<h3>分享目标</h3>
+							<p>写入 Pi 原生 settings.json 的 sessionShareDestination。</p>
+						</div>
+					</div>
+					<div className="share-destination-field">
+						<SelectMenu
+							label="分享目标"
+							value={status?.destination ?? "auto"}
+							disabled={!status || busy !== null}
+							options={[
+								{ value: "auto", label: "自动", description: "Radius 已登录时使用 Radius，否则创建 gist" },
+								{ value: "gist", label: "GitHub Gist", description: "始终通过 GitHub CLI 创建 secret gist" },
+								{ value: "radius", label: "Radius", description: "始终上传到 Radius，未登录时失败" },
+							]}
+							onChange={(value) => void saveDestination(value as SessionShareDestination)}
+						/>
+					</div>
+				</section>
 				<section className="share-setting-section">
 					<div className="share-setting-heading">
 						<span className="share-setting-icon">

@@ -5,6 +5,7 @@ import type {
 	AgentInstanceLocator,
 	AgentModelSelection,
 	AgentRole,
+	AgentRuntimeDiagnostic,
 	AgentSessionSnapshot,
 	AgentSessionStats,
 	AgentSessionSummary,
@@ -109,6 +110,7 @@ import { transcriptSearchRanges } from "./components/transcript-search-dom.ts";
 import {
 	formatTurnElapsed,
 	groupTranscriptIntoTurns,
+	hideLeadingSessionConfigurationEvents,
 	projectTranscriptTurn,
 	resolveProcessCollapsed,
 	type TranscriptEntryTiming,
@@ -200,6 +202,12 @@ interface SessionShareDialogState {
 	sessionName: string | null;
 	result: ShareAgentSessionResult | null;
 	error: string | null;
+}
+
+interface PiSessionCwdDialogState {
+	locator: AgentInstanceLocator;
+	row: PiSessionRow;
+	previousSessionId: string | null;
 }
 
 interface ExtensionDialogState {
@@ -840,7 +848,7 @@ function normalizeHistory(values: unknown[]): TranscriptItem[] {
 			});
 		}
 	}
-	return items;
+	return hideLeadingSessionConfigurationEvents(items);
 }
 
 /**
@@ -2097,7 +2105,12 @@ const demoAgentCommands: AgentCommandOption[] = [
 		source: "builtin",
 	},
 	{ name: "export", command: "/export", description: "Export session", argumentHint: "[path]", source: "builtin" },
-	{ name: "share", command: "/share", description: "Share session as a secret GitHub gist", source: "builtin" },
+	{
+		name: "share",
+		command: "/share",
+		description: "Share session using the configured destination",
+		source: "builtin",
+	},
 	{ name: "debug", command: "/debug", description: "Export a local diagnostics package", source: "builtin" },
 	{ name: "copy", command: "/copy", description: "Copy last agent message to clipboard", source: "builtin" },
 	{ name: "llama", command: "/llama", description: "Manage llama.cpp router models", source: "builtin" },
@@ -2342,9 +2355,7 @@ const TranscriptPane = memo(function TranscriptPane({
 			<div className="transcript" ref={scroll.scrollRef} onScroll={scroll.handleScroll}>
 				<div className="transcript-content" ref={scroll.contentRef}>
 					{items.length === 0 ? (
-						<div className="transcript-placeholder compact">
-							<PiFlipLoader className="transcript-placeholder-loader" />
-						</div>
+						<div className="transcript-placeholder compact" aria-hidden="true" />
 					) : (
 						<TranscriptTurns
 							items={items}
@@ -2418,6 +2429,8 @@ export function App() {
 	const [sessionStatsLoading, setSessionStatsLoading] = useState(false);
 	const [sessionShareDialog, setSessionShareDialog] = useState<SessionShareDialogState | null>(null);
 	const [sessionShareBusy, setSessionShareBusy] = useState(false);
+	const [piSessionCwdDialog, setPiSessionCwdDialog] = useState<PiSessionCwdDialogState | null>(null);
+	const [piSessionCwdBusy, setPiSessionCwdBusy] = useState(false);
 	const [forkingEntryId, setForkingEntryId] = useState<string | null>(null);
 	const [authDialogMode, setAuthDialogMode] = useState<"login" | "logout" | null>(null);
 	const [authProviders, setAuthProviders] = useState<AuthProviderSummary[]>([]);
@@ -2669,6 +2682,7 @@ export function App() {
 	const [agentSessionSnapshots, setAgentSessionSnapshots] = useState<Record<string, AgentSessionSnapshot>>(
 		demoMode ? { "CODE-001": demoSessionSnapshot } : {},
 	);
+	const [agentRuntimeDiagnostics, setAgentRuntimeDiagnostics] = useState<Record<string, AgentRuntimeDiagnostic[]>>({});
 	const [abortingAgents, setAbortingAgents] = useState<Record<string, boolean>>({});
 	const [agentCommandsLoading, setAgentCommandsLoading] = useState<Record<string, boolean>>({});
 	const [agentCommands, setAgentCommands] = useState<Record<string, AgentCommandOption[]>>(
@@ -2704,6 +2718,8 @@ export function App() {
 	const activatedAgentKey = useRef<string | null>(null);
 	const lastActiveAgentLocatorRef = useRef<AgentInstanceLocator | null>(null);
 	const projectRef = useRef<ProjectSummary | null>(project);
+	projectRef.current = project;
+	const piSessionRefreshSequenceRef = useRef(0);
 	const imageInputRef = useRef<HTMLInputElement | null>(null);
 	const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
 	const modelSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -2791,6 +2807,7 @@ export function App() {
 	}, []);
 
 	const refreshPiSessions = useCallback(async (): Promise<void> => {
+		const sequence = ++piSessionRefreshSequenceRef.current;
 		if (!project) {
 			setPiSessions([]);
 			return;
@@ -2800,7 +2817,14 @@ export function App() {
 			return;
 		}
 		try {
-			const sessions = await window.codepiddy.listPiSessions({ projectRoot: project.rootPath });
+			const projectRoot = project.rootPath;
+			const sessions = await window.codepiddy.listPiSessions({ projectRoot });
+			if (
+				sequence !== piSessionRefreshSequenceRef.current ||
+				projectRef.current?.rootPath.toLowerCase() !== projectRoot.toLowerCase()
+			) {
+				return;
+			}
 			setPiSessions(sessions);
 			setSelectedPiSessionId((current) =>
 				current && sessions.some((session) => session.sessionId === current) ? current : null,
@@ -2859,10 +2883,6 @@ export function App() {
 	unreadCountsRef.current = unreadCounts;
 
 	useEffect(() => {
-		projectRef.current = project;
-	}, [project]);
-
-	useEffect(() => {
 		if (
 			demoMode ||
 			!project ||
@@ -2911,6 +2931,19 @@ export function App() {
 			role: selection.role,
 		};
 	}, [activeAgentId, project, selectedWorkItem, selection]);
+
+	useEffect(() => {
+		if (!activeAgentLocator || demoMode || !("codepiddy" in window)) return;
+		void window.codepiddy
+			.getAgentRuntimeDiagnostics(activeAgentLocator)
+			.then((diagnostics) =>
+				setAgentRuntimeDiagnostics((current) => ({
+					...current,
+					[activeAgentLocator.agentInstanceId]: diagnostics,
+				})),
+			)
+			.catch(() => undefined);
+	}, [activeAgentLocator]);
 
 	useEffect(() => {
 		if (activeAgentLocator) lastActiveAgentLocatorRef.current = activeAgentLocator;
@@ -3286,8 +3319,12 @@ export function App() {
 	const refreshAgentSessionSnapshot = useCallback(async (locator: AgentInstanceLocator): Promise<void> => {
 		if (demoMode || !("codepiddy" in window)) return;
 		try {
-			const snapshot = await window.codepiddy.getAgentSessionSnapshot(locator);
+			const [snapshot, diagnostics] = await Promise.all([
+				window.codepiddy.getAgentSessionSnapshot(locator),
+				window.codepiddy.getAgentRuntimeDiagnostics(locator),
+			]);
 			setAgentSessionSnapshots((current) => ({ ...current, [locator.agentInstanceId]: snapshot }));
+			setAgentRuntimeDiagnostics((current) => ({ ...current, [locator.agentInstanceId]: diagnostics }));
 			setSessionPanel((current) =>
 				current?.agentInstanceId === locator.agentInstanceId ? { ...current, snapshot } : current,
 			);
@@ -3312,6 +3349,39 @@ export function App() {
 		(clientEvent: AgentClientEvent): void => {
 			const { agentInstanceId, event } = clientEvent;
 			const type = event.type;
+			if (type === "runtime_diagnostic" && isRecord(event.diagnostic)) {
+				const diagnostic = event.diagnostic;
+				const level =
+					diagnostic.level === "info" || diagnostic.level === "warning" || diagnostic.level === "error"
+						? diagnostic.level
+						: null;
+				const message = typeof diagnostic.message === "string" ? diagnostic.message : null;
+				const createdAt = typeof diagnostic.createdAt === "string" ? diagnostic.createdAt : null;
+				if (diagnostic.source === "models" && level && message && createdAt) {
+					setAgentRuntimeDiagnostics((current) => {
+						const existing = current[agentInstanceId] ?? [];
+						if (
+							existing.some(
+								(entry) => entry.source === diagnostic.source && entry.message === diagnostic.message,
+							)
+						) {
+							return current;
+						}
+						return {
+							...current,
+							[agentInstanceId]: [
+								...existing,
+								{
+									source: "models",
+									level,
+									message,
+									createdAt,
+								},
+							],
+						};
+					});
+				}
+			}
 			if (
 				type === "pi_session_status" &&
 				typeof event.status === "string" &&
@@ -4699,20 +4769,41 @@ export function App() {
 	async function selectPiSession(row: PiSessionRow): Promise<void> {
 		if (!project || piSessionSwitchingId) return;
 		if (selectedPiSessionId === row.sessionId && selection.type === "agent") return;
-		const startedAt = performance.now();
 		const previousSessionId = selectedPiSessionId;
-		setPiSessionSwitchingId(row.sessionId);
 		try {
 			const locator = await ensureAgentSelection();
-			if (!locator || demoMode || !("codepiddy" in window)) {
+			if (!locator) return;
+			if (!row.cwdExists) {
+				setPiSessionCwdDialog({ locator, row, previousSessionId });
+				return;
+			}
+			if (demoMode || !("codepiddy" in window)) {
 				setSelectedPiSessionId(row.sessionId);
 				return;
 			}
+			await performPiSessionSwitch(row, locator, previousSessionId);
+		} catch (caught) {
+			setSelectedPiSessionId(previousSessionId);
+			showSettingsToast(caught instanceof Error ? caught.message : "切换 Pi Session 失败", "error");
+		}
+	}
+
+	async function performPiSessionSwitch(
+		row: PiSessionRow,
+		locator: AgentInstanceLocator,
+		previousSessionId: string | null,
+		missingCwdAction?: "continue" | "fork",
+	): Promise<boolean> {
+		if (!project) return false;
+		const startedAt = performance.now();
+		setPiSessionSwitchingId(row.sessionId);
+		try {
 			activeAssistantIds.current.delete(locator.agentInstanceId);
 			pendingToolFailures.current.delete(locator.agentInstanceId);
 			const sessions = await window.codepiddy.switchPiSession({
 				projectRoot: project.rootPath,
 				sessionPath: row.path,
+				...(missingCwdAction ? { missingCwdAction } : {}),
 			});
 			setPiSessions(sessions);
 			setSelectedPiSessionId(row.sessionId);
@@ -4755,9 +4846,11 @@ export function App() {
 				});
 				setExtensionDialog((current) => (current?.agentInstanceId === locator.agentInstanceId ? null : current));
 			}
+			return true;
 		} catch (caught) {
 			setSelectedPiSessionId(previousSessionId);
 			showSettingsToast(caught instanceof Error ? caught.message : "切换 Pi Session 失败", "error");
+			return false;
 		} finally {
 			const remaining = Math.max(0, MIN_PI_SESSION_SWITCH_LOADING_MS - (performance.now() - startedAt));
 			if (remaining > 0) await new Promise((resolve) => window.setTimeout(resolve, remaining));
@@ -4765,21 +4858,52 @@ export function App() {
 		}
 	}
 
+	async function resolvePiSessionMissingCwd(action: "continue" | "fork"): Promise<void> {
+		if (!piSessionCwdDialog || piSessionCwdBusy) return;
+		if (demoMode || !("codepiddy" in window)) {
+			setPiSessionCwdDialog(null);
+			showSettingsToast(
+				action === "fork" ? "演示模式：会 Fork 到当前项目。" : "演示模式：会在当前项目继续。",
+				"success",
+			);
+			return;
+		}
+		setPiSessionCwdBusy(true);
+		try {
+			const switched = await performPiSessionSwitch(
+				piSessionCwdDialog.row,
+				piSessionCwdDialog.locator,
+				piSessionCwdDialog.previousSessionId,
+				action,
+			);
+			if (switched) setPiSessionCwdDialog(null);
+		} finally {
+			setPiSessionCwdBusy(false);
+		}
+	}
+
 	async function createPiSession(): Promise<void> {
 		if (!project) return;
+		const projectRoot = project.rootPath;
 		setPiSessionBusy(true);
 		try {
 			const locator = await ensureAgentSelection();
 			if (!locator || demoMode || !("codepiddy" in window)) return;
-			const created = await window.codepiddy.createPiSession({ projectRoot: project.rootPath });
+			const created = await window.codepiddy.createPiSession({ projectRoot });
 			if (!created) throw new Error("Pi 没有返回新建的 Session");
-			setPiSessions((current) => [created, ...current.filter((session) => session.sessionId !== created.sessionId)]);
-			await selectPiSession({
+			if (projectRef.current?.rootPath.toLowerCase() !== projectRoot.toLowerCase()) return;
+			const createdRow = {
 				...created,
 				name: sessionDisplayName(created.name),
 				selected: true,
 				activity: created.activity ?? "idle",
-			});
+				cwdExists: true,
+			};
+			setPiSessions((current) => [
+				createdRow,
+				...current.filter((session) => session.sessionId !== createdRow.sessionId),
+			]);
+			await performPiSessionSwitch(createdRow, locator, selectedPiSessionId);
 		} catch (caught) {
 			showSettingsToast(caught instanceof Error ? caught.message : "新建 Pi Session 失败", "error");
 		} finally {
@@ -5634,6 +5758,8 @@ export function App() {
 				setSessionStatsDialog(null);
 			} else if (sessionShareDialog) {
 				if (!sessionShareBusy) setSessionShareDialog(null);
+			} else if (piSessionCwdDialog) {
+				if (!piSessionCwdBusy) setPiSessionCwdDialog(null);
 			} else if (projectTrustPromptOpen) {
 				setProjectTrustPromptOpen(false);
 			} else if (modelPickerAgentId) {
@@ -5665,6 +5791,8 @@ export function App() {
 		modelPickerAgentId,
 		piSessionRenameTarget,
 		piSessionDeleteTarget,
+		piSessionCwdBusy,
+		piSessionCwdDialog,
 		projectTrustPromptOpen,
 		resetAgentDialog,
 		selectedWorkItem,
@@ -6377,6 +6505,20 @@ export function App() {
 							</div>
 						)}
 					</header>
+					{agentId && (agentRuntimeDiagnostics[agentId]?.length ?? 0) > 0 ? (
+						<div className="agent-runtime-diagnostics">
+							{agentRuntimeDiagnostics[agentId]?.map((diagnostic) => (
+								<StateBlock
+									key={`${diagnostic.source}:${diagnostic.message}`}
+									compact
+									tone={diagnostic.level === "error" ? "error" : "warning"}
+									title="模型配置需要修复"
+								>
+									{diagnostic.message}
+								</StateBlock>
+							))}
+						</div>
+					) : null}
 					{agentId ? (
 						<div className="transcript-stage">
 							<TranscriptMinimap items={items} onJump={jumpToTranscriptMarker} scrollRef={activeTranscriptRef} />
@@ -7386,6 +7528,53 @@ export function App() {
 					}}
 					onOpenUrl={openExternalLink}
 				/>
+			) : null}
+			{piSessionCwdDialog ? (
+				<ModalShell
+					title="Session 工作目录不存在"
+					description="Pi 保存的原工作目录已经被移动或删除。请选择这次如何打开该 Session。"
+					onClose={() => {
+						if (!piSessionCwdBusy) setPiSessionCwdDialog(null);
+					}}
+					closeDisabled={piSessionCwdBusy}
+					width="sm"
+					footer={
+						<>
+							<button
+								className="secondary-button"
+								type="button"
+								disabled={piSessionCwdBusy}
+								onClick={() => setPiSessionCwdDialog(null)}
+							>
+								取消
+							</button>
+							<button
+								className="secondary-button"
+								type="button"
+								disabled={piSessionCwdBusy}
+								onClick={() => void resolvePiSessionMissingCwd("fork")}
+							>
+								{piSessionCwdBusy ? "处理中…" : "Fork 到当前项目"}
+							</button>
+							<button
+								className="primary-button"
+								type="button"
+								disabled={piSessionCwdBusy}
+								onClick={() => void resolvePiSessionMissingCwd("continue")}
+							>
+								在当前位置继续
+							</button>
+						</>
+					}
+				>
+					<StateBlock tone="warning" icon="warning" title="原目录不可用">
+						原目录：<code>{piSessionCwdDialog.row.cwd}</code>
+						<br />
+						当前项目：<code>{project?.rootPath ?? ""}</code>
+						<br />
+						“继续”不修改 Session 文件，下次打开仍会询问；“Fork”会复制完整历史并生成新的 Session ID。
+					</StateBlock>
+				</ModalShell>
 			) : null}
 			{projectTrustPromptOpen && project ? (
 				<ModalShell

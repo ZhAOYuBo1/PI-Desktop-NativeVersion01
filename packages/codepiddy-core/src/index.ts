@@ -1,6 +1,10 @@
 export { AgentRegistry, type StoredAgentInstance } from "./agent-registry.ts";
 export { searchProjectFiles } from "./file-search.ts";
-export { PiRpcProcess, type PiRpcProcessOptions } from "./pi-rpc-process.ts";
+export {
+	PiRpcProcess,
+	type PiRpcProcessOptions,
+	parsePiRuntimeDiagnosticLine,
+} from "./pi-rpc-process.ts";
 export {
 	archiveWorkItem,
 	createWorkItem,

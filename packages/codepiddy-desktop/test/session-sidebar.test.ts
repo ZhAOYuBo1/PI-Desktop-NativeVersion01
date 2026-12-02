@@ -16,6 +16,7 @@ function session(input: Partial<PiSessionSummary>): PiSessionSummary {
 		name: null,
 		path: "C:/demo/session-1.jsonl",
 		cwd: "C:/demo",
+		cwdExists: true,
 		preview: "",
 		messageCount: 0,
 		createdAt: now,

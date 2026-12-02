@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	groupTranscriptIntoTurns,
+	hideLeadingSessionConfigurationEvents,
 	projectTranscriptTurn,
 	resolveProcessCollapsed,
 	type TranscriptTurnProjectionOptions,
@@ -34,19 +35,22 @@ function project(items: TestItem[]) {
 }
 
 describe("transcript turn projection", () => {
-	it("keeps event-only sessions as visible timeline rows", () => {
-		const blocks = project([
+	it("hides model and thinking initialization before the first conversation entry", () => {
+		const items = hideLeadingSessionConfigurationEvents([
 			{ id: "model", type: "model_change" },
 			{ id: "thinking", type: "thinking_level_change" },
 			{ id: "model-2", type: "model_change" },
 		]);
+		expect(items).toEqual([]);
+	});
 
-		expect(blocks.map((block) => block.kind)).toEqual(["entry", "entry", "entry"]);
-		expect(blocks.map((block) => (block.kind === "entry" ? block.entry.item.id : block.id))).toEqual([
-			"model",
-			"thinking",
-			"model-2",
+	it("keeps model changes after the conversation has started", () => {
+		const items = hideLeadingSessionConfigurationEvents([
+			{ id: "model", type: "model_change" },
+			{ id: "user", type: "user" },
+			{ id: "model-2", type: "model_change" },
 		]);
+		expect(items.map((item) => item.id)).toEqual(["user", "model-2"]);
 	});
 
 	it("groups only process entries and keeps session events outside", () => {

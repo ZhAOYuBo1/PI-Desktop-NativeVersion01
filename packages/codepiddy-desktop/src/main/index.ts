@@ -39,6 +39,7 @@ import type {
 	AgentModelRefreshResult,
 	AgentModelScope,
 	AgentModelSelection,
+	AgentRuntimeDiagnostic,
 	AgentSessionNode,
 	AgentSessionSnapshot,
 	AgentSessionStats,
@@ -170,6 +171,7 @@ const channels = {
 	invokeAgentBuiltinCommand: "codepiddy:agent:command:invoke",
 	cloneAgentSession: "codepiddy:agent:session:clone",
 	getAgentSessionSnapshot: "codepiddy:agent:session:get",
+	getAgentRuntimeDiagnostics: "codepiddy:agent:diagnostics:get",
 	forkAgentSession: "codepiddy:agent:session:fork",
 	shareAgentSession: "codepiddy:agent:session:share",
 	listAgentSessions: "codepiddy:agent:session:list",
@@ -240,6 +242,7 @@ const channels = {
 	settingsShareGet: "codepiddy:settings:share:get",
 	settingsShareChooseGitHubCli: "codepiddy:settings:share:github-cli:choose",
 	settingsShareSetGitHubCliPath: "codepiddy:settings:share:github-cli:set",
+	settingsShareSetDestination: "codepiddy:settings:share:destination:set",
 	openExternalUrl: "codepiddy:app:open-external-url",
 	settingsSaveShell: "codepiddy:settings:shell:save",
 	settingsSaveShellCommandPrefix: "codepiddy:settings:shell-command-prefix:save",
@@ -879,6 +882,7 @@ class AgentManager {
 	private readonly processStarts = new SingleFlightMap<string, PiRpcProcess>();
 	private readonly pendingExtensionUiRequests = new Map<string, PendingExtensionUiRequest>();
 	private readonly pendingSessionUiRequests = new Map<PiRpcProcess, PendingExtensionUiRequest>();
+	private readonly runtimeDiagnostics = new Map<string, AgentRuntimeDiagnostic[]>();
 	private readonly builtinCommandsCache = new Map<string, AgentCommandOption[]>();
 	private readonly recentDiagnosticsErrors: DiagnosticsErrorEntry[] = [];
 	private resolveEnabledModelIds: ((patterns: string[] | null) => Promise<string[] | null>) | null = null;
@@ -1387,23 +1391,30 @@ class AgentManager {
 		return { agentInstanceId: agent.id, projectId: project.id, workItemId: "pi-session", role: "coding" };
 	}
 
-	async switchPiSession(input: SwitchPiSessionInput): Promise<void> {
+	async switchPiSession(input: SwitchPiSessionInput, cwdOverride?: string): Promise<void> {
 		const agent = await this.resolve(await this.getOrCreateProjectAgent(input.projectRoot));
-		const currentProcess = await this.ensureProcess(agent);
-		const currentStateResponse = await currentProcess.getState();
-		const currentState = isRecord(currentStateResponse.data) ? currentStateResponse.data : {};
-		const currentSessionPath =
-			typeof currentState.sessionFile === "string" ? path.resolve(currentState.sessionFile) : "";
 		const requestedSessionPath = path.resolve(input.sessionPath);
-		if (currentSessionPath && sessionPathKey(currentSessionPath) === sessionPathKey(requestedSessionPath)) {
-			await this.persistCurrentSession(agent, currentProcess);
-			await this.broadcastHistory(agent, currentProcess);
-			return;
+		const currentProcess = this.processes.get(agent.id);
+		if (currentProcess?.isRunning) {
+			const currentStateResponse = await currentProcess.getState();
+			const currentState = isRecord(currentStateResponse.data) ? currentStateResponse.data : {};
+			const currentSessionPath =
+				typeof currentState.sessionFile === "string" ? path.resolve(currentState.sessionFile) : "";
+			if (currentSessionPath && sessionPathKey(currentSessionPath) === sessionPathKey(requestedSessionPath)) {
+				await this.persistCurrentSession(agent, currentProcess);
+				await this.broadcastHistory(agent, currentProcess);
+				return;
+			}
 		}
 
 		// Pi 的 switch_session 会 teardown 当前 runtime，正在生成的回复也会被中止。
 		// 桌面端改为每个 Session 独立进程：切换只是把目标进程设为当前视图，原进程继续执行。
-		const targetProcess = await this.ensureSessionProcess(agent, requestedSessionPath);
+		const targetProcess = await this.ensureSessionProcess(agent, requestedSessionPath, cwdOverride);
+		const targetProcessKey = this.sessionProcessKey(agent.id, requestedSessionPath);
+		if (this.sessionProcesses.get(targetProcessKey) === targetProcess) {
+			this.sessionProcesses.delete(targetProcessKey);
+			this.sessionProcesses.set(targetProcessKey, targetProcess);
+		}
 		this.processes.set(agent.id, targetProcess);
 		this.processAgents.set(agent.id, agent);
 		this.activeSessionPaths.set(agent.id, sessionPathKey(requestedSessionPath));
@@ -1429,13 +1440,23 @@ class AgentManager {
 
 	private async retireIdleSessionProcesses(agent: StoredAgentInstance, keep: PiRpcProcess): Promise<void> {
 		const prefix = `${agent.id}\u0000`;
+		const idle: Array<{ key: string; process: PiRpcProcess }> = [];
 		for (const [key, process] of [...this.sessionProcesses.entries()]) {
 			if (!key.startsWith(prefix) || process === keep) continue;
 			const stateResponse = await process.getState().catch(() => null);
 			const state = isRecord(stateResponse?.data) ? stateResponse.data : {};
 			if (state.isStreaming === true || state.isCompacting === true) continue;
-			this.sessionProcesses.delete(key);
-			await process.stop().catch(() => undefined);
+			// An empty session has no conversation anchor. Restarting it makes Pi initialize
+			// model/thinking again, so keep that lightweight process alive across switches.
+			if (state.messageCount === 0) continue;
+			idle.push({ key, process });
+		}
+		// Keep recent session runtimes warm. Empty sessions otherwise look "new" on every
+		// switch and Pi appends another model/thinking initialization pair each time.
+		const keepIdleProcesses = 6;
+		for (const entry of idle.slice(0, Math.max(0, idle.length - keepIdleProcesses))) {
+			this.sessionProcesses.delete(entry.key);
+			await entry.process.stop().catch(() => undefined);
 		}
 	}
 
@@ -1573,6 +1594,11 @@ class AgentManager {
 		return { ...stats, cacheWarming: await this.readCacheWarmingStatus(agent) };
 	}
 
+	async getAgentRuntimeDiagnostics(input: AgentInstanceLocator): Promise<AgentRuntimeDiagnostic[]> {
+		const agent = await this.resolve(input);
+		return [...(this.runtimeDiagnostics.get(agent.id) ?? [])];
+	}
+
 	private modelCatalogPath(agentInstanceId: string): string {
 		return path.join(this.runtimeRoot, "model-catalog", `${agentInstanceId}.json`);
 	}
@@ -1706,6 +1732,7 @@ class AgentManager {
 				: path.join(app.getAppPath(), "dist", "runtime-extensions", "pi-share-helper.mjs");
 			const nodeExecutable = process.env.CODEPIDDY_NODE_EXECUTABLE ?? (app.isPackaged ? process.execPath : "node");
 			const githubCliPath = await this.settingsStore.getGitHubCliPath();
+			const destination = await this.settingsStore.getSessionShareDestination();
 			const args = [
 				helperPath,
 				"--package-dir",
@@ -1718,6 +1745,8 @@ class AgentManager {
 				htmlFile,
 				"--cwd",
 				agent.projectRoot,
+				"--destination",
+				destination,
 				...(githubCliPath ? ["--gh-path", githubCliPath] : []),
 			];
 			return await new Promise<ShareAgentSessionResult>((resolve, reject) => {
@@ -1782,6 +1811,7 @@ class AgentManager {
 		this.processAgents.delete(agent.id);
 		this.activeSessionPaths.delete(agent.id);
 		this.pendingExtensionUiRequests.delete(agent.id);
+		this.runtimeDiagnostics.delete(agent.id);
 		for (const [key, process] of [...this.sessionProcesses]) {
 			if (!key.startsWith(`${agent.id}\u0000`)) continue;
 			this.sessionProcesses.delete(key);
@@ -2017,12 +2047,17 @@ class AgentManager {
 		return this.processStarts.run(agent.id, () => this.startProcess(agent));
 	}
 
-	private async ensureSessionProcess(agent: StoredAgentInstance, sessionPath: string): Promise<PiRpcProcess> {
+	private async ensureSessionProcess(
+		agent: StoredAgentInstance,
+		sessionPath: string,
+		cwdOverride?: string,
+	): Promise<PiRpcProcess> {
 		const key = this.sessionProcessKey(agent.id, sessionPath);
 		const existing = this.sessionProcesses.get(key);
 		if (existing?.isRunning) return existing;
 		if (existing) this.sessionProcesses.delete(key);
-		return this.processStarts.run(key, () => this.startProcess(agent, sessionPath));
+		const startKey = cwdOverride ? `${key}\u0000cwd:${sessionPathKey(cwdOverride)}` : key;
+		return this.processStarts.run(startKey, () => this.startProcess(agent, sessionPath, cwdOverride));
 	}
 
 	private async persistCurrentSession(agent: StoredAgentInstance, process: PiRpcProcess): Promise<void> {
@@ -2034,7 +2069,11 @@ class AgentManager {
 		await writeSelectedSessionId(agent.sessionDirectory, header?.sessionId === sessionId ? sessionId : null);
 	}
 
-	private async startProcess(agent: StoredAgentInstance, requestedSessionPath?: string): Promise<PiRpcProcess> {
+	private async startProcess(
+		agent: StoredAgentInstance,
+		requestedSessionPath?: string,
+		cwdOverride?: string,
+	): Promise<PiRpcProcess> {
 		const packaged = app.isPackaged;
 		const externalCli = Boolean(process.env.CODEPIDDY_PI_CLI);
 		const compiledRuntime = packaged || !externalCli;
@@ -2043,6 +2082,25 @@ class AgentManager {
 			: path.join(app.getAppPath(), "dist", "runtime-extensions");
 		const cliPath = process.env.CODEPIDDY_PI_CLI ?? bundledPiCliPath(this.repositoryRoot);
 		const nodeExecutable = process.env.CODEPIDDY_NODE_EXECUTABLE ?? (packaged ? process.execPath : "node");
+		const extensionArgs = [
+			"--extension",
+			compiledRuntime
+				? path.join(extensionRoot, "review.js")
+				: path.join(this.repositoryRoot, "packages", "codepiddy-review-extension", "index.ts"),
+			"--extension",
+			compiledRuntime
+				? path.join(extensionRoot, "retry.js")
+				: path.join(this.repositoryRoot, "packages", "codepiddy-retry-extension", "index.ts"),
+			"--extension",
+			compiledRuntime
+				? path.join(extensionRoot, "cache-warming.js")
+				: path.join(this.repositoryRoot, "packages", "codepiddy-cache-warming-extension", "index.ts"),
+			"--extension",
+			compiledRuntime
+				? path.join(extensionRoot, "model-catalog.js")
+				: path.join(this.repositoryRoot, "packages", "codepiddy-model-catalog-extension", "index.ts"),
+		];
+		const roleSystemPrompt = await rolePrompt(agent);
 		const rpc = new PiRpcProcess({
 			command: nodeExecutable,
 			cwd: agent.projectRoot,
@@ -2062,36 +2120,45 @@ class AgentManager {
 				CODEPIDDY_MODEL_CATALOG_PATH: this.modelCatalogPath(agent.id),
 				CODEPIDDY_TOOL_INVENTORY_PATH: this.toolInventoryPath(agent.id),
 			},
-			args: [
-				...(compiledRuntime
-					? [cliPath]
+			args:
+				requestedSessionPath && cwdOverride
+					? [
+							...(compiledRuntime
+								? []
+								: [
+										"--import",
+										pathToFileURL(path.join(this.repositoryRoot, "node_modules", "tsx", "dist", "loader.mjs"))
+											.href,
+									]),
+							path.join(extensionRoot, "pi-session-rpc-helper.mjs"),
+							"--package-dir",
+							bundledPiPackageDir(this.repositoryRoot),
+							"--agent-dir",
+							resolvePiAgentDir(),
+							"--cwd",
+							cwdOverride,
+							"--session-path",
+							requestedSessionPath,
+							...extensionArgs,
+							"--append-system-prompt",
+							roleSystemPrompt,
+						]
 					: [
-							"--import",
-							pathToFileURL(path.join(this.repositoryRoot, "node_modules", "tsx", "dist", "loader.mjs")).href,
-							cliPath,
-						]),
-				"--mode",
-				"rpc",
-				...(requestedSessionPath ? ["--session", requestedSessionPath] : ["--continue"]),
-				"--extension",
-				compiledRuntime
-					? path.join(extensionRoot, "review.js")
-					: path.join(this.repositoryRoot, "packages", "codepiddy-review-extension", "index.ts"),
-				"--extension",
-				compiledRuntime
-					? path.join(extensionRoot, "retry.js")
-					: path.join(this.repositoryRoot, "packages", "codepiddy-retry-extension", "index.ts"),
-				"--extension",
-				compiledRuntime
-					? path.join(extensionRoot, "cache-warming.js")
-					: path.join(this.repositoryRoot, "packages", "codepiddy-cache-warming-extension", "index.ts"),
-				"--extension",
-				compiledRuntime
-					? path.join(extensionRoot, "model-catalog.js")
-					: path.join(this.repositoryRoot, "packages", "codepiddy-model-catalog-extension", "index.ts"),
-				"--append-system-prompt",
-				await rolePrompt(agent),
-			],
+							...(compiledRuntime
+								? [cliPath]
+								: [
+										"--import",
+										pathToFileURL(path.join(this.repositoryRoot, "node_modules", "tsx", "dist", "loader.mjs"))
+											.href,
+										cliPath,
+									]),
+							"--mode",
+							"rpc",
+							...(requestedSessionPath ? ["--session", requestedSessionPath] : ["--continue"]),
+							...extensionArgs,
+							"--append-system-prompt",
+							roleSystemPrompt,
+						],
 		});
 		let runtimeSessionPath = requestedSessionPath ? path.resolve(requestedSessionPath) : "";
 		let runtimeSessionId = "";
@@ -2111,6 +2178,30 @@ class AgentManager {
 		};
 		rpc.onEvent((event) => {
 			const active = this.processes.get(agent.id) === rpc;
+			if (event.type === "runtime_diagnostic" && isRecord(event.diagnostic)) {
+				const diagnostic = event.diagnostic;
+				if (
+					diagnostic.source === "models" &&
+					(diagnostic.level === "info" || diagnostic.level === "warning" || diagnostic.level === "error") &&
+					typeof diagnostic.message === "string" &&
+					typeof diagnostic.createdAt === "string"
+				) {
+					const current = this.runtimeDiagnostics.get(agent.id) ?? [];
+					if (
+						!current.some((entry) => entry.source === diagnostic.source && entry.message === diagnostic.message)
+					) {
+						this.runtimeDiagnostics.set(agent.id, [
+							...current,
+							{
+								source: "models",
+								level: diagnostic.level,
+								message: diagnostic.message,
+								createdAt: diagnostic.createdAt,
+							},
+						]);
+					}
+				}
+			}
 			if (
 				event.type === "extension_ui_request" &&
 				typeof event.id === "string" &&
@@ -2187,6 +2278,7 @@ class AgentManager {
 				void this.recoverProcess(agent, runtimeSessionPath || undefined);
 			}
 		});
+		this.runtimeDiagnostics.delete(agent.id);
 		try {
 			await rpc.start();
 			const stateResponse = await rpc.getState();
@@ -2491,6 +2583,7 @@ function registerIpcHandlers(
 	const shareSettingsStatus = async (): Promise<ShareSettingsStatus> => {
 		const providers = await piAuthManager.listProviders();
 		return {
+			destination: await settingsStore.getSessionShareDestination(),
 			radius: providers.find((provider) => provider.id === "radius") ?? null,
 			githubCli: getGitHubCliStatus(await settingsStore.getGitHubCliPath()),
 		};
@@ -2693,6 +2786,9 @@ function registerIpcHandlers(
 	);
 	ipcMain.handle(channels.getAgentSessionSnapshot, (_event, raw: unknown) =>
 		agentManager.getSessionSnapshot(parseAgentLocator(raw)),
+	);
+	ipcMain.handle(channels.getAgentRuntimeDiagnostics, (_event, raw: unknown) =>
+		agentManager.getAgentRuntimeDiagnostics(parseAgentLocator(raw)),
 	);
 	ipcMain.handle(channels.listAgentSessions, (_event, raw: unknown) =>
 		agentManager.listAgentSessions(parseAgentLocator(raw)),
@@ -3110,6 +3206,13 @@ function registerIpcHandlers(
 		await settingsStore.setGitHubCliPath(githubCliPath || null);
 		return shareSettingsStatus();
 	});
+	ipcMain.handle(channels.settingsShareSetDestination, async (_event, rawDestination: unknown) => {
+		if (rawDestination !== "auto" && rawDestination !== "gist" && rawDestination !== "radius") {
+			throw new Error("分享目标无效");
+		}
+		await settingsStore.setSessionShareDestination(rawDestination);
+		return shareSettingsStatus();
+	});
 	ipcMain.handle(channels.openExternalUrl, async (_event, rawUrl: unknown) => {
 		await shell.openExternal(parseExternalUrl(rawUrl));
 	});
@@ -3207,7 +3310,7 @@ if (!hasSingleInstanceLock) {
 			packageDir: bundledPiPackageDir(repositoryRoot),
 			agentDir: resolvePiAgentDir(),
 			legacySessionDirectories: (projectRoot) => agentManager.legacySessionDirectories(projectRoot),
-			switchCurrentSession: (input) => agentManager.switchPiSession(input),
+			switchCurrentSession: (input, cwdOverride) => agentManager.switchPiSession(input, cwdOverride),
 			decorateSessions: (projectRoot, sessions) => agentManager.decoratePiSessions(projectRoot, sessions),
 			beforeDeleteSession: (projectRoot, sessionPath) => agentManager.stopPiSessionForPath(projectRoot, sessionPath),
 		});

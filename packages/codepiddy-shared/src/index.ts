@@ -187,6 +187,15 @@ export interface AgentSessionSnapshot {
 	nodes: AgentSessionNode[];
 }
 
+export type AgentRuntimeDiagnosticLevel = "info" | "warning" | "error";
+
+export interface AgentRuntimeDiagnostic {
+	source: "models";
+	level: AgentRuntimeDiagnosticLevel;
+	message: string;
+	createdAt: string;
+}
+
 export interface AgentSessionSummary {
 	sessionId: string;
 	name: string | null;
@@ -210,6 +219,8 @@ export interface PiSessionSummary {
 	activity?: PiSessionActivity;
 	/** Persisted active session for this project. */
 	selected?: boolean;
+	/** False when the session header points at a directory that no longer exists. */
+	cwdExists: boolean;
 }
 
 export type PiSessionActivity = "idle" | "running" | "waiting" | "failed";
@@ -236,6 +247,8 @@ export interface DeletePiSessionInput {
 export interface SwitchPiSessionInput {
 	projectRoot: string;
 	sessionPath: string;
+	/** Explicit user decision for a session whose stored cwd no longer exists. */
+	missingCwdAction?: "continue" | "fork";
 }
 
 export interface ProjectSessionSummary extends AgentSessionSummary {
@@ -404,9 +417,13 @@ export interface GitHubCliStatus {
 }
 
 export interface ShareSettingsStatus {
+	destination: SessionShareDestination;
 	radius: AuthProviderSummary | null;
 	githubCli: GitHubCliStatus;
 }
+
+export const SESSION_SHARE_DESTINATIONS = ["auto", "gist", "radius"] as const;
+export type SessionShareDestination = (typeof SESSION_SHARE_DESTINATIONS)[number];
 
 export type AuthMethodType = "api_key" | "oauth";
 
@@ -490,6 +507,7 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	invokeAgentBuiltinCommand(input: InvokeAgentBuiltinCommandInput): Promise<AgentBuiltinCommandResult>;
 	cloneAgentSession(input: AgentInstanceLocator): Promise<void>;
 	getAgentSessionSnapshot(input: AgentInstanceLocator): Promise<AgentSessionSnapshot>;
+	getAgentRuntimeDiagnostics(input: AgentInstanceLocator): Promise<AgentRuntimeDiagnostic[]>;
 	listAgentSessions(input: AgentInstanceLocator): Promise<AgentSessionSummary[]>;
 	newAgentSession(input: AgentInstanceLocator): Promise<AgentSessionSwitchResult>;
 	switchAgentSession(input: SwitchAgentSessionInput): Promise<AgentSessionSwitchResult>;
@@ -501,6 +519,7 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	getShareSettings(): Promise<ShareSettingsStatus>;
 	chooseGitHubCliPath(): Promise<string | null>;
 	setGitHubCliPath(path: string | null): Promise<ShareSettingsStatus>;
+	setSessionShareDestination(destination: SessionShareDestination): Promise<ShareSettingsStatus>;
 	listAuthProviders(): Promise<AuthProviderSummary[]>;
 	startAuthLogin(input: { providerId: string; authType: AuthMethodType }): Promise<string>;
 	respondAuthPrompt(input: {

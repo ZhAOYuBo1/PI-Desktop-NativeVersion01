@@ -91,7 +91,7 @@ export function SessionShareDialog({
 				</div>
 			) : busy ? (
 				<StateBlock tone="loading" title="正在生成分享链接">
-					导出会话后，将优先上传到 Radius；未配置时使用 GitHub CLI 创建 secret gist。
+					导出会话后，将按设置里的“分享目标”上传。
 				</StateBlock>
 			) : (
 				<>

@@ -18,6 +18,20 @@ export interface TranscriptEntryTiming {
 	endedAt?: number;
 }
 
+/**
+ * The first prompt owns its initial model and thinking configuration. Pi writes those
+ * entries while initializing a session, but they should not become visible timeline rows
+ * before the first user turn or assistant response.
+ */
+export function hideLeadingSessionConfigurationEvents<T extends { type: string }>(items: T[]): T[] {
+	const firstConversationIndex = items.findIndex((item) => item.type === "user" || item.type === "assistant");
+	return items.filter(
+		(item, index) =>
+			(firstConversationIndex >= 0 && index >= firstConversationIndex) ||
+			(item.type !== "model_change" && item.type !== "thinking_level_change"),
+	);
+}
+
 export type TranscriptTurnBlock<T> =
 	| {
 			kind: "entry";

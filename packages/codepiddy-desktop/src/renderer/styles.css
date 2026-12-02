@@ -420,6 +420,7 @@ button { color: inherit; }
 .content-header { display: flex; min-height: 62px; align-items: center; justify-content: space-between; padding: 0 var(--cp-space-xl); border-bottom: 1px solid var(--cp-surface-secondary); }
 .content-header strong, .content-header span { display: block; }
 .content-header span { margin-top: var(--cp-space-xxs); color: var(--cp-ink-muted); font-size: var(--cp-text-label); }
+.agent-runtime-diagnostics { display: grid; gap: var(--cp-space-sm); padding: var(--cp-space-md) var(--cp-space-xl) 0; }
 .transcript-placeholder { flex: 1; }
 .composer { display: flex; min-height: 64px; align-items: center; justify-content: space-between; margin: 0 var(--cp-space-lg) var(--cp-space-lg); padding: var(--cp-space-md) var(--cp-space-md); border: 1px solid var(--cp-surface-inset); border-radius: var(--cp-radius-xl); background: #fff; box-shadow: 0 8px 28px rgb(0 0 0 / 6%); }
 .disabled-composer { color: var(--cp-ink-muted); }

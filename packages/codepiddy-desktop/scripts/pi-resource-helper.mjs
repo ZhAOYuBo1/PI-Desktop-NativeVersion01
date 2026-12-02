@@ -142,6 +142,8 @@ async function main() {
     refreshOnCreate: false,
   });
   await runtime.refresh({ allowNetwork: false });
+  const modelsJsonError = runtime.getError();
+  if (modelsJsonError) errors.push("models.json error: " + modelsJsonError);
   const models = runtime.getModelsOfType("chat").map(modelOption).filter(Boolean);
   const enabled = settingsManager.getSettings().enabledModels;
   const enabledModelPatterns =

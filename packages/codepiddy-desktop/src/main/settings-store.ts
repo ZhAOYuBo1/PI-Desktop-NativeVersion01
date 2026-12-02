@@ -33,6 +33,7 @@ import type {
 	ProviderPromptCache,
 	ProviderSummary,
 	ProviderThinkingLevelMap,
+	SessionShareDestination,
 	SettingsStatus,
 	ToolSettings,
 } from "@codepiddy/shared";
@@ -72,6 +73,7 @@ const DEFAULT_BRANCH_SUMMARY_SETTINGS: BranchSummarySettings = {
 	skipPrompt: false,
 };
 const DEFAULT_CODEMODE_MODE: CodemodeMode = "on";
+const DEFAULT_SESSION_SHARE_DESTINATION: SessionShareDestination = "auto";
 const PI_BUILTIN_TOOL_NAMES = [
 	"read",
 	"bash",
@@ -86,6 +88,10 @@ const PI_DEFAULT_TOOL_NAMES = ["read", "bash", "edit", "write"] as const satisfi
 
 function isCacheWarmingMode(value: unknown): value is CacheWarmingMode {
 	return value === "off" || value === "streaming" || value === "idle";
+}
+
+function isSessionShareDestination(value: unknown): value is SessionShareDestination {
+	return value === "auto" || value === "gist" || value === "radius";
 }
 
 function normalizePiNoticesSettings(settings: Record<string, unknown>): PiNoticesSettings {
@@ -1201,6 +1207,22 @@ export class AppSettingsStore {
 		else delete settings.shellCommandPrefix;
 		await this.writeJsonRecord(this.piSettingsPath, settings);
 		return this.status();
+	}
+
+	async getSessionShareDestination(): Promise<SessionShareDestination> {
+		const settings = await this.readJsonRecord(this.piSettingsPath);
+		return isSessionShareDestination(settings.sessionShareDestination)
+			? settings.sessionShareDestination
+			: DEFAULT_SESSION_SHARE_DESTINATION;
+	}
+
+	async setSessionShareDestination(destination: SessionShareDestination): Promise<void> {
+		if (!isSessionShareDestination(destination)) throw new Error("分享目标无效");
+		const settings = await this.readJsonRecord(this.piSettingsPath);
+		await this.writeJsonRecord(this.piSettingsPath, {
+			...settings,
+			sessionShareDestination: destination,
+		});
 	}
 
 	async getGitHubCliPath(): Promise<string | null> {

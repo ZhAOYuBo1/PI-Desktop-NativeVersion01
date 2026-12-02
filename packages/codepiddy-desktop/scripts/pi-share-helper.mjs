@@ -23,10 +23,14 @@ const sessionFile = argument("--session-file");
 const htmlFile = argument("--html-file");
 const cwd = argument("--cwd");
 const configuredGhPath = argument("--gh-path");
+const destination = argument("--destination") ?? "auto";
 
 if (!packageDir || !agentDir || !sessionFile || !htmlFile || !cwd) {
 	console.error("pi-share-helper requires --package-dir, --agent-dir, --session-file, --html-file and --cwd");
 	process.exit(2);
+}
+if (destination !== "auto" && destination !== "gist" && destination !== "radius") {
+	throw new Error(`Invalid share destination: ${destination}`);
 }
 
 process.env.PI_PACKAGE_DIR ??= packageDir;
@@ -170,7 +174,14 @@ function uploadToGist(configuredPath) {
 async function main() {
 	const { outputPath, tempDir } = await writeShareJsonl();
 	try {
+		if (destination === "gist") {
+			process.stdout.write(`${JSON.stringify(uploadToGist(configuredGhPath))}\n`);
+			return;
+		}
 		const radiusResult = await uploadToRadius(outputPath);
+		if (!radiusResult && destination === "radius") {
+			throw new Error("分享目标已设为 Radius，但当前没有可用的 Radius 登录。");
+		}
 		process.stdout.write(`${JSON.stringify(radiusResult ?? uploadToGist(configuredGhPath))}\n`);
 	} finally {
 		await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);

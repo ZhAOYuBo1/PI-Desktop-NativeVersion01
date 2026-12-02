@@ -332,9 +332,17 @@ export function parseDeletePiSessionInput(value: unknown): DeletePiSessionInput 
 
 export function parseSwitchPiSessionInput(value: unknown): SwitchPiSessionInput {
 	const input = record(value, "Switch Pi Session");
+	const missingCwdAction =
+		input.missingCwdAction === undefined
+			? undefined
+			: input.missingCwdAction === "continue" || input.missingCwdAction === "fork"
+				? input.missingCwdAction
+				: null;
+	if (missingCwdAction === null) throw new Error("Session 目录处理方式无效");
 	return {
 		projectRoot: parseProjectRoot(input.projectRoot),
 		sessionPath: path.resolve(text(input.sessionPath, "Session Path", 2048)),
+		...(missingCwdAction ? { missingCwdAction } : {}),
 	};
 }
 export function parseCreateAgentInput(value: unknown): CreateAgentInput {

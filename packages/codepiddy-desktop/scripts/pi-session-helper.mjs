@@ -1,4 +1,4 @@
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { copyFile, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -50,11 +50,13 @@ function isMissingPathError(error) {
 }
 
 function summary(info) {
+  const cwd = info.cwd || projectRoot;
   return {
     sessionId: info.id,
     name: typeof info.name === "string" && info.name.trim() ? info.name.trim() : null,
     path: info.path,
-    cwd: info.cwd || projectRoot,
+    cwd,
+    cwdExists: existsSync(cwd),
     preview: info.firstMessage || "",
     messageCount: info.messageCount,
     createdAt: info.created instanceof Date ? info.created.toISOString() : new Date(info.created).toISOString(),
@@ -121,6 +123,7 @@ async function main() {
         name: null,
         path: filePath,
         cwd: manager.getCwd(),
+        cwdExists: existsSync(manager.getCwd()),
         preview: "",
         messageCount: 0,
         createdAt,
@@ -134,6 +137,28 @@ async function main() {
     const manager = SessionManager.open(sessionPath);
     manager.appendSessionInfo(name.trim());
     output({ type: "renamed", sessions: await listSessions() });
+    return;
+  }
+  if (action === "fork") {
+    if (!sessionPath) throw new Error("fork requires --session-path");
+    const manager = SessionManager.forkFrom(sessionPath, projectRoot);
+    const filePath = manager.getSessionFile();
+    if (!filePath) throw new Error("Pi SessionManager did not return a forked session file");
+    const fileInfo = await stat(filePath);
+    output({
+      type: "forked",
+      session: {
+        sessionId: manager.getSessionId(),
+        name: null,
+        path: filePath,
+        cwd: manager.getCwd(),
+        cwdExists: existsSync(manager.getCwd()),
+        preview: "",
+        messageCount: 0,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date(fileInfo.mtimeMs).toISOString(),
+      },
+    });
     return;
   }
   if (action === "delete") {

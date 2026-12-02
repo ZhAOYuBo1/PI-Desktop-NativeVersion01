@@ -17,7 +17,7 @@ interface PiSessionManagerOptions {
 	packageDir: string;
 	agentDir: string;
 	legacySessionDirectories: (projectRoot: string) => Promise<string[]>;
-	switchCurrentSession(input: SwitchPiSessionInput): Promise<void>;
+	switchCurrentSession(input: SwitchPiSessionInput, cwdOverride?: string): Promise<void>;
 	decorateSessions: (projectRoot: string, sessions: PiSessionSummary[]) => Promise<PiSessionSummary[]>;
 	beforeDeleteSession: (projectRoot: string, sessionPath: string) => Promise<void>;
 }
@@ -62,8 +62,24 @@ export class PiSessionManager {
 
 	async switchSession(input: SwitchPiSessionInput): Promise<PiSessionSummary[]> {
 		const sessions = await this.listSessions({ projectRoot: input.projectRoot });
-		if (!sessions.some((session) => session.path === input.sessionPath)) throw new Error("找不到指定的 Pi Session");
-		await this.options.switchCurrentSession(input);
+		const target = sessions.find((session) => session.path === input.sessionPath);
+		if (!target) throw new Error("找不到指定的 Pi Session");
+
+		let sessionPath = target.path;
+		let cwdOverride: string | undefined;
+		if (!target.cwdExists) {
+			if (input.missingCwdAction === "fork") {
+				const result = await this.run(input.projectRoot, "fork", target.path);
+				if (!result.session?.path) throw new Error("Pi Session fork 没有返回新会话文件");
+				sessionPath = result.session.path;
+			} else if (input.missingCwdAction === "continue") {
+				cwdOverride = input.projectRoot;
+			} else {
+				throw new Error("Session 原工作目录不存在，需要选择继续、Fork 或取消");
+			}
+		}
+
+		await this.options.switchCurrentSession({ ...input, sessionPath }, cwdOverride);
 		return this.listSessions({ projectRoot: input.projectRoot });
 	}
 
@@ -117,7 +133,9 @@ export class PiSessionManager {
 					return [];
 				}
 			})
-			.find((entry) => ["sessions", "created", "renamed", "deleted", "migrated", "error"].includes(entry.type));
+			.find((entry) =>
+				["sessions", "created", "forked", "renamed", "deleted", "migrated", "error"].includes(entry.type),
+			);
 		if (!result) throw new Error("Pi Session helper returned no JSON");
 		if (result.type === "error") throw new Error(result.error ?? "Pi Session helper failed");
 		return result;
