@@ -4,6 +4,7 @@ import {
 	buildPiSessionRows,
 	demoPiSessions,
 	isDefaultSessionTitle,
+	sessionActivityLabel,
 	sessionDisplayName,
 	UNTITLED_SESSION_NAME,
 } from "../src/renderer/components/session-sidebar.ts";
@@ -35,10 +36,32 @@ describe("native Pi session sidebar", () => {
 		const rows = buildPiSessionRows(sessions, "session-1");
 		expect(rows.map((row) => row.name).sort()).toEqual([UNTITLED_SESSION_NAME, "登录实现"]);
 		expect(rows.find((row) => row.sessionId === "session-1")?.selected).toBe(true);
-		expect(rows.some((row) => row.name === "FEAT-001 需求分析 Agent")).toBe(false);
+		expect(rows.some((row) => row.name.includes("Agent"))).toBe(false);
 	});
 
 	it("filters by session name", () => {
 		expect(buildPiSessionRows(demoPiSessions(), null, "登录实现").length).toBe(1);
+	});
+
+	it("surfaces runtime activity and keeps running sessions first", () => {
+		const sessions = [
+			session({ sessionId: "idle", name: "空闲", updatedAt: "2026-12-01T12:00:00.000Z" }),
+			session({
+				sessionId: "running",
+				name: "回复中",
+				activity: "running",
+				updatedAt: "2026-11-30T12:00:00.000Z",
+			}),
+			session({
+				sessionId: "waiting",
+				name: "等待",
+				activity: "waiting",
+				updatedAt: "2026-11-29T12:00:00.000Z",
+			}),
+		];
+		expect(buildPiSessionRows(sessions, "idle").map((row) => row.sessionId)).toEqual(["running", "waiting", "idle"]);
+		expect(sessionActivityLabel("running", true)).toBe("回复中");
+		expect(sessionActivityLabel("idle", true)).toBe("当前 · 空闲");
+		expect(sessionActivityLabel("waiting", false)).toBe("等待确认");
 	});
 });

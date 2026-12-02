@@ -141,7 +141,7 @@ async function captureElectronViews(): Promise<void> {
 		await page.getByLabel("标题", { exact: true }).fill("增加登录功能");
 		await page.getByLabel("初始描述").fill("支持账号密码登录，并为后续第三方登录预留扩展点。");
 		await page.getByRole("button", { name: "创建", exact: true }).click();
-		const workItem = page.locator(".work-item-row").filter({ hasText: "FEAT-001" });
+		const workItem = page.locator(".work-item-row").filter({ hasText: "Pi Session" });
 		await workItem.waitFor();
 		const codingRow = page.locator(".agent-row").filter({ hasText: "Coding Agent" }).first();
 		if (!(await codingRow.isVisible())) {

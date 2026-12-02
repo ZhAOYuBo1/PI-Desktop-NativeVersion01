@@ -26,6 +26,7 @@ import {
 	type StoredAgentInstance,
 	searchProjectFiles,
 	statWorkspaceFile,
+	workspaceFileExists,
 	writeWorkspaceFile,
 } from "@codepiddy/core";
 import type {
@@ -38,13 +39,14 @@ import type {
 	AgentModelRefreshResult,
 	AgentModelScope,
 	AgentModelSelection,
-	AgentRole,
 	AgentSessionNode,
 	AgentSessionSnapshot,
 	AgentSessionStats,
 	AgentSessionSummary,
 	AgentSessionSwitchResult,
 	AgentSkillSummary,
+	AgentToolExposure,
+	AgentToolInventorySnapshot,
 	ArchiveWorkItemInput,
 	AuthMethodType,
 	CacheWarmingDecisionSummary,
@@ -62,6 +64,8 @@ import type {
 	PiPackageActionInput,
 	PiPackageExtensionInput,
 	PiRuntimeStatus,
+	PiSessionActivity,
+	PiSessionSummary,
 	ProjectSessionSummary,
 	ProjectSummary,
 	ResetAgentInput,
@@ -135,7 +139,6 @@ import {
 	parseSwitchAgentSessionInput,
 	parseSwitchPiSessionInput,
 	parseTerminalId,
-	parseTerminalResizeInput,
 	parseTerminalStartInput,
 	parseTerminalWriteInput,
 	parseToolSettings,
@@ -145,6 +148,7 @@ import {
 	parseWorkspaceRenameEntryInput,
 	parseWorkspaceRevealEntryInput,
 	parseWorkspaceWriteFileInput,
+	tryParseTerminalResizeInput,
 } from "./ipc-validation.ts";
 import { LlamaCppManager } from "./llama-cpp-manager.ts";
 import { PiAuthManager } from "./pi-auth.ts";
@@ -192,6 +196,7 @@ const channels = {
 	getAgentModelScope: "codepiddy:agent:model:scope:get",
 	refreshAgentModelScope: "codepiddy:agent:model:scope:refresh",
 	getAgentModelCatalog: "codepiddy:agent:model:catalog:get",
+	getAgentToolInventory: "codepiddy:agent:tools:inventory:get",
 	getAgentCommands: "codepiddy:agent:commands:get",
 	listPiResources: "codepiddy:pi:resources:list",
 	setPiModelScope: "codepiddy:pi:model-scope:set",
@@ -276,6 +281,7 @@ const channels = {
 	listWorkspaceDir: "codepiddy:workspace:dir:list",
 	readWorkspaceFile: "codepiddy:workspace:file:read",
 	statWorkspaceFile: "codepiddy:workspace:file:stat",
+	workspaceFileExists: "codepiddy:workspace:file:exists",
 	writeWorkspaceFile: "codepiddy:workspace:file:write",
 	createWorkspaceEntry: "codepiddy:workspace:entry:create",
 	renameWorkspaceEntry: "codepiddy:workspace:entry:rename",
@@ -411,21 +417,9 @@ function stopAllTerminals(): void {
 	for (const terminalId of [...terminalSessions.keys()]) stopTerminalSession(terminalId);
 }
 
-function requireTerminalSession(terminalId: string, ownerId: number): TerminalSession {
+function findOwnedTerminalSession(terminalId: string, ownerId: number): TerminalSession | null {
 	const session = terminalSessions.get(terminalId);
-	if (!session || session.ownerId !== ownerId) throw new Error("终端会话不存在或已结束");
-	return session;
-}
-
-function roleLabel(role: AgentRole): string {
-	if (role === "requirement-analysis") return "需求分析 Agent";
-	if (role === "coding") return "Coding Agent";
-	if (role === "bug-fix") return "Bug Fix Agent";
-	return "Review Agent";
-}
-
-function defaultSessionName(agent: StoredAgentInstance): string {
-	return `${agent.workItemId} ${roleLabel(agent.role)}`;
+	return session?.ownerId === ownerId ? session : null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -470,6 +464,51 @@ function parseSpecialModelCatalogSnapshot(value: unknown): SpecialModelCatalogSn
 		models: value.models.flatMap((entry) => {
 			const parsed = parseSpecialModelCatalogEntry(entry);
 			return parsed ? [parsed] : [];
+		}),
+		errors: Array.isArray(value.errors)
+			? value.errors.filter((entry): entry is string => typeof entry === "string")
+			: [],
+	};
+}
+
+function parseAgentToolExposure(value: unknown): AgentToolExposure {
+	return value === "direct" ||
+		value === "model-only" ||
+		value === "codemode" ||
+		value === "deferred" ||
+		value === "hidden"
+		? value
+		: "direct";
+}
+
+function parseAgentToolInventorySnapshot(value: unknown): AgentToolInventorySnapshot {
+	if (
+		!isRecord(value) ||
+		value.version !== 1 ||
+		typeof value.updatedAt !== "string" ||
+		!Array.isArray(value.activeToolNames) ||
+		!Array.isArray(value.tools)
+	) {
+		throw new Error("Pi 工具清单快照格式无效");
+	}
+	return {
+		version: 1,
+		updatedAt: value.updatedAt,
+		activeToolNames: value.activeToolNames.filter((entry): entry is string => typeof entry === "string"),
+		tools: value.tools.flatMap((entry): AgentToolInventorySnapshot["tools"] => {
+			if (!isRecord(entry) || typeof entry.name !== "string" || !entry.name.trim()) return [];
+			return [
+				{
+					name: entry.name,
+					description: typeof entry.description === "string" ? entry.description : "",
+					exposure: parseAgentToolExposure(entry.exposure),
+					active: entry.active === true,
+					source: typeof entry.source === "string" ? entry.source : "unknown",
+					scope: typeof entry.scope === "string" ? entry.scope : "unknown",
+					origin: typeof entry.origin === "string" ? entry.origin : "unknown",
+					path: typeof entry.path === "string" ? entry.path : "",
+				},
+			];
 		}),
 		errors: Array.isArray(value.errors)
 			? value.errors.filter((entry): entry is string => typeof entry === "string")
@@ -645,6 +684,11 @@ function flattenSessionTree(
 
 const SESSION_FILE_SUFFIX = ".jsonl";
 
+function sessionPathKey(value: string): string {
+	const resolved = path.resolve(value);
+	return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 async function readSessionFileSummary(filePath: string, currentSessionId: string): Promise<AgentSessionSummary | null> {
 	let raw: string;
 	try {
@@ -790,77 +834,14 @@ async function writeSelectedSessionId(sessionDirectory: string, sessionId: strin
 	await writeFile(filePath, `${JSON.stringify({ sessionId })}\n`, "utf8");
 }
 
-async function readWorkItemPromptContext(agent: StoredAgentInstance): Promise<{ title: string; description: string }> {
-	try {
-		const value = JSON.parse(await readFile(path.join(agent.workItemDirectory, "work-item.json"), "utf8")) as unknown;
-		if (!isRecord(value)) return { title: agent.workItemId, description: "" };
-		return {
-			title: typeof value.title === "string" ? value.title : agent.workItemId,
-			description: typeof value.description === "string" ? value.description : "",
-		};
-	} catch {
-		return { title: agent.workItemId, description: "" };
-	}
-}
-
-function roleDocumentContract(agent: StoredAgentInstance): string {
-	const sharedRules = [
-		"Never read or write another Work Item directory unless the user explicitly names it.",
-		`Current Work Item directory: ${agent.workItemDirectory}.`,
-		"Inspect only materials that actually exist for this Work Item, including relevant project-level workflow materials if present. Do not assume a named document exists.",
-		"Use the user-provided title and description to identify related materials. If several candidates match, ask instead of guessing.",
-		"The actual materials, code changes, and tests are the handoff. Do not require or invent files with fixed names.",
-	];
-	if (agent.role === "requirement-analysis") {
-		return [
-			...sharedRules,
-			"Start from the user-provided title and description. There are no prerequisite handoff artifacts.",
-			"Stop when the actual handoff materials are coherent and tell the user they are ready for manual approval. Do not implement code.",
-		].join("\n");
-	}
-	if (agent.role === "coding") {
-		return [
-			...sharedRules,
-			"Inspect the current Work Item directory and any related project-level materials that actually exist before editing code.",
-			"If a matching OpenSpec Change exists, keep its task status synchronized. Otherwise work from the actual handoff and ask about essential missing decisions.",
-			"The implementation handoff is the actual work materials plus the real Git diff and tests; do not require a fixed document name.",
-		].join("\n");
-	}
-	if (agent.role === "bug-fix") {
-		return [
-			...sharedRules,
-			"Start from the Bug title, description, and current Work Item directory; reproduce the issue and inspect only existing related materials.",
-			"Use the project's actual workflow materials as needed to keep the problem, decision, tasks, fix, and validation coherent.",
-			"The fix handoff is the actual work materials plus the real Git diff and tests; do not require a fixed document name.",
-		].join("\n");
-	}
-	return [
-		...sharedRules,
-		"Read the materials actually present for this Work Item and independently inspect the real Git diff and tests.",
-		"Report structured findings. Add or modify tests when useful, but do not modify production code.",
-		"Record findings in a relevant existing location or a user-selected project location; no fixed document name is required.",
-	].join("\n");
-}
-
 async function rolePrompt(agent: StoredAgentInstance): Promise<string> {
-	const [profile, workItem] = await Promise.all([
-		readRoleProfile(agent.projectRoot, agent.role),
-		readWorkItemPromptContext(agent),
-	]);
+	const profile = await readRoleProfile(agent.projectRoot, agent.role);
 	return [
 		`<active_agent name="${agent.role}">`,
 		"# CodePIddy Runtime Context",
 		`Project root: ${agent.projectRoot}`,
-		`Work item: ${agent.workItemId}`,
-		`Work item directory: ${agent.workItemDirectory}`,
-		`User-provided title: ${workItem.title}`,
-		`User-provided description: ${workItem.description || "No description provided."}`,
-		"Actually existing work materials related to this Work Item are the handoff source of truth; do not assume any specific file exists.",
 		"",
 		profile,
-		"# Work Item and OpenSpec Contract",
-		roleDocumentContract(agent),
-		"",
 		"# Tool Failure Recovery",
 		"A denied, unavailable, or failed tool call is recoverable. Never end the turn silently only because a tool failed. Read the error, do not repeat the same blocked call unchanged, continue with an allowed path or a tool-free alternative when possible, and tell the user what was blocked if recovery is impossible.",
 	].join("\n");
@@ -891,12 +872,16 @@ class AgentManager {
 	private readonly writeLeases: ProjectWriteLeaseManager;
 	private readonly settingsStore: AppSettingsStore;
 	private readonly processes = new Map<string, PiRpcProcess>();
+	private readonly sessionProcesses = new Map<string, PiRpcProcess>();
+	private readonly sessionActivities = new Map<string, PiSessionActivity>();
+	private readonly activeSessionPaths = new Map<string, string>();
 	private readonly processAgents = new Map<string, StoredAgentInstance>();
 	private readonly processStarts = new SingleFlightMap<string, PiRpcProcess>();
 	private readonly pendingExtensionUiRequests = new Map<string, PendingExtensionUiRequest>();
+	private readonly pendingSessionUiRequests = new Map<PiRpcProcess, PendingExtensionUiRequest>();
 	private readonly builtinCommandsCache = new Map<string, AgentCommandOption[]>();
 	private readonly recentDiagnosticsErrors: DiagnosticsErrorEntry[] = [];
-	private resolvePackageExtensions: ((projectRoot: string) => Promise<string[]>) | null = null;
+	private resolveEnabledModelIds: ((patterns: string[] | null) => Promise<string[] | null>) | null = null;
 
 	constructor(runtimeRoot: string, repositoryRoot: string, settingsStore: AppSettingsStore) {
 		this.registry = new AgentRegistry(runtimeRoot);
@@ -910,8 +895,12 @@ class AgentManager {
 		return this.repositoryRoot;
 	}
 
-	setPackageExtensionResolver(resolver: (projectRoot: string) => Promise<string[]>): void {
-		this.resolvePackageExtensions = resolver;
+	setModelScopeResolver(resolver: (patterns: string[] | null) => Promise<string[] | null>): void {
+		this.resolveEnabledModelIds = resolver;
+	}
+
+	private sessionProcessKey(agentId: string, sessionPath: string): string {
+		return `${agentId}\u0000${sessionPathKey(sessionPath)}`;
 	}
 
 	decorate(project: ProjectSummary): Promise<ProjectSummary> {
@@ -942,6 +931,15 @@ class AgentManager {
 
 	async prompt(input: SendAgentPromptInput): Promise<void> {
 		const agent = await this.resolve(input);
+		const activeProcess = await this.ensureProcess(agent);
+		for (const process of this.processesForAgent(agent.id)) {
+			if (process === activeProcess) continue;
+			const stateResponse = await process.getState().catch(() => null);
+			const state = isRecord(stateResponse?.data) ? stateResponse.data : {};
+			if (state.isStreaming === true || state.isCompacting === true) {
+				throw new Error("另一个 Pi Session 正在回复。请等它结束，或切回该 Session 停止后再发送。");
+			}
+		}
 		const needsWriteLease = agent.role !== "requirement-analysis";
 		if (needsWriteLease) {
 			await this.writeLeases.acquire({
@@ -952,7 +950,7 @@ class AgentManager {
 			});
 		}
 		try {
-			const process = await this.ensureProcess(agent);
+			const process = activeProcess;
 			await this.registry.setStatus(agent, "running");
 			this.broadcast({
 				agentInstanceId: agent.id,
@@ -1123,12 +1121,17 @@ class AgentManager {
 		};
 		const model = parseModel(current);
 		if (!model) throw new Error("当前模型信息不可用");
+		const enabledModelPatterns = await this.settingsStore.getEnabledModels();
+		const enabledModelIds = this.resolveEnabledModelIds
+			? await this.resolveEnabledModelIds(enabledModelPatterns)
+			: enabledModelPatterns;
 		return {
 			model,
 			thinkingLevel: typeof data.thinkingLevel === "string" ? data.thinkingLevel : "off",
 			availableThinkingLevels: levels,
 			availableModels: modelsRaw.map(parseModel).filter((item): item is AgentModelOption => item !== null),
-			enabledModelIds: await this.settingsStore.getEnabledModels(),
+			enabledModelIds,
+			enabledModelPatterns,
 		};
 	}
 
@@ -1143,7 +1146,7 @@ class AgentManager {
 	async getModelScope(input: AgentInstanceLocator): Promise<AgentModelScope> {
 		const selection = await this.getModelSelection(input);
 		return {
-			enabledModelIds: await this.settingsStore.getEnabledModels(),
+			enabledModelIds: selection.enabledModelIds,
 			availableModels: selection.availableModels,
 			applyPending: false,
 		};
@@ -1166,7 +1169,7 @@ class AgentManager {
 		return {
 			selection,
 			scope: {
-				enabledModelIds: await this.settingsStore.getEnabledModels(),
+				enabledModelIds: selection.enabledModelIds,
 				availableModels: selection.availableModels,
 				applyPending,
 			},
@@ -1234,8 +1237,10 @@ class AgentManager {
 			role: agent.role,
 			event: { type: "agent_history", entries: await this.historyEntries(process) },
 		});
-		const pendingExtensionUiRequest = this.pendingExtensionUiRequests.get(agent.id);
+		const pendingExtensionUiRequest =
+			this.pendingSessionUiRequests.get(process) ?? this.pendingExtensionUiRequests.get(agent.id);
 		if (pendingExtensionUiRequest) {
+			this.pendingExtensionUiRequests.set(agent.id, pendingExtensionUiRequest);
 			if (agent.status !== "waiting") await this.registry.setStatus(agent, "waiting");
 			this.broadcast({
 				agentInstanceId: agent.id,
@@ -1327,44 +1332,111 @@ class AgentManager {
 		return [...new Set(agents.map((agent) => agent.sessionDirectory))];
 	}
 
-	async getOrCreateProjectAgent(projectRoot: string): Promise<AgentInstanceLocator> {
-		let project = await openProject(projectRoot);
-		for (const lane of project.lanes) {
-			for (const item of lane.workItems) {
-				for (const slot of item.agentSlots) {
-					if (!slot.currentInstanceId) continue;
-					return {
-						agentInstanceId: slot.currentInstanceId,
-						projectId: project.id,
-						workItemId: item.id,
-						role: slot.role,
-					};
-				}
-			}
+	async decoratePiSessions(projectRoot: string, sessions: PiSessionSummary[]): Promise<PiSessionSummary[]> {
+		const agents = await this.registry.listForProjectRoot(projectRoot);
+		const selectedSessionIds = new Set<string>();
+		for (const agent of agents) {
+			const selectedSessionId = await readSelectedSessionId(agent.sessionDirectory);
+			if (selectedSessionId) selectedSessionIds.add(selectedSessionId);
 		}
-		project = await createWorkItem({ projectRoot, lane: "requirements", title: "Pi Session", description: "" });
-		const item = project.lanes
-			.find((lane) => lane.kind === "requirements")
-			?.workItems.find((candidate) => candidate.title === "Pi Session");
-		if (!item) throw new Error("无法创建 Pi Session 工作入口");
+		return sessions.map((session) => {
+			const pathKey = sessionPathKey(session.path);
+			const selected = selectedSessionIds.has(session.sessionId);
+			const activity = this.sessionActivities.get(pathKey) ?? "idle";
+			return { ...session, activity, ...(selected ? { selected: true } : {}) };
+		});
+	}
+
+	async stopPiSessionForPath(projectRoot: string, sessionPath: string): Promise<void> {
+		const agents = await this.registry.listForProjectRoot(projectRoot);
+		for (const agent of agents) {
+			const key = this.sessionProcessKey(agent.id, sessionPath);
+			const process = this.sessionProcesses.get(key);
+			if (!process) continue;
+			this.sessionProcesses.delete(key);
+			this.pendingSessionUiRequests.delete(process);
+			if (this.processes.get(agent.id) === process) {
+				this.processes.delete(agent.id);
+				this.processAgents.delete(agent.id);
+				this.activeSessionPaths.delete(agent.id);
+			}
+			this.sessionActivities.delete(sessionPathKey(sessionPath));
+			await process.stop().catch(() => undefined);
+		}
+	}
+
+	async getOrCreateProjectAgent(projectRoot: string): Promise<AgentInstanceLocator> {
+		const project = await openProject(projectRoot);
+		const existing = await this.registry.get(project.id, "pi-session", "coding");
+		if (existing) {
+			return {
+				agentInstanceId: existing.id,
+				projectId: project.id,
+				workItemId: existing.workItemId,
+				role: existing.role,
+			};
+		}
 		const agent = await this.registry.create({
 			projectRoot,
 			projectId: project.id,
-			workItemId: item.id,
-			workItemDirectory: item.directoryPath,
-			lane: item.lane,
+			workItemId: "pi-session",
+			workItemDirectory: path.join(this.runtimeRoot, "projects", project.id, "work-items", "pi-session"),
+			lane: "requirements",
 			role: "coding",
 		});
-		return { agentInstanceId: agent.id, projectId: project.id, workItemId: item.id, role: "coding" };
+		return { agentInstanceId: agent.id, projectId: project.id, workItemId: "pi-session", role: "coding" };
 	}
 
 	async switchPiSession(input: SwitchPiSessionInput): Promise<void> {
-		const agent = await this.resolve(input.agent);
-		const process = await this.ensureProcess(agent);
-		const result = await process.switchSession(input.sessionPath);
-		if (result.cancelled) return;
-		await this.persistCurrentSession(agent, process);
-		await this.broadcastHistory(agent, process);
+		const agent = await this.resolve(await this.getOrCreateProjectAgent(input.projectRoot));
+		const currentProcess = await this.ensureProcess(agent);
+		const currentStateResponse = await currentProcess.getState();
+		const currentState = isRecord(currentStateResponse.data) ? currentStateResponse.data : {};
+		const currentSessionPath =
+			typeof currentState.sessionFile === "string" ? path.resolve(currentState.sessionFile) : "";
+		const requestedSessionPath = path.resolve(input.sessionPath);
+		if (currentSessionPath && sessionPathKey(currentSessionPath) === sessionPathKey(requestedSessionPath)) {
+			await this.persistCurrentSession(agent, currentProcess);
+			await this.broadcastHistory(agent, currentProcess);
+			return;
+		}
+
+		// Pi 的 switch_session 会 teardown 当前 runtime，正在生成的回复也会被中止。
+		// 桌面端改为每个 Session 独立进程：切换只是把目标进程设为当前视图，原进程继续执行。
+		const targetProcess = await this.ensureSessionProcess(agent, requestedSessionPath);
+		this.processes.set(agent.id, targetProcess);
+		this.processAgents.set(agent.id, agent);
+		this.activeSessionPaths.set(agent.id, sessionPathKey(requestedSessionPath));
+		const pendingUiRequest = this.pendingSessionUiRequests.get(targetProcess);
+		if (pendingUiRequest) this.pendingExtensionUiRequests.set(agent.id, pendingUiRequest);
+		else this.pendingExtensionUiRequests.delete(agent.id);
+		await this.persistCurrentSession(agent, targetProcess);
+		const targetStateResponse = await targetProcess.getState();
+		const targetState = isRecord(targetStateResponse.data) ? targetStateResponse.data : {};
+		const targetStatus = targetState.isStreaming === true || targetState.isCompacting === true ? "running" : "idle";
+		await this.registry.setStatus(agent, targetStatus);
+		this.broadcast({
+			agentInstanceId: agent.id,
+			projectId: agent.projectId,
+			workItemId: agent.workItemId,
+			role: agent.role,
+			piSessionPath: requestedSessionPath,
+			event: { type: "agent_status", status: targetStatus },
+		});
+		await this.broadcastHistory(agent, targetProcess);
+		await this.retireIdleSessionProcesses(agent, targetProcess);
+	}
+
+	private async retireIdleSessionProcesses(agent: StoredAgentInstance, keep: PiRpcProcess): Promise<void> {
+		const prefix = `${agent.id}\u0000`;
+		for (const [key, process] of [...this.sessionProcesses.entries()]) {
+			if (!key.startsWith(prefix) || process === keep) continue;
+			const stateResponse = await process.getState().catch(() => null);
+			const state = isRecord(stateResponse?.data) ? stateResponse.data : {};
+			if (state.isStreaming === true || state.isCompacting === true) continue;
+			this.sessionProcesses.delete(key);
+			await process.stop().catch(() => undefined);
+		}
 	}
 
 	async listProjectSessions(input: ListProjectSessionsInput): Promise<ProjectSessionSummary[]> {
@@ -1424,7 +1496,6 @@ class AgentManager {
 		const process = await this.ensureProcess(agent);
 		const result = await process.newSession();
 		if (!result.cancelled) {
-			await process.setSessionName(defaultSessionName(agent));
 			await this.persistCurrentSession(agent, process);
 			this.broadcast({
 				agentInstanceId: agent.id,
@@ -1506,10 +1577,24 @@ class AgentManager {
 		return path.join(this.runtimeRoot, "model-catalog", `${agentInstanceId}.json`);
 	}
 
+	private toolInventoryPath(agentInstanceId: string): string {
+		return path.join(this.runtimeRoot, "tool-inventory", `${agentInstanceId}.json`);
+	}
+
 	async getModelCatalog(input: AgentInstanceLocator): Promise<SpecialModelCatalogSnapshot | null> {
 		const agent = await this.resolve(input);
 		try {
 			return parseSpecialModelCatalogSnapshot(JSON.parse(await readFile(this.modelCatalogPath(agent.id), "utf8")));
+		} catch (error) {
+			if (isRecord(error) && error.code === "ENOENT") return null;
+			throw error;
+		}
+	}
+
+	async getToolInventory(input: AgentInstanceLocator): Promise<AgentToolInventorySnapshot | null> {
+		const agent = await this.resolve(input);
+		try {
+			return parseAgentToolInventorySnapshot(JSON.parse(await readFile(this.toolInventoryPath(agent.id), "utf8")));
 		} catch (error) {
 			if (isRecord(error) && error.code === "ENOENT") return null;
 			throw error;
@@ -1692,11 +1777,17 @@ class AgentManager {
 			throw new Error("Work Item 路径不匹配");
 		}
 		if (agent.lane !== input.lane) throw new Error("Work Item Lane 不匹配");
-		const process = this.processes.get(agent.id);
+		const processes = this.processesForAgent(agent.id);
 		this.processes.delete(agent.id);
 		this.processAgents.delete(agent.id);
+		this.activeSessionPaths.delete(agent.id);
 		this.pendingExtensionUiRequests.delete(agent.id);
-		if (process) await process.stop();
+		for (const [key, process] of [...this.sessionProcesses]) {
+			if (!key.startsWith(`${agent.id}\u0000`)) continue;
+			this.sessionProcesses.delete(key);
+			this.pendingSessionUiRequests.delete(process);
+		}
+		await Promise.all(processes.map((process) => process.stop().catch(() => undefined)));
 		if (agent.role !== "requirement-analysis") await this.writeLeases.release(agent.projectId, agent.id);
 		await this.registry.reset(input);
 		return this.decorate(await openProject(input.projectRoot));
@@ -1730,6 +1821,7 @@ class AgentManager {
 		if (this.pendingExtensionUiRequests.get(input.agentInstanceId)?.requestId === input.requestId) {
 			this.pendingExtensionUiRequests.delete(input.agentInstanceId);
 		}
+		this.pendingSessionUiRequests.delete(process);
 	}
 
 	async getPendingExtensionUiRequest(input: AgentInstanceLocator): Promise<PendingExtensionUiRequest | null> {
@@ -1743,6 +1835,7 @@ class AgentManager {
 		if (process && pending) {
 			await process.respondToExtensionUi({ id: pending.requestId, cancelled: true });
 			this.pendingExtensionUiRequests.delete(input.agentInstanceId);
+			this.pendingSessionUiRequests.delete(process);
 		}
 		if (process) await process.abort();
 	}
@@ -1924,6 +2017,14 @@ class AgentManager {
 		return this.processStarts.run(agent.id, () => this.startProcess(agent));
 	}
 
+	private async ensureSessionProcess(agent: StoredAgentInstance, sessionPath: string): Promise<PiRpcProcess> {
+		const key = this.sessionProcessKey(agent.id, sessionPath);
+		const existing = this.sessionProcesses.get(key);
+		if (existing?.isRunning) return existing;
+		if (existing) this.sessionProcesses.delete(key);
+		return this.processStarts.run(key, () => this.startProcess(agent, sessionPath));
+	}
+
 	private async persistCurrentSession(agent: StoredAgentInstance, process: PiRpcProcess): Promise<void> {
 		const stateResponse = await process.getState();
 		const state = isRecord(stateResponse.data) ? stateResponse.data : {};
@@ -1933,14 +2034,7 @@ class AgentManager {
 		await writeSelectedSessionId(agent.sessionDirectory, header?.sessionId === sessionId ? sessionId : null);
 	}
 
-	private async ensureDefaultSessionName(agent: StoredAgentInstance, process: PiRpcProcess): Promise<void> {
-		const stateResponse = await process.getState();
-		const state = isRecord(stateResponse.data) ? stateResponse.data : {};
-		if (typeof state.sessionName === "string" && state.sessionName.trim()) return;
-		await process.setSessionName(defaultSessionName(agent));
-	}
-
-	private async startProcess(agent: StoredAgentInstance): Promise<PiRpcProcess> {
+	private async startProcess(agent: StoredAgentInstance, requestedSessionPath?: string): Promise<PiRpcProcess> {
 		const packaged = app.isPackaged;
 		const externalCli = Boolean(process.env.CODEPIDDY_PI_CLI);
 		const compiledRuntime = packaged || !externalCli;
@@ -1949,10 +2043,6 @@ class AgentManager {
 			: path.join(app.getAppPath(), "dist", "runtime-extensions");
 		const cliPath = process.env.CODEPIDDY_PI_CLI ?? bundledPiCliPath(this.repositoryRoot);
 		const nodeExecutable = process.env.CODEPIDDY_NODE_EXECUTABLE ?? (packaged ? process.execPath : "node");
-		const excludedBuiltinTools = await this.settingsStore.getBuiltinToolExclusions();
-		const packageExtensionPaths = this.resolvePackageExtensions
-			? await this.resolvePackageExtensions(agent.projectRoot)
-			: [];
 		const rpc = new PiRpcProcess({
 			command: nodeExecutable,
 			cwd: agent.projectRoot,
@@ -1970,6 +2060,7 @@ class AgentManager {
 				CODEPIDDY_WORK_ITEM_DIR: agent.workItemDirectory,
 				CODEPIDDY_CACHE_WARMING_STATUS_PATH: this.cacheWarmingStatusPath(agent.id),
 				CODEPIDDY_MODEL_CATALOG_PATH: this.modelCatalogPath(agent.id),
+				CODEPIDDY_TOOL_INVENTORY_PATH: this.toolInventoryPath(agent.id),
 			},
 			args: [
 				...(compiledRuntime
@@ -1981,16 +2072,7 @@ class AgentManager {
 						]),
 				"--mode",
 				"rpc",
-				"--no-extensions",
-				...(excludedBuiltinTools.length > 0 ? ["--exclude-tools", excludedBuiltinTools.join(",")] : []),
-				"--continue",
-				"--extension",
-				"builtin:codemode",
-				"--extension",
-				"builtin:tool-search",
-				"--extension",
-				"builtin:mcp",
-				...packageExtensionPaths.flatMap((extensionPath) => ["--extension", extensionPath]),
+				...(requestedSessionPath ? ["--session", requestedSessionPath] : ["--continue"]),
 				"--extension",
 				compiledRuntime
 					? path.join(extensionRoot, "review.js")
@@ -2011,7 +2093,24 @@ class AgentManager {
 				await rolePrompt(agent),
 			],
 		});
+		let runtimeSessionPath = requestedSessionPath ? path.resolve(requestedSessionPath) : "";
+		let runtimeSessionId = "";
+		const broadcastSessionActivity = (activity: PiSessionActivity): void => {
+			if (!runtimeSessionPath) return;
+			const key = sessionPathKey(runtimeSessionPath);
+			this.sessionActivities.set(key, activity);
+			this.broadcast({
+				agentInstanceId: agent.id,
+				projectId: agent.projectId,
+				workItemId: agent.workItemId,
+				role: agent.role,
+				...(runtimeSessionId ? { piSessionId: runtimeSessionId } : {}),
+				piSessionPath: runtimeSessionPath,
+				event: { type: "pi_session_status", status: activity },
+			});
+		};
 		rpc.onEvent((event) => {
+			const active = this.processes.get(agent.id) === rpc;
 			if (
 				event.type === "extension_ui_request" &&
 				typeof event.id === "string" &&
@@ -2020,7 +2119,7 @@ class AgentManager {
 					event.method === "input" ||
 					event.method === "editor")
 			) {
-				this.pendingExtensionUiRequests.set(agent.id, {
+				const pendingRequest: PendingExtensionUiRequest = {
 					agentInstanceId: agent.id,
 					projectId: agent.projectId,
 					workItemId: agent.workItemId,
@@ -2035,21 +2134,30 @@ class AgentManager {
 					placeholder: typeof event.placeholder === "string" ? event.placeholder : "",
 					prefill: typeof event.prefill === "string" ? event.prefill : "",
 					createdAt: new Date().toISOString(),
+				};
+				this.pendingSessionUiRequests.set(rpc, pendingRequest);
+				if (active) this.pendingExtensionUiRequests.set(agent.id, pendingRequest);
+			}
+			if (active) {
+				this.broadcast({
+					agentInstanceId: agent.id,
+					projectId: agent.projectId,
+					workItemId: agent.workItemId,
+					role: agent.role,
+					...(runtimeSessionId ? { piSessionId: runtimeSessionId } : {}),
+					...(runtimeSessionPath ? { piSessionPath: runtimeSessionPath } : {}),
+					event,
 				});
 			}
-			this.broadcast({
-				agentInstanceId: agent.id,
-				projectId: agent.projectId,
-				workItemId: agent.workItemId,
-				role: agent.role,
-				event,
-			});
 			if (event.type === "agent_start" || event.type === "turn_start" || event.type === "tool_execution_start") {
+				broadcastSessionActivity("running");
 				if (agent.role !== "requirement-analysis") void this.writeLeases.heartbeat(agent.projectId, agent.id);
 			}
 			if (event.type === "agent_settled") {
-				this.pendingExtensionUiRequests.delete(agent.id);
-				void this.registry.setStatus(agent, "idle");
+				broadcastSessionActivity("idle");
+				this.pendingSessionUiRequests.delete(rpc);
+				if (active) this.pendingExtensionUiRequests.delete(agent.id);
+				if (active) void this.registry.setStatus(agent, "idle");
 				if (agent.role !== "requirement-analysis") void this.writeLeases.release(agent.projectId, agent.id);
 			} else if (
 				event.type === "extension_ui_request" &&
@@ -2058,30 +2166,54 @@ class AgentManager {
 					event.method === "input" ||
 					event.method === "editor")
 			) {
-				void this.registry.setStatus(agent, "waiting");
+				broadcastSessionActivity("waiting");
+				if (active) void this.registry.setStatus(agent, "waiting");
 			} else if (event.type === "process_error" || event.type === "process_exit") {
-				this.pendingExtensionUiRequests.delete(agent.id);
-				if (event.expected === true || this.processes.get(agent.id) !== rpc) return;
+				this.pendingSessionUiRequests.delete(rpc);
+				if (active) this.pendingExtensionUiRequests.delete(agent.id);
+				if (runtimeSessionPath) {
+					this.sessionProcesses.delete(this.sessionProcessKey(agent.id, runtimeSessionPath));
+					if (event.expected !== true) broadcastSessionActivity("failed");
+				}
+				if (event.expected === true) return;
 				if (typeof event.error === "string" && event.error)
 					this.recordDiagnosticsError("agent-process", event.error);
+				if (!active) return;
 				this.processes.delete(agent.id);
 				this.processAgents.delete(agent.id);
+				this.activeSessionPaths.delete(agent.id);
 				if (agent.role !== "requirement-analysis") void this.writeLeases.release(agent.projectId, agent.id);
 				if (event.type === "process_error") void rpc.stop().catch(() => undefined);
-				void this.recoverProcess(agent);
+				void this.recoverProcess(agent, runtimeSessionPath || undefined);
 			}
 		});
 		try {
 			await rpc.start();
+			const stateResponse = await rpc.getState();
+			const state = isRecord(stateResponse.data) ? stateResponse.data : {};
+			runtimeSessionId = typeof state.sessionId === "string" ? state.sessionId : "";
+			runtimeSessionPath =
+				typeof state.sessionFile === "string" && state.sessionFile
+					? path.resolve(state.sessionFile)
+					: runtimeSessionPath;
+			if (runtimeSessionPath) {
+				this.sessionProcesses.set(this.sessionProcessKey(agent.id, runtimeSessionPath), rpc);
+				this.activeSessionPaths.set(agent.id, sessionPathKey(runtimeSessionPath));
+				this.sessionActivities.set(
+					sessionPathKey(runtimeSessionPath),
+					state.isStreaming === true || state.isCompacting === true ? "running" : "idle",
+				);
+			}
 			this.processes.set(agent.id, rpc);
 			this.processAgents.set(agent.id, agent);
-			await this.ensureDefaultSessionName(agent, rpc);
 			const entries = await this.historyEntries(rpc);
 			this.broadcast({
 				agentInstanceId: agent.id,
 				projectId: agent.projectId,
 				workItemId: agent.workItemId,
 				role: agent.role,
+				...(runtimeSessionId ? { piSessionId: runtimeSessionId } : {}),
+				...(runtimeSessionPath ? { piSessionPath: runtimeSessionPath } : {}),
 				event: { type: "agent_history", entries },
 			});
 			return rpc;
@@ -2089,12 +2221,13 @@ class AgentManager {
 			this.recordDiagnosticsError("agent-process-start", error);
 			if (this.processes.get(agent.id) === rpc) this.processes.delete(agent.id);
 			this.processAgents.delete(agent.id);
+			if (runtimeSessionPath) this.sessionProcesses.delete(this.sessionProcessKey(agent.id, runtimeSessionPath));
 			await rpc.stop().catch(() => undefined);
 			throw error;
 		}
 	}
 
-	private async recoverProcess(agent: StoredAgentInstance): Promise<void> {
+	private async recoverProcess(agent: StoredAgentInstance, sessionPath?: string): Promise<void> {
 		for (let attempt = 1; attempt <= 2; attempt++) {
 			this.broadcast({
 				agentInstanceId: agent.id,
@@ -2106,7 +2239,8 @@ class AgentManager {
 			await new Promise((resolve) => setTimeout(resolve, attempt * 750));
 			if (this.processes.get(agent.id)?.isRunning) return;
 			try {
-				await this.ensureProcess(agent);
+				if (sessionPath) await this.ensureSessionProcess(agent, sessionPath);
+				else await this.ensureProcess(agent);
 				await this.registry.setStatus(agent, "idle");
 				this.broadcast({
 					agentInstanceId: agent.id,
@@ -2135,17 +2269,37 @@ class AgentManager {
 		await this.registry.setStatus(agent, "failed");
 	}
 
+	private processesForAgent(agentId: string): PiRpcProcess[] {
+		const prefix = `${agentId}\u0000`;
+		const result = new Set<PiRpcProcess>();
+		const active = this.processes.get(agentId);
+		if (active) result.add(active);
+		for (const [key, process] of this.sessionProcesses) {
+			if (key.startsWith(prefix)) result.add(process);
+		}
+		return [...result];
+	}
+
 	async removeWorkItem(projectId: string, workItemId: string): Promise<void> {
 		const agents = [...this.processAgents.entries()].filter(
 			([, agent]) => agent.projectId === projectId && agent.workItemId === workItemId,
 		);
 		await Promise.all(
 			agents.map(async ([agentId, agent]) => {
-				const process = this.processes.get(agentId);
+				const processes = this.processesForAgent(agentId);
 				this.processes.delete(agentId);
 				this.processAgents.delete(agentId);
+				this.activeSessionPaths.delete(agentId);
 				this.pendingExtensionUiRequests.delete(agentId);
-				if (process) await process.stop();
+				for (const [key] of [...this.sessionProcesses]) {
+					if (key.startsWith(`${agentId}\u0000`)) this.sessionProcesses.delete(key);
+				}
+				await Promise.all(
+					processes.map((process) => {
+						this.pendingSessionUiRequests.delete(process);
+						return process.stop().catch(() => undefined);
+					}),
+				);
 				if (agent.role !== "requirement-analysis") await this.writeLeases.release(projectId, agentId);
 			}),
 		);
@@ -2158,11 +2312,20 @@ class AgentManager {
 			.map(([agentId]) => agentId);
 		await Promise.all(
 			agentIds.map(async (agentId) => {
-				const process = this.processes.get(agentId);
+				const processes = this.processesForAgent(agentId);
 				this.processes.delete(agentId);
 				this.processAgents.delete(agentId);
+				this.activeSessionPaths.delete(agentId);
 				this.pendingExtensionUiRequests.delete(agentId);
-				if (process) await process.stop();
+				for (const [key] of [...this.sessionProcesses]) {
+					if (key.startsWith(`${agentId}\u0000`)) this.sessionProcesses.delete(key);
+				}
+				await Promise.all(
+					processes.map((process) => {
+						this.pendingSessionUiRequests.delete(process);
+						return process.stop().catch(() => undefined);
+					}),
+				);
 				await this.writeLeases.release(projectId, agentId);
 			}),
 		);
@@ -2170,12 +2333,24 @@ class AgentManager {
 
 	async stopAll(): Promise<void> {
 		const entries = [...this.processes.entries()];
+		const processAgentIds = new Map<PiRpcProcess, string>();
+		for (const [agentId, process] of entries) processAgentIds.set(process, agentId);
+		for (const [key, process] of this.sessionProcesses) {
+			const agentId = key.slice(0, key.indexOf("\u0000"));
+			if (agentId) processAgentIds.set(process, agentId);
+		}
+		const allProcesses = [...processAgentIds.keys()];
 		this.processes.clear();
+		this.sessionProcesses.clear();
+		this.activeSessionPaths.clear();
 		this.processAgents.clear();
 		this.pendingExtensionUiRequests.clear();
+		this.pendingSessionUiRequests.clear();
 		await Promise.all(
-			entries.map(async ([agentId, process]) => {
+			allProcesses.map(async (process) => {
 				await process.stop();
+				const agentId = processAgentIds.get(process);
+				if (!agentId) return;
 				for (const project of await this.registry.listAgentLocations(agentId)) {
 					await this.writeLeases.release(project.projectId, agentId);
 				}
@@ -2337,7 +2512,6 @@ function registerIpcHandlers(
 			return !status.requiresTrust || status.decision === true;
 		},
 	});
-	agentManager.setPackageExtensionResolver((projectRoot) => piPackageManager.enabledExtensionPaths(projectRoot));
 	const assertWorkspaceMutationAllowed = async (rawProjectId: string): Promise<void> => {
 		const status = await agentManager.getWriteLeaseStatus(rawProjectId);
 		if (status.lease && !status.stale) {
@@ -2434,6 +2608,9 @@ function registerIpcHandlers(
 	ipcMain.handle(channels.getAgentModelCatalog, (_event, raw: unknown) =>
 		agentManager.getModelCatalog(parseAgentLocator(raw)),
 	);
+	ipcMain.handle(channels.getAgentToolInventory, (_event, raw: unknown) =>
+		agentManager.getToolInventory(parseAgentLocator(raw)),
+	);
 	ipcMain.handle(channels.getAgentCommands, (_event, raw: unknown) =>
 		agentManager.getCommands(parseAgentLocator(raw)),
 	);
@@ -2458,9 +2635,11 @@ function registerIpcHandlers(
 	ipcMain.handle(channels.deletePiSession, (_event, raw: unknown) =>
 		piSessionManager.deleteSession(parseDeletePiSessionInput(raw)),
 	);
-	ipcMain.handle(channels.switchPiSession, (_event, raw: unknown) =>
-		piSessionManager.switchSession(parseSwitchPiSessionInput(raw)),
-	);
+	ipcMain.handle(channels.switchPiSession, (_event, raw: unknown) => {
+		const input = parseSwitchPiSessionInput(raw);
+		input.projectRoot = requireOpenProjectRoot(input.projectRoot);
+		return piSessionManager.switchSession(input);
+	});
 	ipcMain.handle(channels.ensureProjectAgent, (_event, raw: unknown) =>
 		agentManager.getOrCreateProjectAgent(parseProjectRoot(raw)),
 	);
@@ -2600,6 +2779,9 @@ function registerIpcHandlers(
 	ipcMain.handle(channels.statWorkspaceFile, (_event, rawProjectRoot: unknown, rawPath: unknown) =>
 		statWorkspaceFile(requireOpenProjectRoot(rawProjectRoot), parseBoundedText(rawPath, "文件路径", 1000)),
 	);
+	ipcMain.handle(channels.workspaceFileExists, (_event, rawProjectRoot: unknown, rawPath: unknown) =>
+		workspaceFileExists(requireOpenProjectRoot(rawProjectRoot), parseBoundedText(rawPath, "文件路径", 1000)),
+	);
 	ipcMain.handle(channels.writeWorkspaceFile, async (_event, raw: unknown) => {
 		const input = parseWorkspaceWriteFileInput(raw);
 		input.projectRoot = requireOpenProjectRoot(input.projectRoot);
@@ -2703,12 +2885,19 @@ function registerIpcHandlers(
 	});
 	ipcMain.handle(channels.writeTerminal, (event, raw: unknown) => {
 		const input = parseTerminalWriteInput(raw);
-		const session = requireTerminalSession(input.terminalId, event.sender.id);
-		session.pty.write(input.data);
+		const session = findOwnedTerminalSession(input.terminalId, event.sender.id);
+		if (!session) return;
+		try {
+			session.pty.write(input.data);
+		} catch {
+			// 会话可能刚好在这条输入到达前退出。
+		}
 	});
 	ipcMain.handle(channels.resizeTerminal, (event, raw: unknown) => {
-		const input = parseTerminalResizeInput(raw);
-		const session = requireTerminalSession(input.terminalId, event.sender.id);
+		const input = tryParseTerminalResizeInput(raw);
+		if (!input) return;
+		const session = findOwnedTerminalSession(input.terminalId, event.sender.id);
+		if (!session) return;
 		try {
 			session.pty.resize(input.cols, input.rows);
 		} catch {
@@ -2717,7 +2906,8 @@ function registerIpcHandlers(
 	});
 	ipcMain.handle(channels.killTerminal, (event, rawTerminalId: unknown) => {
 		const terminalId = parseTerminalId(rawTerminalId);
-		requireTerminalSession(terminalId, event.sender.id);
+		const session = findOwnedTerminalSession(terminalId, event.sender.id);
+		if (!session) return;
 		stopTerminalSession(terminalId);
 	});
 	ipcMain.handle(channels.settingsStatus, () => settingsStore.status());
@@ -2978,6 +3168,7 @@ if (!hasSingleInstanceLock) {
 			(app.isPackaged ? path.join(process.resourcesPath, "runtime") : path.resolve(app.getAppPath(), "..", ".."));
 		const settingsStore = new AppSettingsStore(app.getPath("userData"));
 		await settingsStore.ensurePiRetrySettings();
+		await settingsStore.ensureCodemodeToolEnabled();
 		await settingsStore.ensureShellPathNormalized();
 		const recentProjects = new RecentProjectStore(app.getPath("userData"), {
 			discoverKnownRoots: process.env.CODEPIDDY_DISABLE_PROJECT_DISCOVERY !== "1",
@@ -3016,6 +3207,8 @@ if (!hasSingleInstanceLock) {
 			agentDir: resolvePiAgentDir(),
 			legacySessionDirectories: (projectRoot) => agentManager.legacySessionDirectories(projectRoot),
 			switchCurrentSession: (input) => agentManager.switchPiSession(input),
+			decorateSessions: (projectRoot, sessions) => agentManager.decoratePiSessions(projectRoot, sessions),
+			beforeDeleteSession: (projectRoot, sessionPath) => agentManager.stopPiSessionForPath(projectRoot, sessionPath),
 		});
 		const piResourceManager = new PiResourceManager({
 			helperPath: app.isPackaged
@@ -3026,6 +3219,7 @@ if (!hasSingleInstanceLock) {
 			agentDir: resolvePiAgentDir(),
 			settingsStore,
 		});
+		agentManager.setModelScopeResolver((patterns) => piResourceManager.resolveEnabledModelIds(patterns));
 		const diagnosticsManager = new DiagnosticsManager({
 			agentDir: resolvePiAgentDir(),
 			appVersion: app.getVersion(),

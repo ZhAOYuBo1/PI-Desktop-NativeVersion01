@@ -18,6 +18,8 @@ interface PiSessionManagerOptions {
 	agentDir: string;
 	legacySessionDirectories: (projectRoot: string) => Promise<string[]>;
 	switchCurrentSession(input: SwitchPiSessionInput): Promise<void>;
+	decorateSessions: (projectRoot: string, sessions: PiSessionSummary[]) => Promise<PiSessionSummary[]>;
+	beforeDeleteSession: (projectRoot: string, sessionPath: string) => Promise<void>;
 }
 
 interface HelperResult {
@@ -37,7 +39,7 @@ export class PiSessionManager {
 	async listSessions(input: ListPiSessionsInput): Promise<PiSessionSummary[]> {
 		await this.migrateLegacySessions(input.projectRoot);
 		const result = await this.run(input.projectRoot, "list");
-		return result.sessions ?? [];
+		return this.options.decorateSessions(input.projectRoot, result.sessions ?? []);
 	}
 
 	async createSession(input: CreatePiSessionInput): Promise<PiSessionSummary | null> {
@@ -48,12 +50,14 @@ export class PiSessionManager {
 
 	async renameSession(input: RenamePiSessionInput): Promise<PiSessionSummary[]> {
 		const result = await this.run(input.projectRoot, "rename", input.sessionPath, input.name);
-		return result.sessions ?? [];
+		return this.options.decorateSessions(input.projectRoot, result.sessions ?? []);
 	}
 
 	async deleteSession(input: DeletePiSessionInput): Promise<PiSessionSummary[]> {
-		const result = await this.run(input.projectRoot, "delete", input.sessionPath);
-		return result.sessions ?? [];
+		await this.options.beforeDeleteSession(input.projectRoot, input.sessionPath);
+		const sourceDirectories = await this.options.legacySessionDirectories(input.projectRoot);
+		const result = await this.run(input.projectRoot, "delete", input.sessionPath, undefined, sourceDirectories);
+		return this.options.decorateSessions(input.projectRoot, result.sessions ?? []);
 	}
 
 	async switchSession(input: SwitchPiSessionInput): Promise<PiSessionSummary[]> {

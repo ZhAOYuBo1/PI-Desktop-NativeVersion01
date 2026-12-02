@@ -5,6 +5,7 @@ import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
 import { sanitizeLatexContent } from "remark-math-sanitizer";
 import { describe, expect, it } from "vitest";
+import { normalizeMessageLatex } from "../src/renderer/components/latex-normalization.ts";
 
 describe("message markdown normalization", () => {
 	it("wraps a bare cases environment without corrupting row spacing", () => {
@@ -35,5 +36,19 @@ describe("message markdown normalization", () => {
 		);
 		expect(html).toContain("katex");
 		expect(html).toContain("katex-display");
+	});
+
+	it("does not wrap environments that are already inside display math", () => {
+		const source = String.raw`$$
+D = \begin{vmatrix} a_{1} & b_{1} \\ a_{2} & b_{2} \end{vmatrix} = a_{1}b_{2} - a_{2}b_{1}
+$$`;
+		const normalized = normalizeMessageLatex(source);
+		expect(normalized.match(/\$\$/g)).toHaveLength(2);
+
+		const html = renderToStaticMarkup(
+			createElement(ReactMarkdown, { remarkPlugins: [remarkMath], rehypePlugins: [rehypeKatex] }, normalized),
+		);
+		expect(html).toContain("katex-display");
+		expect(html).not.toContain("katex-error");
 	});
 });

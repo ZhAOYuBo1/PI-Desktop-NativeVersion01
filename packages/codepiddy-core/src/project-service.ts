@@ -1,9 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type {
-	AgentRole,
-	AgentSlotSummary,
 	ArchiveWorkItemInput,
 	CreateWorkItemInput,
 	LaneKind,
@@ -13,7 +11,6 @@ import type {
 	WorkItemStatus,
 	WorkItemSummary,
 } from "@codepiddy/shared";
-import { DEFAULT_KICKOFF_PROMPTS, ensureDefaultRoleProfiles } from "./role-profiles.ts";
 
 const CODEPIDDY_DIRECTORY_NAME = ".codepiddy";
 const PROJECT_MANIFEST_NAME = "manifest.json";
@@ -36,27 +33,6 @@ interface WorkItemManifest {
 	status: WorkItemStatus;
 	createdAt: string;
 	archivedAt?: string;
-}
-
-const roleDisplayNames: Record<AgentRole, string> = {
-	"requirement-analysis": "需求分析 Agent",
-	coding: "Coding Agent",
-	"bug-fix": "Bug Fix Agent",
-	review: "Review Agent",
-};
-
-function rolesForLane(lane: LaneKind): AgentRole[] {
-	return lane === "requirements" ? ["requirement-analysis", "coding", "review"] : ["bug-fix", "review"];
-}
-
-/** 角色槽位只表达"有哪些 Agent 可创建"，不设前置门控：创建与否完全由用户在客户端决定。 */
-function createAgentSlots(lane: LaneKind, workItemDirectory: string): AgentSlotSummary[] {
-	return rolesForLane(lane).map((role) => ({
-		role,
-		displayName: roleDisplayNames[role],
-		status: "not-created" as const,
-		kickoffPrompt: `${DEFAULT_KICKOFF_PROMPTS[role]}\n当前工作项目录：${workItemDirectory}`,
-	}));
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -130,7 +106,6 @@ async function ensureProjectManifest(projectRoot: string): Promise<ProjectManife
 	await mkdir(path.join(dataPath, "bugs"), { recursive: true });
 	await mkdir(path.join(dataPath, "agents"), { recursive: true });
 	await mkdir(path.join(dataPath, ".pi", "skills"), { recursive: true });
-	await ensureDefaultRoleProfiles(dataPath);
 	try {
 		return parseProjectManifest(await readJson(manifestPath));
 	} catch (error) {
@@ -152,34 +127,6 @@ async function ensureProjectManifest(projectRoot: string): Promise<ProjectManife
 	}
 }
 
-async function listWorkItems(projectRoot: string, lane: LaneKind): Promise<WorkItemSummary[]> {
-	const directory = lanePath(projectRoot, lane);
-	const entries = await readdir(directory, { withFileTypes: true });
-	const items: WorkItemSummary[] = [];
-	for (const entry of entries) {
-		if (!entry.isDirectory()) continue;
-		const itemDirectory = path.join(directory, entry.name);
-		try {
-			const manifest = parseWorkItemManifest(await readJson(path.join(itemDirectory, WORK_ITEM_MANIFEST_NAME)));
-			if (manifest.lane !== lane) continue;
-			items.push({
-				id: manifest.id,
-				lane,
-				title: manifest.title,
-				description: manifest.description,
-				status: manifest.status,
-				createdAt: manifest.createdAt,
-				...(manifest.archivedAt === undefined ? {} : { archivedAt: manifest.archivedAt }),
-				directoryPath: itemDirectory,
-				agentSlots: createAgentSlots(lane, itemDirectory),
-			});
-		} catch {
-			// Ignore directories that are not valid CodePIddy work items.
-		}
-	}
-	return items.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-}
-
 function laneSummary(kind: LaneKind, workItems: WorkItemSummary[]): LaneSummary {
 	return {
 		kind,
@@ -190,30 +137,29 @@ function laneSummary(kind: LaneKind, workItems: WorkItemSummary[]): LaneSummary 
 
 export async function openProject(projectRoot: string): Promise<ProjectSummary> {
 	const rootPath = path.resolve(projectRoot);
-	const manifest = await ensureProjectManifest(rootPath);
-	const [requirements, bugs] = await Promise.all([
-		listWorkItems(rootPath, "requirements"),
-		listWorkItems(rootPath, "bugs"),
-	]);
+	const projectId = createHash("sha256").update(rootPath.toLowerCase()).digest("hex").slice(0, 32);
+	const createdAt = new Date(0).toISOString();
 	return {
-		id: manifest.projectId,
-		name: manifest.name,
+		id: projectId,
+		name: path.basename(rootPath),
 		rootPath,
 		codepiddyPath: codepiddyPath(rootPath),
-		lanes: [laneSummary("requirements", requirements), laneSummary("bugs", bugs)],
+		lanes: [
+			laneSummary("requirements", [
+				{
+					id: "pi-session",
+					lane: "requirements",
+					title: "Pi Session",
+					description: "",
+					status: "active",
+					createdAt,
+					directoryPath: rootPath,
+					agentSlots: [{ role: "coding", displayName: "Coding Agent", status: "not-created" }],
+				},
+			]),
+			laneSummary("bugs", []),
+		],
 	};
-}
-
-async function nextWorkItemId(projectRoot: string, lane: LaneKind): Promise<string> {
-	const prefix = lane === "requirements" ? "FEAT" : "BUG";
-	const entries = await readdir(lanePath(projectRoot, lane), { withFileTypes: true });
-	let maximum = 0;
-	const pattern = new RegExp(`^${prefix}-(\\d+)$`);
-	for (const entry of entries) {
-		const match = pattern.exec(entry.name);
-		if (entry.isDirectory() && match?.[1]) maximum = Math.max(maximum, Number.parseInt(match[1], 10));
-	}
-	return `${prefix}-${String(maximum + 1).padStart(3, "0")}`;
 }
 
 function workItemMarkdown(manifest: WorkItemManifest): string {
@@ -225,7 +171,7 @@ export async function createWorkItem(input: CreateWorkItemInput): Promise<Projec
 	await ensureProjectManifest(projectRoot);
 	const title = input.title.trim();
 	if (!title) throw new Error("Work item title is required");
-	const id = await nextWorkItemId(projectRoot, input.lane);
+	const id = `work-item-${randomUUID()}`;
 	const directory = path.join(lanePath(projectRoot, input.lane), id);
 	await mkdir(directory, { recursive: false });
 	const manifest: WorkItemManifest = {

@@ -5,6 +5,7 @@ import {
 	memo,
 	type ReactNode,
 	useContext,
+	useEffect,
 	useMemo,
 	useState,
 } from "react";
@@ -14,10 +15,10 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import { sanitizeLatexContent } from "remark-math-sanitizer";
 import "katex/dist/katex.min.css";
 import { highlightCode } from "../file-syntax.ts";
 import { looksLikeFilePath } from "./file-path.ts";
+import { normalizeMessageLatex } from "./latex-normalization.ts";
 import { MermaidBlock } from "./mermaid-block.tsx";
 
 // 消息正文的 markdown 渲染。参考项目用 react-markdown 这一套（GFM + 数学 +
@@ -29,7 +30,12 @@ const COLLAPSE_LENGTH_THRESHOLD = 3000;
 
 // 消息正文里的文件 chip 需要打开右侧工作区文件视图。回调由 App 注入，缺省时
 // 行内代码保持普通样式（文件预览里的 markdown 就不带这个行为）。
-const MessageFileOpenContext = createContext<((path: string) => void) | null>(null);
+interface MessageFileActions {
+	onOpenFile(path: string): void;
+	onResolveFile?(path: string): Promise<boolean>;
+}
+
+const MessageFileOpenContext = createContext<MessageFileActions | null>(null);
 
 function openExternalLink(url: string): void {
 	// 浏览器（?demo=1 的验证环境）里没有 preload 桥，退回 window.open。
@@ -120,11 +126,41 @@ function PreBlock({ node: _node, children, ...rest }: ComponentProps<"pre"> & { 
 
 // 行内代码（围栏代码被 PreBlock 截走）。类名在 sanitize 之后由组件补上，不会被清洗。
 function InlineCode({ node: _node, className, children, ...rest }: ComponentProps<"code"> & { node?: unknown }) {
-	const onOpenFile = useContext(MessageFileOpenContext);
+	const fileActions = useContext(MessageFileOpenContext);
 	const text = typeof children === "string" ? children : null;
-	if (!className && onOpenFile && text && looksLikeFilePath(text)) {
+	const candidate = Boolean(!className && fileActions && text && looksLikeFilePath(text));
+	const [openable, setOpenable] = useState<boolean | null>(null);
+	useEffect(() => {
+		if (!candidate || !text || !fileActions) {
+			setOpenable(null);
+			return;
+		}
+		if (!fileActions.onResolveFile) {
+			setOpenable(true);
+			return;
+		}
+		let cancelled = false;
+		setOpenable(null);
+		void fileActions
+			.onResolveFile(text)
+			.then((exists) => {
+				if (!cancelled) setOpenable(exists);
+			})
+			.catch(() => {
+				if (!cancelled) setOpenable(false);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [candidate, fileActions, text]);
+	if (candidate && text && fileActions && openable === true) {
 		return (
-			<button type="button" className="message-file-chip" title={`打开 ${text}`} onClick={() => onOpenFile(text)}>
+			<button
+				type="button"
+				className="message-file-chip"
+				title={`打开 ${text}`}
+				onClick={() => fileActions.onOpenFile(text)}
+			>
 				<code className="inline-code">{text}</code>
 			</button>
 		);
@@ -191,13 +227,19 @@ const rehypePlugins = [rehypeRaw, [rehypeSanitize, sanitizeSchema], rehypeKatex]
 export const MessageContent = memo(function MessageContent({
 	text,
 	onOpenFile,
+	onResolveFile,
 }: {
 	text: string;
 	onOpenFile?: (path: string) => void;
+	onResolveFile?: (path: string) => Promise<boolean>;
 }) {
-	const normalizedText = useMemo(() => sanitizeLatexContent(text), [text]);
+	const normalizedText = useMemo(() => normalizeMessageLatex(text), [text]);
+	const fileActions = useMemo(
+		() => (onOpenFile ? { onOpenFile, ...(onResolveFile ? { onResolveFile } : {}) } : null),
+		[onOpenFile, onResolveFile],
+	);
 	return (
-		<MessageFileOpenContext.Provider value={onOpenFile ?? null}>
+		<MessageFileOpenContext.Provider value={fileActions}>
 			<div className="message-rich-text">
 				<ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={markdownComponents}>
 					{normalizedText}

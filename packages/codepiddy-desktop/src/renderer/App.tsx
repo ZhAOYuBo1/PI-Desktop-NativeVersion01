@@ -33,11 +33,13 @@ import type {
 } from "@codepiddy/shared";
 import { Trash2 } from "lucide-react";
 import {
+	type ButtonHTMLAttributes,
 	type CSSProperties,
 	lazy,
 	type MutableRefObject,
 	memo,
 	type ReactNode,
+	type Ref,
 	Suspense,
 	useCallback,
 	useEffect,
@@ -63,7 +65,10 @@ import { ProjectSessionSidebar } from "./components/ProjectSessionSidebar.tsx";
 import { ProjectTrustSettings } from "./components/ProjectTrustSettings.tsx";
 import { PromptTemplateSettings } from "./components/PromptTemplateSettings.tsx";
 import { ProviderSettings } from "./components/ProviderSettings.tsx";
+import { PageFade } from "./components/page-fade.tsx";
 import { PanelResizeHandle } from "./components/panel-resize-handle.tsx";
+import { PiFlipLoader } from "./components/pi-flip-loader.tsx";
+import { PiReadyScreen } from "./components/pi-ready-screen.tsx";
 import { ProviderIcon } from "./components/provider-icon.tsx";
 import { type SessionCreateDraft, SessionCreateForm } from "./components/SessionCreateForm.tsx";
 import { SessionShareDialog } from "./components/SessionShareDialog.tsx";
@@ -76,9 +81,11 @@ import { demoPiSessions, type PiSessionRow, sessionDisplayName } from "./compone
 import { SettingsCheckbox } from "./components/settings-checkbox.tsx";
 import { SettingsToastHost } from "./components/settings-toast-host.tsx";
 import { showSettingsToast } from "./components/settings-toast-store.ts";
+import { StartupSplash } from "./components/startup-splash.tsx";
 import { StateBlock } from "./components/state-block.tsx";
 import {
 	estimateTokens,
+	extractStreamDurationMs,
 	extractUsageOutput,
 	extractUsageSummary,
 	type FinalStreamStats,
@@ -123,6 +130,7 @@ const LlamaCppSettings = lazy(() =>
 const SIDEBAR_DEFAULT_WIDTH = 266;
 const SIDEBAR_MIN_WIDTH = 220;
 const SIDEBAR_MAX_WIDTH = 420;
+const MIN_PI_SESSION_SWITCH_LOADING_MS = 420;
 
 function clampSidebarWidth(value: number): number {
 	return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(value)));
@@ -144,29 +152,6 @@ type Selection =
 	| { type: "lane"; lane: LaneKind }
 	| { type: "work-item"; lane: LaneKind; workItemId: string }
 	| { type: "agent"; lane: LaneKind; workItemId: string; role: AgentSlotSummary["role"] };
-
-function restoreSelection(project: ProjectSummary, state: ProjectUiState): Selection {
-	if (state.selectionType === "settings") return { type: "settings" };
-	if (state.selectionType === "lane" && state.lane && project.lanes.some((lane) => lane.kind === state.lane)) {
-		return { type: "lane", lane: state.lane };
-	}
-	if ((state.selectionType === "work-item" || state.selectionType === "agent") && state.lane && state.workItemId) {
-		const item = project.lanes
-			.find((lane) => lane.kind === state.lane)
-			?.workItems.find((candidate) => candidate.id === state.workItemId);
-		if (item) {
-			if (
-				state.selectionType === "agent" &&
-				state.role &&
-				item.agentSlots.some((slot) => slot.role === state.role)
-			) {
-				return { type: "agent", lane: state.lane, workItemId: state.workItemId, role: state.role };
-			}
-			return { type: "work-item", lane: state.lane, workItemId: state.workItemId };
-		}
-	}
-	return { type: "project" };
-}
 
 function workspacePathsFromDrag(dataTransfer: DataTransfer): string[] {
 	try {
@@ -377,6 +362,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function sessionPathKey(value: string): string {
+	const normalized = value.replace(/\\/g, "/").replace(/\/+$/, "");
+	return /^[A-Za-z]:\//.test(normalized) ? normalized.toLowerCase() : normalized;
+}
+
 function findAgentStatus(project: ProjectSummary | null, locator: AgentInstanceLocator): AgentStatus | null {
 	for (const lane of project?.lanes ?? []) {
 		for (const workItem of lane.workItems) {
@@ -490,6 +480,7 @@ function finalizeAssistantTranscript(
 		const usage = messageRecord ? extractUsageSummary(messageRecord) : null;
 		const usageOutput = usage?.output ?? (messageRecord ? extractUsageOutput(messageRecord) : null);
 		const statsTokens = usageOutput ?? estimateTokens(text.length);
+		const messageDurationMs = extractStreamDurationMs(messageRecord);
 		const thinkingLevel =
 			messageRecord && typeof messageRecord.thinkingLevel === "string" && messageRecord.thinkingLevel.trim()
 				? messageRecord.thinkingLevel
@@ -512,9 +503,11 @@ function finalizeAssistantTranscript(
 								tokens: statsTokens,
 								estimated: usageOutput === null,
 								...(usage ? { usage } : {}),
-								...(typeof item.streamStartedAt === "number"
-									? { elapsedMs: Math.max(0, Date.now() - item.streamStartedAt) }
-									: {}),
+								...(messageDurationMs !== null
+									? { elapsedMs: messageDurationMs }
+									: typeof item.streamStartedAt === "number"
+										? { elapsedMs: Math.max(0, Date.now() - item.streamStartedAt) }
+										: {}),
 							} satisfies FinalStreamStats,
 						}
 					: {}),
@@ -806,6 +799,7 @@ function normalizeHistory(values: unknown[]): TranscriptItem[] {
 			const usage = extractUsageSummary(message);
 			const historyUsage = usage?.output ?? extractUsageOutput(message);
 			const historyTokens = historyUsage ?? estimateTokens(text.length);
+			const historyDurationMs = extractStreamDurationMs(message);
 			const thinkingLevel =
 				typeof message.thinkingLevel === "string" && message.thinkingLevel.trim()
 					? message.thinkingLevel
@@ -828,6 +822,7 @@ function normalizeHistory(values: unknown[]): TranscriptItem[] {
 								tokens: historyTokens,
 								estimated: historyUsage === null,
 								...(usage ? { usage } : {}),
+								...(historyDurationMs !== null ? { elapsedMs: historyDurationMs } : {}),
 							},
 						}
 					: {}),
@@ -1007,11 +1002,13 @@ function AssistantTextPart({
 	streaming,
 	smoothStreaming,
 	onOpenFile,
+	onResolveFile,
 }: {
 	text: string;
 	streaming: boolean;
 	smoothStreaming: boolean;
 	onOpenFile?: (path: string) => void;
+	onResolveFile?: (path: string) => Promise<boolean>;
 }) {
 	const reducedMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 	const enabled = smoothStreaming && !reducedMotion;
@@ -1019,7 +1016,7 @@ function AssistantTextPart({
 	const showCursor = streaming && enabled && displayText.length < text.length;
 	return (
 		<div className={`assistant-text-part${showCursor ? " smooth-cursor" : ""}`}>
-			<MessageContent text={displayText} onOpenFile={onOpenFile} />
+			<MessageContent text={displayText} onOpenFile={onOpenFile} onResolveFile={onResolveFile} />
 			{showCursor ? <span className="stream-cursor" aria-hidden="true" /> : null}
 		</div>
 	);
@@ -1031,12 +1028,14 @@ function AssistantParts({
 	thinkingDisplayMode,
 	smoothStreaming,
 	onOpenFile,
+	onResolveFile,
 }: {
 	parts: AssistantTranscriptPart[];
 	streaming: boolean;
 	thinkingDisplayMode: ThinkingDisplayMode;
 	smoothStreaming: boolean;
 	onOpenFile?: (path: string) => void;
+	onResolveFile?: (path: string) => Promise<boolean>;
 }) {
 	const visibleParts = parts.filter(
 		(part): part is Extract<AssistantTranscriptPart, { type: "thinking" | "text" }> =>
@@ -1055,6 +1054,7 @@ function AssistantParts({
 						streaming={streaming}
 						smoothStreaming={smoothStreaming}
 						onOpenFile={onOpenFile}
+						onResolveFile={onResolveFile}
 					/>
 				),
 			)}
@@ -1070,6 +1070,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 	forkPending,
 	onFork,
 	onOpenFile,
+	onResolveFile,
 	replayText,
 	onReplay,
 	thinkingDisplayMode,
@@ -1082,6 +1083,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 	forkPending?: boolean;
 	onFork?(entryId: string): void;
 	onOpenFile?(path: string): void;
+	onResolveFile?(path: string): Promise<boolean>;
 	replayText?: string;
 	onReplay?(text: string): void;
 	thinkingDisplayMode: ThinkingDisplayMode;
@@ -1134,6 +1136,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							thinkingDisplayMode={thinkingDisplayMode}
 							smoothStreaming={smoothStreaming}
 							onOpenFile={onOpenFile}
+							onResolveFile={onResolveFile}
 						/>
 					) : item.type === "assistant" && item.thinking ? (
 						<AssistantThinkingPart text={item.thinking} mode={thinkingDisplayMode} />
@@ -1164,11 +1167,11 @@ const TranscriptMessage = memo(function TranscriptMessage({
 								<small>{item.text.length.toLocaleString()} 字符</small>
 							</summary>
 							<div className="system-output-content">
-								<MessageContent text={item.text} onOpenFile={onOpenFile} />
+								<MessageContent text={item.text} onOpenFile={onOpenFile} onResolveFile={onResolveFile} />
 							</div>
 						</details>
 					) : item.text ? (
-						<MessageContent text={item.text} onOpenFile={onOpenFile} />
+						<MessageContent text={item.text} onOpenFile={onOpenFile} onResolveFile={onResolveFile} />
 					) : null}
 					{item.type === "user" && item.delivery ? (
 						<small className="message-delivery">
@@ -1390,6 +1393,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 	forkingEntryId,
 	onFork,
 	onOpenFile,
+	onResolveFile,
 	onReplay,
 	searchQuery,
 	activeSearchItemId,
@@ -1409,6 +1413,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 	forkingEntryId: string | null;
 	onFork(entryId: string): void;
 	onOpenFile?(path: string): void;
+	onResolveFile?(path: string): Promise<boolean>;
 	onReplay?(text: string): void;
 	searchQuery?: string;
 	activeSearchItemId?: string | null;
@@ -1478,6 +1483,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 									}
 									onFork={onFork}
 									onOpenFile={onOpenFile}
+									onResolveFile={onResolveFile}
 									replayText={entry.type === "assistant" ? turnUserText : undefined}
 									onReplay={onReplay}
 									thinkingDisplayMode={thinkingDisplayMode}
@@ -1545,19 +1551,24 @@ function IconButton({
 	active,
 	onClick,
 	children,
+	buttonRef,
+	...buttonProps
 }: {
 	label: string;
 	active?: boolean;
 	onClick(): void;
 	children: React.ReactNode;
-}) {
+	buttonRef?: Ref<HTMLButtonElement>;
+} & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label" | "children" | "onClick" | "title" | "type">) {
 	return (
 		<button
+			{...buttonProps}
+			ref={buttonRef}
 			className={`icon-button${active ? " active" : ""}`}
 			type="button"
 			aria-label={label}
 			title={label}
-			aria-pressed={active ?? false}
+			aria-pressed={active === undefined ? undefined : active}
 			onClick={onClick}
 		>
 			{children}
@@ -1963,7 +1974,7 @@ const SETTINGS_NAV: { label: string; items: { id: SettingsSectionId; label: stri
 
 const demoSessionSnapshot: AgentSessionSnapshot = {
 	sessionId: "demo-session",
-	sessionName: "FEAT-001 Coding Agent",
+	sessionName: "Pi Session",
 	messageCount: 6,
 	pendingMessageCount: 0,
 	isStreaming: false,
@@ -2144,8 +2155,6 @@ const demoModelSelection: AgentModelSelection = {
  */
 const TranscriptPane = memo(function TranscriptPane({
 	agentId,
-	displayName,
-	kickoffPrompt,
 	items,
 	activity,
 	assistantModel,
@@ -2159,13 +2168,13 @@ const TranscriptPane = memo(function TranscriptPane({
 	forkingEntryId,
 	onFork,
 	onOpenFile,
+	onResolveFile,
 	onReplay,
 	initialOffset,
 	onScrollPosition,
 	onElement,
 	onShowJumpChange,
 	onController,
-	onUseKickoff,
 	searchOpen,
 	searchQuery,
 	onSearchQueryChange,
@@ -2174,8 +2183,6 @@ const TranscriptPane = memo(function TranscriptPane({
 	smoothStreaming,
 }: {
 	agentId: string;
-	displayName: string;
-	kickoffPrompt?: string;
 	items: TranscriptItem[];
 	activity?: AgentActivity;
 	assistantModel?: string;
@@ -2190,13 +2197,13 @@ const TranscriptPane = memo(function TranscriptPane({
 	forkingEntryId: string | null;
 	onFork(entryId: string): void;
 	onOpenFile?(path: string): void;
+	onResolveFile?(path: string): Promise<boolean>;
 	onReplay?(text: string): void;
 	initialOffset: number | null;
 	onScrollPosition(offset: number): void;
 	onElement(agentId: string, element: HTMLDivElement | null): void;
 	onShowJumpChange(showJump: boolean): void;
 	onController(controller: { runJump: (position: () => void) => void; jumpToLatest: () => void } | null): void;
-	onUseKickoff(): void;
 	searchOpen: boolean;
 	searchQuery: string;
 	onSearchQueryChange(query: string): void;
@@ -2339,16 +2346,7 @@ const TranscriptPane = memo(function TranscriptPane({
 				<div className="transcript-content" ref={scroll.contentRef}>
 					{items.length === 0 ? (
 						<div className="transcript-placeholder compact">
-							<div className="state-mark state-mark-conversation">
-								<AppIcon name="message-question" size={18} />
-							</div>
-							<h2>{displayName}</h2>
-							<p>发送一条消息开始工作。Agent 会检查当前工作目录中实际存在的材料。</p>
-							{kickoffPrompt ? (
-								<button className="quick-start-button" type="button" onClick={onUseKickoff}>
-									使用默认交接提示
-								</button>
-							) : null}
+							<PiFlipLoader className="transcript-placeholder-loader" />
 						</div>
 					) : (
 						<TranscriptTurns
@@ -2363,6 +2361,7 @@ const TranscriptPane = memo(function TranscriptPane({
 							forkingEntryId={forkingEntryId}
 							onFork={onFork}
 							onOpenFile={onOpenFile}
+							onResolveFile={onResolveFile}
 							onReplay={onReplay}
 							searchQuery={searchQuery}
 							activeSearchItemId={activeSearchItemId}
@@ -2391,15 +2390,20 @@ const TranscriptPane = memo(function TranscriptPane({
 
 export function App() {
 	const [project, setProject] = useState<ProjectSummary | null>(demoMode ? demoProject : null);
+	const [startupRestoring, setStartupRestoring] = useState(!demoMode);
+	const [startupSplashVisible, setStartupSplashVisible] = useState(!demoMode);
+	const [startupSplashLeaving, setStartupSplashLeaving] = useState(false);
+	const startupStartedAtRef = useRef(performance.now());
 	const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
 	const [piSessions, setPiSessions] = useState<PiSessionSummary[]>(demoMode ? demoPiSessions() : []);
 	const [selectedPiSessionId, setSelectedPiSessionId] = useState<string | null>(null);
 	const [piSessionRenameTarget, setPiSessionRenameTarget] = useState<PiSessionRow | null>(null);
 	const [piSessionDeleteTarget, setPiSessionDeleteTarget] = useState<PiSessionRow | null>(null);
 	const [piSessionBusy, setPiSessionBusy] = useState(false);
+	const [piSessionSwitchingId, setPiSessionSwitchingId] = useState<string | null>(null);
 	const [selection, setSelection] = useState<Selection>(demoMode ? { type: "project" } : { type: "welcome" });
 	const [expanded, setExpanded] = useState<Set<string>>(
-		new Set(demoMode ? ["project:demo-project", "lane:requirements", "lane:bugs", "work-item:FEAT-001"] : []),
+		new Set(demoMode ? ["project:demo-project", "lane:requirements", "work-item:pi-session"] : []),
 	);
 	const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 	const [sessionRenameDialog, setSessionRenameDialog] = useState<SessionRenameDialogState | null>(null);
@@ -2446,6 +2450,7 @@ export function App() {
 	const [projectTrustPromptOpen, setProjectTrustPromptOpen] = useState(false);
 	const [piRuntimeStatus, setPiRuntimeStatus] = useState<PiRuntimeStatus | null>(null);
 	const [settingsSection, setSettingsSection] = useState<SettingsSectionId>("runtime");
+	const settingsContentRef = useRef<HTMLDivElement | null>(null);
 	const [shellPath, setShellPath] = useState("");
 	const [shellCommandPrefix, setShellCommandPrefix] = useState("");
 	const [shellCommandPrefixSaving, setShellCommandPrefixSaving] = useState(false);
@@ -2599,54 +2604,61 @@ export function App() {
 	// 连点两次也能重新定位。
 	const [workPanelFileRequest, setWorkPanelFileRequest] = useState<{ path: string; nonce: number } | null>(null);
 	const openProjectRoot = project?.rootPath ?? null;
+	const messageFileResolutionCache = useRef(new Map<string, Promise<{ target: string | null; matchCount: number }>>());
+	const resolveMessageFile = useCallback(
+		(path: string): Promise<{ target: string | null; matchCount: number }> => {
+			const cacheKey = `${openProjectRoot ?? ""}\u0000${path}`;
+			const cached = messageFileResolutionCache.current.get(cacheKey);
+			if (cached) return cached;
+			const result = (async () => {
+				const target = openProjectRoot ? toProjectRelativePath(path, openProjectRoot) : path;
+				if (!openProjectRoot || !("codepiddy" in window)) return { target, matchCount: 0 };
+				if (!target) {
+					const matches = await findProjectFileMatches(openProjectRoot, path);
+					return { target: matches.length === 1 ? (matches[0] ?? null) : null, matchCount: matches.length };
+				}
+				if (await window.codepiddy.workspaceFileExists(openProjectRoot, target)) {
+					return { target, matchCount: 0 };
+				}
+				const matches = await findProjectFileMatches(openProjectRoot, path);
+				return { target: matches.length === 1 ? (matches[0] ?? null) : null, matchCount: matches.length };
+			})();
+			messageFileResolutionCache.current.set(cacheKey, result);
+			window.setTimeout(() => {
+				if (messageFileResolutionCache.current.get(cacheKey) === result) {
+					messageFileResolutionCache.current.delete(cacheKey);
+				}
+			}, 2000);
+			return result;
+		},
+		[openProjectRoot],
+	);
 	const openFileInWorkPanel = useCallback(
 		(path: string) => {
 			void (async () => {
 				// 消息里的文件名可能来自其它目录（例如构建产物的 basename）。开之前先在
 				// 当前项目里规范化并 stat 一次：直接命中就用相对路径；否则按文件名找唯一同名项；
 				// 都没有（或有歧义）就提示，别打开一个读不到的标签页。
-				let target = openProjectRoot ? toProjectRelativePath(path, openProjectRoot) : path;
-				if (openProjectRoot && "codepiddy" in window) {
-					if (!target) {
-						const matches = await findProjectFileMatches(openProjectRoot, path);
-						if (matches.length === 1) {
-							target = matches[0]!;
-						} else {
-							showSettingsToast(
-								matches.length > 1 ? "匹配到多个同名文件" : "文件不在当前项目中",
-								"error",
-								matches.length > 1
-									? { detail: `项目里有 ${matches.length} 个同名文件，无法确定打开哪一个。`, path }
-									: { detail: "消息里引用的这个文件不在当前项目目录下，无法打开。", path },
-							);
-							return;
-						}
-					} else {
-						try {
-							await window.codepiddy.statWorkspaceFile(openProjectRoot, target);
-						} catch {
-							const matches = await findProjectFileMatches(openProjectRoot, path);
-							if (matches.length === 1) {
-								target = matches[0]!;
-							} else {
-								showSettingsToast(
-									matches.length > 1 ? "匹配到多个同名文件" : "文件不在当前项目中",
-									"error",
-									matches.length > 1
-										? { detail: `项目里有 ${matches.length} 个同名文件，无法确定打开哪一个。`, path }
-										: { detail: "消息里引用的这个文件不在当前项目目录下，无法打开。", path },
-								);
-								return;
-							}
-						}
-					}
+				const { target, matchCount } = await resolveMessageFile(path);
+				if (!target) {
+					showSettingsToast(
+						matchCount > 1 ? "匹配到多个同名文件" : "文件不在当前项目中",
+						"error",
+						matchCount > 1
+							? { detail: `项目里有 ${matchCount} 个同名文件，无法确定打开哪一个。`, path }
+							: { detail: "消息里引用的这个文件不在当前项目目录下，无法打开。", path },
+					);
+					return;
 				}
-				if (!target) return;
 				setWorkPanelVisible(true);
 				setWorkPanelFileRequest({ path: target, nonce: Date.now() });
 			})();
 		},
-		[openProjectRoot],
+		[resolveMessageFile],
+	);
+	const resolveMessageFileOpenable = useCallback(
+		async (path: string): Promise<boolean> => Boolean((await resolveMessageFile(path)).target),
+		[resolveMessageFile],
 	);
 	const clearWorkPanelFileRequest = useCallback(() => setWorkPanelFileRequest(null), []);
 	const [sidebarWidth, setSidebarWidth] = useState(loadStoredSidebarWidth);
@@ -2702,6 +2714,9 @@ export function App() {
 	const modelSearchInputRef = useRef<HTMLInputElement | null>(null);
 	const modelListRef = useRef<HTMLDivElement | null>(null);
 	const modelPickerRef = useRef<HTMLDivElement | null>(null);
+	const agentActionsMenuRef = useRef<HTMLDivElement | null>(null);
+	const agentActionsTriggerRef = useRef<HTMLButtonElement | null>(null);
+	const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
 	const modelPickerInitializedRef = useRef<string | null>(null);
 	const modelPickerKeyboardScrollRef = useRef(false);
 	const modelPickerSelectedIndexRef = useRef(0);
@@ -2740,20 +2755,19 @@ export function App() {
 		return selectedWorkItem.agentSlots.find((slot) => slot.role === selection.role)?.currentInstanceId ?? null;
 	}, [selectedWorkItem, selection]);
 
+	const mainViewKey = useMemo(() => {
+		return selection.type === "settings" ? "settings" : "static";
+	}, [selection.type]);
+
 	// 常驻 pane 可能属于别的 Work Item，需要从项目树反查它的展示信息。
 	const agentSlotIndex = useMemo(() => {
-		const index = new Map<
-			string,
-			{ displayName: string; kickoffPrompt?: string; role: AgentSlotSummary["role"]; workItemId: string }
-		>();
+		const index = new Map<string, { role: AgentSlotSummary["role"]; workItemId: string }>();
 		if (!project) return index;
 		for (const lane of project.lanes) {
 			for (const item of lane.workItems) {
 				for (const slot of item.agentSlots) {
 					if (!slot.currentInstanceId) continue;
 					index.set(slot.currentInstanceId, {
-						displayName: slot.displayName,
-						...(slot.kickoffPrompt ? { kickoffPrompt: slot.kickoffPrompt } : {}),
 						role: slot.role,
 						workItemId: item.id,
 					});
@@ -2794,9 +2808,7 @@ export function App() {
 			const sessions = await window.codepiddy.listPiSessions({ projectRoot: project.rootPath });
 			setPiSessions(sessions);
 			setSelectedPiSessionId((current) =>
-				current && sessions.some((session) => session.sessionId === current)
-					? current
-					: (sessions[0]?.sessionId ?? null),
+				current && sessions.some((session) => session.sessionId === current) ? current : null,
 			);
 		} catch (caught) {
 			showSettingsToast(caught instanceof Error ? caught.message : "读取 Pi Sessions 失败", "error");
@@ -2870,7 +2882,6 @@ export function App() {
 			.then((state) => {
 				if (!state) return;
 				setExpanded(new Set(state.expandedKeys));
-				setSelection(restoreSelection(project, state));
 			})
 			.catch(() => undefined)
 			.finally(() => {
@@ -3323,6 +3334,24 @@ export function App() {
 		(clientEvent: AgentClientEvent): void => {
 			const { agentInstanceId, event } = clientEvent;
 			const type = event.type;
+			if (
+				type === "pi_session_status" &&
+				typeof event.status === "string" &&
+				(event.status === "idle" ||
+					event.status === "running" ||
+					event.status === "waiting" ||
+					event.status === "failed") &&
+				clientEvent.piSessionPath
+			) {
+				const pathKey = sessionPathKey(clientEvent.piSessionPath);
+				const activity = event.status as NonNullable<PiSessionSummary["activity"]>;
+				setPiSessions((current) =>
+					current.map((session) =>
+						sessionPathKey(session.path) === pathKey ? { ...session, activity } : session,
+					),
+				);
+				return;
+			}
 			const locator: AgentInstanceLocator = {
 				agentInstanceId,
 				projectId: clientEvent.projectId,
@@ -3855,20 +3884,41 @@ export function App() {
 	}, [activeAgentId, selection.type, sessionPanel]);
 
 	useEffect(() => {
-		if (!("codepiddy" in window) || demoMode) return;
+		if (!("codepiddy" in window) || demoMode) {
+			setStartupRestoring(false);
+			return;
+		}
 		void (async () => {
 			try {
 				const restored = await window.codepiddy.getStartupProject();
 				setRecentProjects(await window.codepiddy.listRecentProjects());
 				if (!restored) return;
 				setProject(restored);
-				setSelection({ type: "project" });
 				setExpanded(new Set([`project:${restored.id}`, "lane:requirements", "lane:bugs"]));
 			} catch (caught) {
 				setError(caught instanceof Error ? caught.message : "恢复项目失败");
+			} finally {
+				setStartupRestoring(false);
 			}
 		})();
 	}, []);
+
+	useEffect(() => {
+		if (demoMode || !startupSplashVisible || startupRestoring) return;
+		const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		const minimumVisibleMs = 760;
+		const exitDurationMs = reducedMotion ? 0 : 220;
+		const remaining = Math.max(0, minimumVisibleMs - (performance.now() - startupStartedAtRef.current));
+		let removeTimer = 0;
+		const leaveTimer = window.setTimeout(() => {
+			setStartupSplashLeaving(true);
+			removeTimer = window.setTimeout(() => setStartupSplashVisible(false), exitDurationMs);
+		}, remaining);
+		return () => {
+			window.clearTimeout(leaveTimer);
+			window.clearTimeout(removeTimer);
+		};
+	}, [startupRestoring, startupSplashVisible]);
 
 	useEffect(() => {
 		if (!project) {
@@ -3918,10 +3968,13 @@ export function App() {
 			workItemId: selectedWorkItem.id,
 			role: slot.role,
 		};
+		let cancelled = false;
 		void window.codepiddy
 			.activateAgent(locator)
 			.then(async () => {
+				if (cancelled) return;
 				const request = await window.codepiddy.getPendingExtensionUiRequest(locator);
+				if (cancelled) return;
 				if (request) {
 					setPendingExtensionUiRequests((current) => ({
 						...current,
@@ -3934,10 +3987,12 @@ export function App() {
 					loadAgentCommands(locator),
 					window.codepiddy.getAgentSessionSnapshot(locator),
 				]);
+				if (cancelled) return;
 				if (modelResult.status === "fulfilled") {
 					setModelSelections((current) => ({ ...current, [slot.currentInstanceId!]: modelResult.value }));
 				}
 				if (snapshotResult.status === "fulfilled") {
+					setSelectedPiSessionId(snapshotResult.value.sessionId || null);
 					setAgentSessionSnapshots((current) => ({
 						...current,
 						[slot.currentInstanceId!]: snapshotResult.value,
@@ -3954,7 +4009,12 @@ export function App() {
 					);
 				}
 			})
-			.catch((caught: unknown) => setError(caught instanceof Error ? caught.message : "恢复 Agent 失败"));
+			.catch((caught: unknown) => {
+				if (!cancelled) setError(caught instanceof Error ? caught.message : "恢复 Agent 失败");
+			});
+		return () => {
+			cancelled = true;
+		};
 	}, [loadAgentCommands, project, selectedWorkItem, selection]);
 
 	useEffect(() => {
@@ -4087,6 +4147,7 @@ export function App() {
 				await window.codepiddy.closeProject(project.rootPath);
 			}
 			setProject(nextProject);
+			setSelectedPiSessionId(null);
 			setRecentProjects(await window.codepiddy.listRecentProjects());
 			setSelection({ type: "project" });
 			setExpanded(new Set([`project:${nextProject.id}`, "lane:requirements", "lane:bugs"]));
@@ -4100,6 +4161,7 @@ export function App() {
 	async function switchProject(recent: RecentProject): Promise<void> {
 		if (!recent.available) return;
 		if (project?.rootPath.toLowerCase() === recent.rootPath.toLowerCase()) {
+			setSelectedPiSessionId(null);
 			setSelection({ type: "project" });
 			return;
 		}
@@ -4110,6 +4172,7 @@ export function App() {
 			const nextProject = await window.codepiddy.openRecentProject(recent.rootPath);
 			if (previousProject) await window.codepiddy.closeProject(previousProject.rootPath);
 			setProject(nextProject);
+			setSelectedPiSessionId(null);
 			setRecentProjects(await window.codepiddy.listRecentProjects());
 			setSelection({ type: "project" });
 			setExpanded(new Set([`project:${nextProject.id}`, "lane:requirements", "lane:bugs"]));
@@ -4128,6 +4191,7 @@ export function App() {
 		try {
 			setRecentProjects(await window.codepiddy.closeProject(project.rootPath));
 			setProject(null);
+			setSelectedPiSessionId(null);
 			setSelection({ type: "welcome" });
 			setExpanded(new Set());
 			setExtensionDialog(null);
@@ -4622,6 +4686,24 @@ export function App() {
 			return null;
 		}
 		const locator = await window.codepiddy.ensureProjectAgent(project.rootPath);
+		const existingLane = project.lanes.find((candidate) =>
+			candidate.workItems.some(
+				(item) =>
+					item.id === locator.workItemId &&
+					item.agentSlots.some(
+						(slot) => slot.role === locator.role && slot.currentInstanceId === locator.agentInstanceId,
+					),
+			),
+		);
+		if (existingLane) {
+			setSelection({
+				type: "agent",
+				lane: existingLane.kind,
+				workItemId: locator.workItemId,
+				role: locator.role,
+			});
+			return locator;
+		}
 		const refreshedProject = await window.codepiddy.refreshProject(project.rootPath);
 		setProject(refreshedProject);
 		const lane = refreshedProject.lanes.find((candidate) =>
@@ -4637,19 +4719,71 @@ export function App() {
 	}
 
 	async function selectPiSession(row: PiSessionRow): Promise<void> {
-		if (!project) return;
-		setSelectedPiSessionId(row.sessionId);
-		const locator = await ensureAgentSelection();
-		if (!locator || demoMode || !("codepiddy" in window)) return;
+		if (!project || piSessionSwitchingId) return;
+		if (selectedPiSessionId === row.sessionId && selection.type === "agent") return;
+		const startedAt = performance.now();
+		const previousSessionId = selectedPiSessionId;
+		setPiSessionSwitchingId(row.sessionId);
 		try {
-			await window.codepiddy.switchPiSession({
-				agent: locator,
+			const locator = await ensureAgentSelection();
+			if (!locator || demoMode || !("codepiddy" in window)) {
+				setSelectedPiSessionId(row.sessionId);
+				return;
+			}
+			activeAssistantIds.current.delete(locator.agentInstanceId);
+			pendingToolFailures.current.delete(locator.agentInstanceId);
+			const sessions = await window.codepiddy.switchPiSession({
 				projectRoot: project.rootPath,
 				sessionPath: row.path,
 			});
-			await refreshPiSessions();
+			setPiSessions(sessions);
+			setSelectedPiSessionId(row.sessionId);
+			const [modelResult, snapshotResult] = await Promise.allSettled([
+				window.codepiddy.getAgentModelSelection(locator),
+				window.codepiddy.getAgentSessionSnapshot(locator),
+			]);
+			if (modelResult.status === "fulfilled") {
+				setModelSelections((current) => ({ ...current, [locator.agentInstanceId]: modelResult.value }));
+			}
+			if (snapshotResult.status === "fulfilled") {
+				setSelectedPiSessionId(snapshotResult.value.sessionId || row.sessionId);
+				setAgentSessionSnapshots((current) => ({
+					...current,
+					[locator.agentInstanceId]: snapshotResult.value,
+				}));
+				setAgentActivities((current) => {
+					const next = { ...current };
+					if (snapshotResult.value.isStreaming) {
+						next[locator.agentInstanceId] = { label: "Pi 正在处理", kind: "working", queued: 0 };
+					} else {
+						delete next[locator.agentInstanceId];
+					}
+					return next;
+				});
+			}
+			const pendingRequest = await window.codepiddy.getPendingExtensionUiRequest(locator).catch(() => null);
+			if (pendingRequest) {
+				setPendingExtensionUiRequests((current) => ({
+					...current,
+					[locator.agentInstanceId]: pendingRequest,
+				}));
+				setExtensionDialog(extensionDialogFromRequest(pendingRequest));
+			} else {
+				setPendingExtensionUiRequests((current) => {
+					if (!(locator.agentInstanceId in current)) return current;
+					const next = { ...current };
+					delete next[locator.agentInstanceId];
+					return next;
+				});
+				setExtensionDialog((current) => (current?.agentInstanceId === locator.agentInstanceId ? null : current));
+			}
 		} catch (caught) {
+			setSelectedPiSessionId(previousSessionId);
 			showSettingsToast(caught instanceof Error ? caught.message : "切换 Pi Session 失败", "error");
+		} finally {
+			const remaining = Math.max(0, MIN_PI_SESSION_SWITCH_LOADING_MS - (performance.now() - startedAt));
+			if (remaining > 0) await new Promise((resolve) => window.setTimeout(resolve, remaining));
+			setPiSessionSwitchingId(null);
 		}
 	}
 
@@ -4660,10 +4794,14 @@ export function App() {
 			const locator = await ensureAgentSelection();
 			if (!locator || demoMode || !("codepiddy" in window)) return;
 			const created = await window.codepiddy.createPiSession({ projectRoot: project.rootPath });
-			await refreshPiSessions();
-			if (created) {
-				await selectPiSession({ ...created, name: sessionDisplayName(created.name), selected: true });
-			}
+			if (!created) throw new Error("Pi 没有返回新建的 Session");
+			setPiSessions((current) => [created, ...current.filter((session) => session.sessionId !== created.sessionId)]);
+			await selectPiSession({
+				...created,
+				name: sessionDisplayName(created.name),
+				selected: true,
+				activity: created.activity ?? "idle",
+			});
 		} catch (caught) {
 			showSettingsToast(caught instanceof Error ? caught.message : "新建 Pi Session 失败", "error");
 		} finally {
@@ -4672,9 +4810,19 @@ export function App() {
 	}
 
 	async function renamePiSession(): Promise<void> {
-		if (!project || !piSessionRenameTarget || !piSessionRenameTarget.name.trim()) return;
+		if (!project || piSessionBusy || !piSessionRenameTarget || !piSessionRenameTarget.name.trim()) return;
 		setPiSessionBusy(true);
 		try {
+			if (demoMode) {
+				const name = piSessionRenameTarget.name.trim();
+				setPiSessions((current) =>
+					current.map((session) =>
+						session.sessionId === piSessionRenameTarget.sessionId ? { ...session, name } : session,
+					),
+				);
+				setPiSessionRenameTarget(null);
+				return;
+			}
 			setPiSessions(
 				await window.codepiddy.renamePiSession({
 					projectRoot: project.rootPath,
@@ -4702,8 +4850,14 @@ export function App() {
 			setPiSessionDeleteTarget(null);
 			if (selectedPiSessionId === piSessionDeleteTarget.sessionId) {
 				const next = sessions[0] ?? null;
-				setSelectedPiSessionId(next?.sessionId ?? null);
-				if (next) await selectPiSession({ ...next, name: sessionDisplayName(next.name), selected: true });
+				if (next)
+					await selectPiSession({
+						...next,
+						name: sessionDisplayName(next.name),
+						selected: true,
+						activity: next.activity ?? "idle",
+					});
+				else setSelectedPiSessionId(null);
 			}
 		} catch (caught) {
 			showSettingsToast(caught instanceof Error ? caught.message : "删除 Pi Session 失败", "error");
@@ -4836,7 +4990,7 @@ export function App() {
 	}
 
 	async function renameAgentSession(): Promise<void> {
-		if (!sessionRenameDialog) return;
+		if (!sessionRenameDialog || sessionPanelLoading) return;
 		const name = sessionRenameDialog.name.trim();
 		if (!name) return;
 		const locator = sessionRenameDialog.locator;
@@ -5437,6 +5591,42 @@ export function App() {
 	}, [modelPickerAgentId]);
 
 	useEffect(() => {
+		if (!agentActionsOpen) return;
+		const root = agentActionsMenuRef.current;
+		const frame = window.requestAnimationFrame(() => {
+			root?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
+		});
+		const closeOnOutside = (event: PointerEvent): void => {
+			if (root?.contains(event.target as Node)) return;
+			setAgentActionsOpen(null);
+		};
+		const handleMenuKeys = (event: KeyboardEvent): void => {
+			if (event.defaultPrevented || !root) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				setAgentActionsOpen(null);
+				agentActionsTriggerRef.current?.focus();
+				return;
+			}
+			if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+			const items = [...root.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')];
+			if (items.length === 0) return;
+			event.preventDefault();
+			const current = items.indexOf(document.activeElement as HTMLElement);
+			const delta = event.key === "ArrowDown" ? 1 : -1;
+			const next = (current + delta + items.length) % items.length;
+			items[next]?.focus();
+		};
+		document.addEventListener("pointerdown", closeOnOutside);
+		document.addEventListener("keydown", handleMenuKeys);
+		return () => {
+			window.cancelAnimationFrame(frame);
+			document.removeEventListener("pointerdown", closeOnOutside);
+			document.removeEventListener("keydown", handleMenuKeys);
+		};
+	}, [agentActionsOpen]);
+
+	useEffect(() => {
 		if (!modelPickerAgentId || !modelPickerKeyboardScrollRef.current) return;
 		const selected = modelListRef.current?.querySelector<HTMLElement>(
 			`[data-model-index="${modelPickerSelectedIndex}"]`,
@@ -5513,6 +5703,7 @@ export function App() {
 	]);
 
 	async function openSettings(section: SettingsSectionId = "runtime"): Promise<void> {
+		settingsContentRef.current?.scrollTo({ top: 0 });
 		setSettingsSection(section);
 		setSelection({ type: "settings" });
 		if (!("codepiddy" in window)) return;
@@ -5751,7 +5942,10 @@ export function App() {
 										key={item.id}
 										type="button"
 										className={`settings-nav-item${settingsSection === item.id ? " active" : ""}`}
-										onClick={() => setSettingsSection(item.id)}
+										onClick={() => {
+											settingsContentRef.current?.scrollTo({ top: 0 });
+											setSettingsSection(item.id);
+										}}
 									>
 										<AppIcon name={item.icon} size={14} />
 										<span>{item.label}</span>
@@ -5760,14 +5954,21 @@ export function App() {
 							</div>
 						))}
 					</aside>
-					<div className="settings-content">
+					<div className="settings-content" ref={settingsContentRef}>
 						<section className="settings-card pi-runtime-card" hidden={settingsSection !== "runtime"}>
 							<div className="settings-card-heading">
 								<div>
 									<h2>Pi 运行时</h2>
 								</div>
-								<div className="settings-status">
-									{piRuntimeStatus ? `v${piRuntimeStatus.runningVersion}` : "—"}
+							</div>
+							<div className="settings-runtime-grid">
+								<div>
+									<span>当前运行</span>
+									<strong>{piRuntimeStatus ? `v${piRuntimeStatus.runningVersion}` : "—"}</strong>
+								</div>
+								<div>
+									<span>客户端内置</span>
+									<strong>{piRuntimeStatus ? `v${piRuntimeStatus.bundledVersion}` : "—"}</strong>
 								</div>
 							</div>
 						</section>
@@ -5835,7 +6036,13 @@ export function App() {
 								</div>
 								<div className="settings-status">{settingsStatus?.shellPath ? "Bash 已配置" : "自动探测"}</div>
 							</div>
-							<div className="settings-shell-block">
+							<form
+								className="settings-shell-block"
+								onSubmit={(event) => {
+									event.preventDefault();
+									if (shellPath.trim()) void saveShellPath(shellPath);
+								}}
+							>
 								<div>
 									<strong>Bash 可执行文件</strong>
 								</div>
@@ -5849,12 +6056,7 @@ export function App() {
 									placeholder="留空自动探测，或填 bash.exe 完整路径"
 								/>
 								<div className="settings-actions">
-									<button
-										className="primary-button"
-										type="button"
-										disabled={shellPath.trim().length === 0}
-										onClick={() => void saveShellPath(shellPath)}
-									>
+									<button className="primary-button" type="submit" disabled={shellPath.trim().length === 0}>
 										保存
 									</button>
 									<button
@@ -5866,7 +6068,7 @@ export function App() {
 										清除
 									</button>
 								</div>
-							</div>
+							</form>
 							<div className="settings-shell-block">
 								<div>
 									<strong>命令前缀</strong>
@@ -5880,6 +6082,18 @@ export function App() {
 										onChange={(event) => {
 											setShellCommandPrefix(event.target.value);
 											setShellCommandPrefixError(null);
+										}}
+										onKeyDown={(event) => {
+											if (
+												event.key === "Enter" &&
+												(event.ctrlKey || event.metaKey) &&
+												!event.nativeEvent.isComposing &&
+												!shellCommandPrefixSaving &&
+												shellCommandPrefix.trim()
+											) {
+												event.preventDefault();
+												void saveShellCommandPrefix(shellCommandPrefix);
+											}
 										}}
 										placeholder={"例如：\nshopt -s expand_aliases\nsource ~/.bashrc"}
 									/>
@@ -5950,6 +6164,7 @@ export function App() {
 							<ToolSettingsPanel
 								settings={settingsStatus?.tools ?? null}
 								projectRoot={project?.rootPath ?? null}
+								activeAgent={activeAgentLocator ?? lastActiveAgentLocatorRef.current}
 								onStatusChange={setSettingsStatus}
 								onOpenMcp={() => setSettingsSection("mcp")}
 								onSaved={refreshAfterToolChange}
@@ -6043,18 +6258,15 @@ export function App() {
 			);
 		}
 
-		if (!project) {
+		if (!project || selection.type === "welcome" || selection.type === "project") {
 			return (
-				<div className="empty-state">
-					<div className="empty-mark app-icon-mark">
-						<img src="./codepiddy-icon.png" alt="CodePIddy" />
-					</div>
-					<h1>打开一个项目开始工作</h1>
-					<p>Pi 原生 Session 桌面客户端。</p>
-					<button className="primary-button" type="button" onClick={() => void openProject()} disabled={busy}>
-						选择项目
-					</button>
-				</div>
+				<PiReadyScreen
+					projectName={project?.name ?? null}
+					busy={busy || piSessionBusy}
+					restoring={startupRestoring}
+					onOpenProject={() => void openProject()}
+					onCreateSession={() => void createPiSession()}
+				/>
 			);
 		}
 		if (selection.type === "agent" && selectedWorkItem) {
@@ -6075,7 +6287,12 @@ export function App() {
 					.map((entry) => entry.item)
 					.filter((item): item is Extract<TranscriptItem, { type: "tool" }> => item.type === "tool") ?? [];
 			return (
-				<div className="agent-pane">
+				<div className="agent-pane" aria-busy={Boolean(piSessionSwitchingId)}>
+					{piSessionSwitchingId ? (
+						<output className="agent-session-loading" aria-label="正在切换 Session">
+							<PiFlipLoader className="agent-session-loading-loader" />
+						</output>
+					) : null}
 					<header className="content-header">
 						<div>
 							<strong>{selectedPiSession ? sessionDisplayName(selectedPiSession.name) : "Pi Session"}</strong>
@@ -6101,10 +6318,18 @@ export function App() {
 								>
 									<AppIcon name="panel" />
 								</IconButton>
-								<div className="agent-actions-menu-wrap">
+								<div className="agent-actions-menu-wrap" ref={agentActionsMenuRef}>
 									<IconButton
+										buttonRef={agentActionsTriggerRef}
 										label="Agent 操作"
+										aria-haspopup="menu"
+										aria-expanded={agentActionsOpen === agentId}
 										onClick={() => setAgentActionsOpen((current) => (current === agentId ? null : agentId))}
+										onKeyDown={(event) => {
+											if (event.key !== "ArrowDown" || agentActionsOpen === agentId) return;
+											event.preventDefault();
+											setAgentActionsOpen(agentId);
+										}}
 									>
 										<AppIcon name="more" />
 									</IconButton>
@@ -6113,7 +6338,10 @@ export function App() {
 											<button
 												type="button"
 												role="menuitem"
-												onClick={() => void openSessionPanel(slot)}
+												onClick={() => {
+													setAgentActionsOpen(null);
+													void openSessionPanel(slot);
+												}}
 												disabled={sessionPanelLoading}
 											>
 												会话树与 Fork
@@ -6121,7 +6349,10 @@ export function App() {
 											<button
 												role="menuitem"
 												type="button"
-												onClick={() => void cloneAgentSession(slot)}
+												onClick={() => {
+													setAgentActionsOpen(null);
+													void cloneAgentSession(slot);
+												}}
 												disabled={busy}
 											>
 												克隆当前会话
@@ -6147,7 +6378,10 @@ export function App() {
 											<button
 												role="menuitem"
 												type="button"
-												onClick={() => void reconnectAgent(slot)}
+												onClick={() => {
+													setAgentActionsOpen(null);
+													void reconnectAgent(slot);
+												}}
 												disabled={busy}
 											>
 												重新连接 Pi
@@ -6193,8 +6427,6 @@ export function App() {
 											<TranscriptPane
 												key={paneAgentId}
 												agentId={paneAgentId}
-												displayName={paneSlot?.displayName ?? "Agent"}
-												kickoffPrompt={paneSlot?.kickoffPrompt}
 												items={transcripts[paneAgentId] ?? []}
 												activity={paneActivity}
 												assistantModel={modelSelections[paneAgentId]?.model.name}
@@ -6218,6 +6450,7 @@ export function App() {
 													});
 												}}
 												onOpenFile={openFileInWorkPanel}
+												onResolveFile={resolveMessageFileOpenable}
 												onReplay={(text) => {
 													setDrafts((current) => ({ ...current, [paneAgentId]: text }));
 													window.requestAnimationFrame(() => composerInputRef.current?.focus());
@@ -6227,12 +6460,6 @@ export function App() {
 												onElement={handlePaneElement}
 												onShowJumpChange={(show) => handleShowJumpChange(paneAgentId, show)}
 												onController={(controller) => handlePaneController(paneAgentId, controller)}
-												onUseKickoff={() =>
-													setDrafts((current) => ({
-														...current,
-														[paneAgentId]: paneSlot?.kickoffPrompt ?? "",
-													}))
-												}
 												searchOpen={transcriptSearch?.agentId === paneAgentId}
 												searchQuery={
 													transcriptSearch?.agentId === paneAgentId ? transcriptSearch.query : ""
@@ -6656,6 +6883,7 @@ export function App() {
 				<div className="brand-row">
 					<div className="brand-title">CodePIddy</div>
 					<IconButton
+						buttonRef={searchTriggerRef}
 						label={searchOpen ? "关闭搜索" : "搜索"}
 						onClick={() => {
 							setSearchOpen((current) => !current);
@@ -6671,6 +6899,13 @@ export function App() {
 						<input
 							value={searchQuery}
 							onChange={(event) => setSearchQuery(event.target.value)}
+							onKeyDown={(event) => {
+								if (event.key !== "Escape") return;
+								event.preventDefault();
+								setSearchOpen(false);
+								setSearchQuery("");
+								searchTriggerRef.current?.focus();
+							}}
 							placeholder="搜索项目或 Pi Session"
 							aria-label="搜索项目或 Pi Session"
 						/>
@@ -6694,7 +6929,8 @@ export function App() {
 									className="chevron-button"
 									type="button"
 									onClick={() => toggle(`project:${project.id}`)}
-									aria-label="展开项目"
+									aria-expanded={expanded.has(`project:${project.id}`)}
+									aria-label={expanded.has(`project:${project.id}`) ? "收起会话列表" : "展开会话列表"}
 								>
 									<Chevron expanded={expanded.has(`project:${project.id}`)} />
 								</button>
@@ -6745,10 +6981,10 @@ export function App() {
 								</IconButton>
 							</div>
 						))}
-					{project ? (
+					{project && expanded.has(`project:${project.id}`) ? (
 						<ProjectSessionSidebar
 							sessions={piSessions}
-							selectedSessionId={selectedPiSessionId}
+							selectedSessionId={selection.type === "agent" ? selectedPiSessionId : null}
 							searchQuery={searchQuery}
 							onSelect={(row) => void selectPiSession(row)}
 							onNewSession={() => void createPiSession()}
@@ -6785,7 +7021,9 @@ export function App() {
 						}
 					/>
 				) : null}
-				{renderMainContent()}
+				<PageFade transitionKey={mainViewKey} animate={selection.type === "settings"}>
+					{renderMainContent()}
+				</PageFade>
 			</main>
 			<SettingsToastHost />
 			{piSessionDeleteTarget ? (
@@ -6827,26 +7065,36 @@ export function App() {
 							</button>
 							<button
 								className="primary-button"
-								type="button"
+								type="submit"
+								form="pi-session-rename-form"
 								disabled={!piSessionRenameTarget.name.trim() || piSessionBusy}
-								onClick={() => void renamePiSession()}
 							>
 								{piSessionBusy ? "保存中…" : "保存"}
 							</button>
 						</>
 					}
 				>
-					<label>
-						<span>会话名称</span>
-						<input
-							value={piSessionRenameTarget.name}
-							disabled={piSessionBusy}
-							maxLength={200}
-							onChange={(event) =>
-								setPiSessionRenameTarget({ ...piSessionRenameTarget, name: event.target.value })
-							}
-						/>
-					</label>
+					<form
+						id="pi-session-rename-form"
+						onSubmit={(event) => {
+							event.preventDefault();
+							void renamePiSession();
+						}}
+					>
+						<label>
+							<span>会话名称</span>
+							<input
+								autoComplete="off"
+								value={piSessionRenameTarget.name}
+								disabled={piSessionBusy}
+								maxLength={200}
+								onFocus={(event) => event.currentTarget.select()}
+								onChange={(event) =>
+									setPiSessionRenameTarget({ ...piSessionRenameTarget, name: event.target.value })
+								}
+							/>
+						</label>
+					</form>
 				</ModalShell>
 			) : null}
 			{sessionPanel ? (
@@ -7119,32 +7367,39 @@ export function App() {
 							</button>
 							<button
 								className="primary-button"
-								type="button"
+								type="submit"
+								form="agent-session-rename-form"
 								disabled={!sessionRenameDialog.name.trim() || sessionPanelLoading}
-								onClick={() => void renameAgentSession()}
 							>
 								{sessionPanelLoading ? "保存中…" : "保存"}
 							</button>
 						</>
 					}
 				>
-					<label>
-						会话名称
-						<input
-							maxLength={200}
-							placeholder="未命名会话"
-							value={sessionRenameDialog.name}
-							onChange={(event) =>
-								setSessionRenameDialog({
-									...sessionRenameDialog,
-									name: event.target.value,
-								})
-							}
-							onKeyDown={(event) => {
-								if (event.key === "Enter") void renameAgentSession();
-							}}
-						/>
-					</label>
+					<form
+						id="agent-session-rename-form"
+						onSubmit={(event) => {
+							event.preventDefault();
+							void renameAgentSession();
+						}}
+					>
+						<label>
+							会话名称
+							<input
+								autoComplete="off"
+								maxLength={200}
+								placeholder="未命名会话"
+								value={sessionRenameDialog.name}
+								onFocus={(event) => event.currentTarget.select()}
+								onChange={(event) =>
+									setSessionRenameDialog({
+										...sessionRenameDialog,
+										name: event.target.value,
+									})
+								}
+							/>
+						</label>
+					</form>
 				</ModalShell>
 			) : null}
 			{sessionStatsDialog ? (
@@ -7500,6 +7755,7 @@ export function App() {
 					</div>
 				</ModalShell>
 			) : null}
+			{startupSplashVisible ? <StartupSplash leaving={startupSplashLeaving} /> : null}
 		</div>
 	);
 }

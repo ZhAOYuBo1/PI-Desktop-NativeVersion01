@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { WORKSPACE_TRASH_DIR_NAME } from "@codepiddy/shared";
@@ -12,6 +12,7 @@ import {
 	readWorkspaceFile,
 	renameWorkspaceEntry,
 	statWorkspaceFile,
+	workspaceFileExists,
 	writeWorkspaceFile,
 } from "../../codepiddy-core/src/workspace-fs.ts";
 
@@ -63,6 +64,13 @@ describe("workspace file operations", () => {
 		expect(metadata.mtimeMs).toBe(fileStat.mtimeMs);
 	});
 
+	it("checks file existence without throwing for missing files", async () => {
+		await writeFile(path.join(projectRoot, "present.txt"), "present", "utf8");
+		expect(await workspaceFileExists(projectRoot, "present.txt")).toBe(true);
+		expect(await workspaceFileExists(projectRoot, "missing.txt")).toBe(false);
+		expect(await workspaceFileExists(projectRoot, ".../missing.txt")).toBe(false);
+	});
+
 	it("classifies pdf and OOXML documents for inline preview", async () => {
 		await writeFile(path.join(projectRoot, "spec.pdf"), Buffer.from("%PDF-1.4 minimal", "utf8"));
 		await writeFile(path.join(projectRoot, "report.docx"), Buffer.from("docx-placeholder", "utf8"));
@@ -90,5 +98,13 @@ describe("workspace file operations", () => {
 		expect((await listWorkspaceDir(projectRoot, "")).map((entry) => entry.name)).toEqual(["visible.txt"]);
 		expect(await searchProjectFiles(projectRoot, "deleted")).toEqual([]);
 		expect(await searchProjectFiles(projectRoot, "visible")).toEqual(["visible.txt"]);
+	});
+
+	it("rejects retired .codepiddy paths from direct workspace operations", async () => {
+		await mkdir(path.join(projectRoot, ".codepiddy"), { recursive: true });
+		await writeFile(path.join(projectRoot, ".codepiddy", "work-item.md"), "legacy", "utf8");
+		await expect(readWorkspaceFile(projectRoot, ".codepiddy/work-item.md")).rejects.toThrow(".codepiddy");
+		await expect(statWorkspaceFile(projectRoot, ".codepiddy/work-item.md")).rejects.toThrow(".codepiddy");
+		await expect(listWorkspaceDir(projectRoot, ".codepiddy")).resolves.toEqual([]);
 	});
 });

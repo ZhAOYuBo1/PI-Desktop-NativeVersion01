@@ -44,7 +44,7 @@ describe("tool settings", () => {
 		expect(written).toEqual({
 			theme: "dark",
 			retry: { maxRetries: 4 },
-			defaultTools: ["read", "powershell", "edit"],
+			defaultTools: ["-bash", "-write", "+powershell", "-codemode"],
 		});
 	});
 
@@ -71,7 +71,7 @@ describe("tool settings", () => {
 		const store = new AppSettingsStore(userDataDirectory);
 
 		const tools = await store.getToolSettings();
-		expect(tools.defaultTools).toEqual(["read", "bash", "edit", "grep"]);
+		expect(tools.defaultTools).toEqual(["read", "bash", "edit", "grep", "codemode"]);
 		expect(tools.advancedDefaultTools).toEqual(["+grep", "-write", "+codemode"]);
 		expect(await store.getBuiltinToolExclusions()).toEqual(["powershell", "write", "find", "ls"]);
 
@@ -83,7 +83,7 @@ describe("tool settings", () => {
 		);
 		const converted = JSON.parse(await readFile(settingsPath, "utf8")) as Record<string, unknown>;
 		expect(converted.keep).toBe(true);
-		expect(converted.defaultTools).toEqual(["read", "bash", "edit", "grep"]);
+		expect(converted.defaultTools).toEqual(["-write", "+grep", "-codemode"]);
 	});
 
 	it("writes advanced Pi entries without filtering them", async () => {
@@ -126,5 +126,24 @@ describe("tool settings", () => {
 			"find",
 			"ls",
 		]);
+	});
+
+	it("activates codemode in native settings and respects an explicit disable", async () => {
+		const settingsPath = path.join(agentDirectory, "settings.json");
+		const store = new AppSettingsStore(userDataDirectory);
+		await store.ensureCodemodeToolEnabled();
+		expect(JSON.parse(await readFile(settingsPath, "utf8"))).toEqual({ defaultTools: ["+codemode"] });
+
+		await writeFile(settingsPath, JSON.stringify({ defaultTools: ["read", "bash"] }), "utf8");
+		await store.ensureCodemodeToolEnabled();
+		expect(JSON.parse(await readFile(settingsPath, "utf8"))).toEqual({
+			defaultTools: ["read", "bash", "codemode"],
+		});
+
+		await store.setToolSettings({ defaultTools: ["read", "bash"], advancedDefaultTools: null });
+		await store.ensureCodemodeToolEnabled();
+		expect(JSON.parse(await readFile(settingsPath, "utf8"))).toEqual({
+			defaultTools: ["-edit", "-write", "-codemode"],
+		});
 	});
 });

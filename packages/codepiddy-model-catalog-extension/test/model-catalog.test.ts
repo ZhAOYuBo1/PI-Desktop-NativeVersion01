@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildModelCatalogSnapshot } from "../index.ts";
+import { buildModelCatalogSnapshot, buildToolInventorySnapshot } from "../index.ts";
 
 interface FakeModel {
 	provider: string;
@@ -58,5 +58,28 @@ describe("model catalog extension", () => {
 		};
 		const snapshot = await buildModelCatalogSnapshot(failing);
 		expect(snapshot.errors).toHaveLength(3);
+	});
+
+	it("snapshots actual tool source, exposure and activation state", () => {
+		const snapshot = buildToolInventorySnapshot(
+			[
+				{
+					name: "codemode",
+					description: "Run scripts",
+					exposure: "direct",
+					sourceInfo: { path: "builtin:codemode", source: "builtin:codemode", scope: "user", origin: "top-level" },
+				},
+				{
+					name: "mcp_tool",
+					description: "MCP tool",
+					exposure: "deferred",
+					sourceInfo: { path: "C:/mcp.js", source: "npm:mcp", scope: "user", origin: "package" },
+				},
+			],
+			["codemode"],
+		);
+		expect(snapshot.activeToolNames).toEqual(["codemode"]);
+		expect(snapshot.tools[0]).toMatchObject({ name: "codemode", active: true, source: "builtin:codemode" });
+		expect(snapshot.tools[1]).toMatchObject({ name: "mcp_tool", active: false, exposure: "deferred" });
 	});
 });

@@ -1,6 +1,6 @@
 import type { PiSessionSummary } from "@codepiddy/shared";
 
-export const UNTITLED_SESSION_NAME = "未命名会话";
+export const UNTITLED_SESSION_NAME = "PI";
 
 const DEFAULT_TITLES = new Set(["", "new task", "new chat", "新建任务", "新对话", "未命名会话"]);
 
@@ -16,6 +16,21 @@ export function sessionDisplayName(name: string | null | undefined): string {
 export interface PiSessionRow extends Omit<PiSessionSummary, "name"> {
 	name: string;
 	selected: boolean;
+	activity: NonNullable<PiSessionSummary["activity"]>;
+}
+
+const SESSION_ACTIVITY_ORDER = {
+	running: 0,
+	waiting: 1,
+	failed: 2,
+	idle: 3,
+} as const;
+
+export function sessionActivityLabel(activity: NonNullable<PiSessionSummary["activity"]>, selected: boolean): string {
+	if (activity === "running") return "回复中";
+	if (activity === "waiting") return "等待确认";
+	if (activity === "failed") return "运行失败";
+	return selected ? "当前 · 空闲" : "空闲";
 }
 
 export function buildPiSessionRows(
@@ -29,6 +44,7 @@ export function buildPiSessionRows(
 			...session,
 			name: sessionDisplayName(session.name),
 			selected: session.sessionId === selectedSessionId,
+			activity: session.activity ?? "idle",
 		}))
 		.filter(
 			(row) =>
@@ -39,6 +55,7 @@ export function buildPiSessionRows(
 		)
 		.sort(
 			(left, right) =>
+				SESSION_ACTIVITY_ORDER[left.activity] - SESSION_ACTIVITY_ORDER[right.activity] ||
 				right.updatedAt.localeCompare(left.updatedAt) ||
 				left.name.localeCompare(right.name) ||
 				left.sessionId.localeCompare(right.sessionId),
@@ -57,6 +74,7 @@ export function demoPiSessions(): PiSessionSummary[] {
 			messageCount: 6,
 			createdAt: now,
 			updatedAt: now,
+			activity: "running",
 		},
 		{
 			sessionId: "demo-bug",

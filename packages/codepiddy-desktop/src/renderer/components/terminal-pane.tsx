@@ -32,6 +32,19 @@ const TERMINAL_THEME: ITheme = {
 	brightWhite: "#17181a",
 };
 
+const FALLBACK_TERMINAL_DIMENSIONS = { cols: 80, rows: 24 };
+
+function usableTerminalDimensions(
+	dimensions: { cols: number; rows: number } | undefined,
+): { cols: number; rows: number } | null {
+	if (!dimensions) return null;
+	const { cols, rows } = dimensions;
+	if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 2 || rows < 2 || cols > 1000 || rows > 1000) {
+		return null;
+	}
+	return { cols, rows };
+}
+
 export const TerminalPane = memo(function TerminalPane({ projectRoot }: { projectRoot: string }) {
 	const [terminalId] = useState(() => crypto.randomUUID());
 	const [shell, setShell] = useState("终端");
@@ -49,11 +62,13 @@ export const TerminalPane = memo(function TerminalPane({ projectRoot }: { projec
 		const host = hostRef.current;
 		if (!host) return;
 		let disposed = false;
+		let started = false;
+		let resizeFrame: number | null = null;
 		const terminal = new Terminal({
 			allowProposedApi: true,
 			cursorBlink: true,
 			cursorStyle: "bar",
-			fontFamily: '"Monaspace Argon", "Maple Mono NF CN", ui-monospace, Consolas, monospace',
+			fontFamily: '"IBM Plex Mono", "Cascadia Mono", "Segoe UI Mono", Consolas, ui-monospace, monospace',
 			fontSize: 12.5,
 			lineHeight: 1.2,
 			scrollback: 5_000,
@@ -65,29 +80,31 @@ export const TerminalPane = memo(function TerminalPane({ projectRoot }: { projec
 		terminalRef.current = terminal;
 
 		const fitAndReport = (): void => {
+			if (disposed || !started) return;
 			try {
 				fit.fit();
 			} catch {
 				return;
 			}
-			const dimensions = fit.proposeDimensions();
-			if (!dimensions || disposed) return;
+			const dimensions = usableTerminalDimensions(fit.proposeDimensions());
+			if (!dimensions || disposed || !started) return;
 			void window.codepiddy
 				.resizeTerminal({ terminalId, cols: dimensions.cols, rows: dimensions.rows })
 				.catch(() => undefined);
 		};
 
-		fitAndReport();
-		const initial = fit.proposeDimensions() ?? { cols: 80, rows: 24 };
+		const initial = usableTerminalDimensions(fit.proposeDimensions()) ?? FALLBACK_TERMINAL_DIMENSIONS;
 
 		const off = window.codepiddy.onTerminalEvent((event) => {
 			if (event.terminalId !== terminalId) return;
 			if (event.type === "data" && event.data) {
 				terminal.write(event.data);
 			} else if (event.type === "error") {
+				started = false;
 				setError(event.data || "终端进程出错。");
 				setStatus("error");
 			} else if (event.type === "exit") {
+				started = false;
 				setStatus("exited");
 			}
 		});
@@ -104,6 +121,7 @@ export const TerminalPane = memo(function TerminalPane({ projectRoot }: { projec
 		});
 
 		const dataDisposable = terminal.onData((data) => {
+			if (!started) return;
 			void window.codepiddy.writeTerminal({ terminalId, data }).catch(() => undefined);
 		});
 
@@ -111,6 +129,7 @@ export const TerminalPane = memo(function TerminalPane({ projectRoot }: { projec
 			.startTerminal({ terminalId, projectRoot, cols: initial.cols, rows: initial.rows })
 			.then((info) => {
 				if (disposed) return;
+				started = true;
 				setShell(info.shell);
 				if (info.fontFamily) {
 					terminal.options.fontFamily = `"${info.fontFamily}", ${terminal.options.fontFamily}`;
@@ -125,17 +144,27 @@ export const TerminalPane = memo(function TerminalPane({ projectRoot }: { projec
 			})
 			.catch((caught: unknown) => {
 				if (disposed) return;
+				started = false;
 				setError(caught instanceof Error ? caught.message : "启动终端失败。");
 				setStatus("error");
 			});
 
+		const scheduleFit = (): void => {
+			if (disposed || !started || resizeFrame !== null) return;
+			resizeFrame = requestAnimationFrame(() => {
+				resizeFrame = null;
+				fitAndReport();
+			});
+		};
 		const resizeObserver = new ResizeObserver(() => {
-			requestAnimationFrame(fitAndReport);
+			scheduleFit();
 		});
 		resizeObserver.observe(host);
 
 		return () => {
 			disposed = true;
+			started = false;
+			if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
 			resizeObserver.disconnect();
 			dataDisposable.dispose();
 			off();

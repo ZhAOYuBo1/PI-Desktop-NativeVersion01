@@ -74,6 +74,8 @@ describe("toProjectRelativePath", () => {
 		expect(toProjectRelativePath("C:\\", "E:\\testPICODE")).toBeNull();
 		expect(toProjectRelativePath("", "E:\\testPICODE")).toBeNull();
 		expect(toProjectRelativePath("../outside.txt", "E:\\testPICODE")).toBeNull();
+		expect(toProjectRelativePath("...\\work-items\\FEAT-001\\meta.json", "E:\\testPICODE")).toBeNull();
+		expect(toProjectRelativePath("sessions/…/meta.json", "E:\\testPICODE")).toBeNull();
 		expect(toProjectRelativePath("/tmp/outside.txt", "E:\\testPICODE")).toBeNull();
 	});
 });

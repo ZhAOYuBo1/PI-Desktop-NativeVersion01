@@ -17,7 +17,6 @@ export {
 export {
 	DEFAULT_KICKOFF_PROMPTS,
 	DEFAULT_ROLE_PROFILES,
-	ensureDefaultRoleProfiles,
 	readRoleProfile,
 } from "./role-profiles.ts";
 export {
@@ -29,5 +28,6 @@ export {
 	renameWorkspaceEntry,
 	resolveWorkspaceEntryPath,
 	statWorkspaceFile,
+	workspaceFileExists,
 	writeWorkspaceFile,
 } from "./workspace-fs.ts";

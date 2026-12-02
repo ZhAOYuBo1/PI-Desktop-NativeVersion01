@@ -3,6 +3,7 @@ import type {
 	AgentInstanceLocator,
 	AgentModelRefreshResult,
 	AgentSkillSummary,
+	AgentToolInventorySnapshot,
 	ArchiveWorkItemInput,
 	AuthClientEvent,
 	AuthMethodType,
@@ -102,6 +103,7 @@ const channels = {
 	getAgentModelScope: "codepiddy:agent:model:scope:get",
 	refreshAgentModelScope: "codepiddy:agent:model:scope:refresh",
 	getAgentModelCatalog: "codepiddy:agent:model:catalog:get",
+	getAgentToolInventory: "codepiddy:agent:tools:inventory:get",
 	getAgentCommands: "codepiddy:agent:commands:get",
 	listPiResources: "codepiddy:pi:resources:list",
 	setPiModelScope: "codepiddy:pi:model-scope:set",
@@ -186,6 +188,7 @@ const channels = {
 	listWorkspaceDir: "codepiddy:workspace:dir:list",
 	readWorkspaceFile: "codepiddy:workspace:file:read",
 	statWorkspaceFile: "codepiddy:workspace:file:stat",
+	workspaceFileExists: "codepiddy:workspace:file:exists",
 	writeWorkspaceFile: "codepiddy:workspace:file:write",
 	createWorkspaceEntry: "codepiddy:workspace:entry:create",
 	renameWorkspaceEntry: "codepiddy:workspace:entry:rename",
@@ -225,6 +228,8 @@ const api: CodePIddyClientApi = {
 	refreshAgentModelScope: (input: AgentInstanceLocator): Promise<AgentModelRefreshResult> =>
 		ipcRenderer.invoke(channels.refreshAgentModelScope, input),
 	getAgentModelCatalog: (input: AgentInstanceLocator) => ipcRenderer.invoke(channels.getAgentModelCatalog, input),
+	getAgentToolInventory: (input: AgentInstanceLocator): Promise<AgentToolInventorySnapshot | null> =>
+		ipcRenderer.invoke(channels.getAgentToolInventory, input),
 	getAgentCommands: (input: AgentInstanceLocator) => ipcRenderer.invoke(channels.getAgentCommands, input),
 	listPiResources: (input: ListPiResourcesInput): Promise<PiResourceSnapshot> =>
 		ipcRenderer.invoke(channels.listPiResources, input),
@@ -311,6 +316,8 @@ const api: CodePIddyClientApi = {
 		ipcRenderer.invoke(channels.readWorkspaceFile, projectRoot, relativePath),
 	statWorkspaceFile: (projectRoot: string, relativePath: string) =>
 		ipcRenderer.invoke(channels.statWorkspaceFile, projectRoot, relativePath),
+	workspaceFileExists: (projectRoot: string, relativePath: string): Promise<boolean> =>
+		ipcRenderer.invoke(channels.workspaceFileExists, projectRoot, relativePath),
 	writeWorkspaceFile: (input: WorkspaceWriteFileInput) => ipcRenderer.invoke(channels.writeWorkspaceFile, input),
 	createWorkspaceEntry: (input: WorkspaceCreateEntryInput) => ipcRenderer.invoke(channels.createWorkspaceEntry, input),
 	renameWorkspaceEntry: (input: WorkspaceRenameEntryInput) => ipcRenderer.invoke(channels.renameWorkspaceEntry, input),

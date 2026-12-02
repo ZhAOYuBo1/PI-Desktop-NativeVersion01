@@ -25,6 +25,7 @@ function emptySnapshot(errors: string[]): PiResourceSnapshot {
 		skills: [],
 		models: [],
 		enabledModelIds: null,
+		enabledModelPatterns: null,
 		catalog: { version: 1, updatedAt: new Date().toISOString(), models: [], errors },
 		errors,
 	};
@@ -32,6 +33,7 @@ function emptySnapshot(errors: string[]): PiResourceSnapshot {
 
 export class PiResourceManager {
 	private readonly options: PiResourceManagerOptions;
+	private enabledModelCache: { key: string; ids: string[] | null; expiresAt: number } | null = null;
 
 	constructor(options: PiResourceManagerOptions) {
 		this.options = options;
@@ -69,6 +71,7 @@ export class PiResourceManager {
 			if (result.type === "error" || !result.snapshot) {
 				return emptySnapshot([result.error ?? "Pi runtime resource helper failed"]);
 			}
+			this.rememberEnabledModels(result.snapshot);
 			return result.snapshot;
 		} catch (error) {
 			return emptySnapshot([error instanceof Error ? error.message : String(error)]);
@@ -77,6 +80,28 @@ export class PiResourceManager {
 
 	async setModelScope(input: SetPiModelScopeInput): Promise<PiResourceSnapshot> {
 		await this.options.settingsStore.setEnabledModels(input.enabledModelIds);
-		return this.listResources({});
+		const snapshot = await this.listResources({});
+		this.rememberEnabledModels(snapshot);
+		return snapshot;
+	}
+
+	async resolveEnabledModelIds(patterns: string[] | null): Promise<string[] | null> {
+		if (patterns === null) return null;
+		const key = JSON.stringify(patterns);
+		if (this.enabledModelCache?.key === key && this.enabledModelCache.expiresAt > Date.now()) {
+			return this.enabledModelCache.ids;
+		}
+		const snapshot = await this.listResources({});
+		this.rememberEnabledModels(snapshot);
+		return snapshot.enabledModelIds;
+	}
+
+	private rememberEnabledModels(snapshot: PiResourceSnapshot): void {
+		if (snapshot.enabledModelPatterns === undefined) return;
+		this.enabledModelCache = {
+			key: JSON.stringify(snapshot.enabledModelPatterns ?? []),
+			ids: snapshot.enabledModelIds,
+			expiresAt: Date.now() + 30_000,
+		};
 	}
 }

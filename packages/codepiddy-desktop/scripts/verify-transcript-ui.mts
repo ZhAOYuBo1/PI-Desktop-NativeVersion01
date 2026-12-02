@@ -134,6 +134,7 @@ async function verifyTranscriptUi(page: Page): Promise<void> {
 				if (filePath === "WorkPanel.tsx") return { size: 1, mtimeMs: 1 };
 				throw new Error("ENOENT: no such file or directory");
 			},
+			workspaceFileExists: async (_root, filePath) => filePath === "WorkPanel.tsx",
 			searchProjectFiles: async (_root, query) =>
 				query === "小明.txt" ? ["notes/小明.txt"] : [],
 		};

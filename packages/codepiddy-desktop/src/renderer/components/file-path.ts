@@ -63,6 +63,8 @@ export function looksLikeFilePath(value: string): boolean {
 	if (/\s/.test(text)) return false;
 	if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return false;
 	if (!RELATIVE_FILE_PATH.test(text)) return false;
+	const segments = text.split(/[\\/]+/);
+	if (segments.some((segment) => segment === "..." || segment.includes("…"))) return false;
 	const extension = text.split(".").pop()?.toLowerCase() ?? "";
 	return KNOWN_FILE_EXTENSIONS.has(extension);
 }

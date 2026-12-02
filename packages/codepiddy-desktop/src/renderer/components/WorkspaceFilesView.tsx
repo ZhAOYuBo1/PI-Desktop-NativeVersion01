@@ -39,6 +39,7 @@ import { showSettingsToast } from "./settings-toast-store.ts";
 import { StateBlock } from "./state-block.tsx";
 import { toProjectRelativePath } from "./work-panel.ts";
 import { type DocumentPreviewKind, WorkspaceDocumentPreview } from "./workspace-document-preview.tsx";
+import { isHiddenWorkspacePath } from "./workspace-persistence.ts";
 
 const FILE_REFRESH_MS = 2500;
 const FILE_SEARCH_DEBOUNCE_MS = 180;
@@ -171,15 +172,16 @@ function loadStoredTabs(projectRoot: string): string[] {
 		const raw = window.localStorage.getItem(storageKey(projectRoot, "tabs"));
 		const parsed: unknown = raw ? JSON.parse(raw) : [];
 		if (!Array.isArray(parsed)) return [];
-		return [
-			...new Set(
-				parsed.flatMap((value) => {
-					if (typeof value !== "string") return [];
-					const relative = toProjectRelativePath(value, projectRoot);
-					return relative ? [relative] : [];
-				}),
-			),
-		];
+		const seen = new Set<string>();
+		return parsed.flatMap((value) => {
+			if (typeof value !== "string") return [];
+			const relative = toProjectRelativePath(value, projectRoot);
+			if (!relative || isHiddenWorkspacePath(relative)) return [];
+			const key = relative.toLowerCase();
+			if (seen.has(key)) return [];
+			seen.add(key);
+			return [relative];
+		});
 	} catch {
 		return [];
 	}
@@ -190,13 +192,18 @@ function loadStoredExpanded(projectRoot: string): Set<string> {
 		const raw = window.localStorage.getItem(storageKey(projectRoot, "expanded"));
 		const parsed: unknown = raw ? JSON.parse(raw) : [];
 		if (!Array.isArray(parsed)) return new Set();
-		return new Set(
-			parsed.flatMap((value) => {
-				if (typeof value !== "string") return [];
-				const relative = toProjectRelativePath(value, projectRoot);
-				return relative ? [relative] : [];
-			}),
-		);
+		const seen = new Set<string>();
+		const expanded: string[] = [];
+		for (const value of parsed) {
+			if (typeof value !== "string") continue;
+			const relative = toProjectRelativePath(value, projectRoot);
+			if (!relative || isHiddenWorkspacePath(relative)) continue;
+			const key = relative.toLowerCase();
+			if (seen.has(key)) continue;
+			seen.add(key);
+			expanded.push(relative);
+		}
+		return new Set(expanded);
 	} catch {
 		return new Set();
 	}
@@ -205,7 +212,8 @@ function loadStoredExpanded(projectRoot: string): Set<string> {
 function loadStoredActivePath(projectRoot: string): string | null {
 	try {
 		const raw = window.localStorage.getItem(storageKey(projectRoot, "active"));
-		return raw ? toProjectRelativePath(raw, projectRoot) : null;
+		const relative = raw ? toProjectRelativePath(raw, projectRoot) : null;
+		return relative && !isHiddenWorkspacePath(relative) ? relative : null;
 	} catch {
 		return null;
 	}
@@ -460,6 +468,7 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 	const loadedDirsRef = useRef<Set<string>>(new Set());
 	const filesRef = useRef(files);
 	const tabsRef = useRef(tabs);
+	const activePathRef = useRef(activePath);
 	const dragPathsRef = useRef<string[]>([]);
 	const draggedTabRef = useRef<string | null>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -478,6 +487,10 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 	useEffect(() => {
 		tabsRef.current = tabs;
 	}, [tabs]);
+
+	useEffect(() => {
+		activePathRef.current = activePath;
+	}, [activePath]);
 
 	useEffect(() => {
 		setDirs({});
@@ -511,7 +524,7 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 	const loadDir = useCallback(
 		async (requestedRelative: string, force = false) => {
 			const relative = requestedRelative === "" ? "" : toProjectRelativePath(requestedRelative, projectRoot);
-			if (relative === null) return;
+			if (relative === null || (relative && isHiddenWorkspacePath(relative))) return;
 			if (!force && loadedDirsRef.current.has(relative)) return;
 			if (!("codepiddy" in window)) {
 				setDirs((current) => ({ ...current, [relative]: { entries: [], error: "演示模式没有文件接口" } }));
@@ -527,6 +540,21 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 				setDirs((current) => ({ ...current, [relative]: { entries } }));
 			} catch (error) {
 				loadedDirsRef.current.delete(relative);
+				if (isMissingPathError(error)) {
+					setExpanded((current) => {
+						const next = new Set<string>();
+						for (const directory of current) {
+							if (directory !== relative && !pathIsInside(relative, directory)) next.add(directory);
+						}
+						return next;
+					});
+					setDirs((current) => {
+						const next = { ...current };
+						delete next[relative];
+						return next;
+					});
+					return;
+				}
 				setDirs((current) => ({
 					...current,
 					[relative]: {
@@ -539,10 +567,28 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 		[projectRoot],
 	);
 
+	const dropTab = useCallback(
+		(path: string) => {
+			const current = tabsRef.current;
+			const index = current.indexOf(path);
+			if (index < 0) return;
+			const next = current.filter((item) => item !== path);
+			tabsRef.current = next;
+			setTabs(next);
+			persistTabs(projectRoot, next);
+			const nextActive =
+				activePathRef.current === path ? (next[Math.min(index, next.length - 1)] ?? null) : activePathRef.current;
+			activePathRef.current = nextActive;
+			setActivePath(nextActive);
+			persistActivePath(projectRoot, nextActive);
+		},
+		[projectRoot],
+	);
+
 	const loadFile = useCallback(
 		async (requestedPath: string, force = false) => {
 			const path = toProjectRelativePath(requestedPath, projectRoot);
-			if (!path) return;
+			if (!path || isHiddenWorkspacePath(path)) return;
 			const existing = filesRef.current[path];
 			if (existing?.status === "loading" && !force) return;
 			if (existing?.status === "ready" && !force) return;
@@ -583,6 +629,27 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 				]);
 				setFiles((current) => ({ ...current, [path]: fileTabFromContent(content, metadata.mtimeMs, path) }));
 			} catch (error) {
+				if (isMissingPathError(error)) {
+					if (existing?.dirty) {
+						setFiles((current) => ({
+							...current,
+							[path]: {
+								...existing,
+								status: "error",
+								diskChanged: true,
+								error: "文件已被移动或删除；当前未保存内容仍保留在标签中",
+							},
+						}));
+						return;
+					}
+					setFiles((current) => {
+						const next = { ...current };
+						delete next[path];
+						return next;
+					});
+					dropTab(path);
+					return;
+				}
 				setFiles((current) => ({
 					...current,
 					[path]: {
@@ -599,7 +666,7 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 				}));
 			}
 		},
-		[projectRoot],
+		[dropTab, projectRoot],
 	);
 
 	const expandAncestors = useCallback(
@@ -621,11 +688,18 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 	const openTab = useCallback(
 		(path: string) => {
 			const normalized = toProjectRelativePath(path, projectRoot);
-			if (!normalized) return;
-			expandAncestors(normalized);
-			setTabs((current) => (current.includes(normalized) ? current : [...current, normalized]));
-			setActivePath(normalized);
-			void loadFile(normalized);
+			if (!normalized || isHiddenWorkspacePath(normalized)) return;
+			const existing = tabsRef.current.find((tab) => tab.toLowerCase() === normalized.toLowerCase());
+			const tabPath = existing ?? normalized;
+			expandAncestors(tabPath);
+			const next = existing ? tabsRef.current : [...tabsRef.current, tabPath];
+			tabsRef.current = next;
+			setTabs(next);
+			persistTabs(projectRoot, next);
+			activePathRef.current = tabPath;
+			setActivePath(tabPath);
+			persistActivePath(projectRoot, tabPath);
+			void loadFile(tabPath);
 		},
 		[expandAncestors, loadFile, projectRoot],
 	);
@@ -736,14 +810,9 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 
 	const closeTab = useCallback(
 		(path: string) => {
-			setTabs((current) => {
-				const index = current.indexOf(path);
-				const next = current.filter((item) => item !== path);
-				if (activePath === path) setActivePath(next[Math.min(index, next.length - 1)] ?? null);
-				return next;
-			});
+			dropTab(path);
 		},
-		[activePath],
+		[dropTab],
 	);
 
 	const moveTab = useCallback((dragged: string, target: string) => {
@@ -883,14 +952,25 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 		});
 	}, []);
 
-	const closeTabsUnder = useCallback((path: string) => {
-		setTabs((current) => {
+	const closeTabsUnder = useCallback(
+		(path: string) => {
+			const current = tabsRef.current;
 			const index = current.findIndex((tab) => tab === path || pathIsInside(path, tab));
+			if (index < 0) return;
 			const next = current.filter((tab) => tab !== path && !pathIsInside(path, tab));
-			if (index >= 0) setActivePath(next[Math.min(index, next.length - 1)] ?? null);
-			return next;
-		});
-	}, []);
+			tabsRef.current = next;
+			setTabs(next);
+			persistTabs(projectRoot, next);
+			const currentActive = activePathRef.current;
+			if (currentActive && (currentActive === path || pathIsInside(path, currentActive))) {
+				const nextActive = next[Math.min(index, next.length - 1)] ?? null;
+				activePathRef.current = nextActive;
+				setActivePath(nextActive);
+				persistActivePath(projectRoot, nextActive);
+			}
+		},
+		[projectRoot],
+	);
 
 	const removeWorkspacePath = useCallback(
 		async (relativePath: string) => {

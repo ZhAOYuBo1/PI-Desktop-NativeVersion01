@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentRole } from "@codepiddy/shared";
 
@@ -77,57 +76,13 @@ export const DEFAULT_ROLE_PROFILES: Record<AgentRole, string> = {
 `,
 };
 
-const PREVIOUS_DEFAULT_PROFILE_HASHES: Record<AgentRole, string[]> = {
-	"requirement-analysis": [
-		"73b68012273c734b107af8779451f159d37c18e111ec0656338cd3fd8e5a5fee",
-		"a44baff3cb38404d7e2be2f9bd2d0673f847fdc69bacdffa273854c002af6115",
-	],
-	coding: ["4531881fa002aad126a37a035c29502a2e31f9397c21d505cb1257e655e50518"],
-	"bug-fix": ["6592195ff0e247614b2ade6740854e45396d044ecbf5ab8dd69178680b03673e"],
-	review: ["033aee631357aabe12272f1487829bc4b6602aabb171bc09252ca70f08b40027"],
-};
-
-function isLegacyFixedHandoffProfile(content: string): boolean {
-	return [
-		"requirement.md",
-		"implementation.md",
-		"fix.md",
-		"review.md",
-		"grill-with-docs",
-		"Grill With Docs",
-		"open-code-review",
-		"openspec-apply-change",
-		"openspec-explore",
-		"openspec-propose",
-		"openspec-update-change",
-		"OpenSpec Skill",
-	].some((needle) => content.includes(needle));
-}
-
-export async function ensureDefaultRoleProfiles(codepiddyDirectory: string): Promise<void> {
-	const agentsDirectory = path.join(codepiddyDirectory, "agents");
-	await mkdir(agentsDirectory, { recursive: true });
-	for (const [role, content] of Object.entries(DEFAULT_ROLE_PROFILES) as Array<[AgentRole, string]>) {
-		const filePath = path.join(agentsDirectory, `${role}.md`);
-		try {
-			const existing = await readFile(filePath, "utf8");
-			const previousDefaultHash = createHash("sha256").update(existing).digest("hex");
-			if (
-				isLegacyFixedHandoffProfile(existing) ||
-				PREVIOUS_DEFAULT_PROFILE_HASHES[role].includes(previousDefaultHash)
-			) {
-				await writeFile(filePath, content, "utf8");
-			}
-		} catch (error) {
-			if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
-				await writeFile(filePath, content, "utf8");
-				continue;
-			}
-			throw error;
-		}
-	}
-}
-
 export async function readRoleProfile(projectRoot: string, role: AgentRole): Promise<string> {
-	return readFile(path.join(projectRoot, ".codepiddy", "agents", `${role}.md`), "utf8");
+	try {
+		return await readFile(path.join(projectRoot, ".codepiddy", "agents", `${role}.md`), "utf8");
+	} catch (error) {
+		if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
+			return DEFAULT_ROLE_PROFILES[role];
+		}
+		throw error;
+	}
 }

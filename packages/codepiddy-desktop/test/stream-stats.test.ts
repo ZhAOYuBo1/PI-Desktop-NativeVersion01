@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { extractUsageSummary } from "../src/renderer/components/stream-stats.ts";
+import {
+	extractStreamDurationMs,
+	extractUsageSummary,
+	formatFinalStats,
+} from "../src/renderer/components/stream-stats.ts";
 
 describe("extractUsageSummary (Pi core native usage)", () => {
 	it("reads the full native usage shape including cost", () => {
@@ -35,5 +39,11 @@ describe("extractUsageSummary (Pi core native usage)", () => {
 		expect(extractUsageSummary(null)).toBeNull();
 		expect(extractUsageSummary({})).toBeNull();
 		expect(extractUsageSummary({ usage: {} })).toBeNull();
+	});
+
+	it("uses Pi duration for final token rate and never falls back to total tokens", () => {
+		expect(extractStreamDurationMs({ durationMs: 6015 })).toBe(6015);
+		expect(formatFinalStats({ tokens: 150, estimated: false, elapsedMs: 6000 })).toContain("25.0 tok/s");
+		expect(formatFinalStats({ tokens: 761, estimated: false })).toBe("— tok/s");
 	});
 });

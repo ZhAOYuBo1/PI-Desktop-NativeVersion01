@@ -74,8 +74,8 @@ docs/design/reference-dsh-workbench.md；要做消息页优化时再读
 docs/design/desktop-transcript-optimization.md。
 
 `origin/main` 是 `ac8ad3a9d`，本地 `main` 已追加批次 77 和 Session 原生路径修复，当前 HEAD 以
-`git log -1` 为准。工作树除未跟踪的 `pisvg/`、`pisvg-animations/` 外应为干净。
-不要提交这两个目录，也不要恢复已经删除的自建 Skill / runtime 更新逻辑。
+`git log -1` 为准。批次 78 的页面淡入、π 翻牌加载、OPPO Sans 4.0 和完整 Skill 发现正在工作树中验收。
+不要恢复已经删除的自建 Skill / runtime 更新逻辑。
 
 批次 77 / 客户端边界重对齐已实现并提交：
 - Electron `nativeTheme.themeSource = "light"`，Windows titleBarOverlay 透明；侧栏和主内容延伸到标题栏下方，
@@ -117,10 +117,19 @@ docs/design/desktop-transcript-optimization.md。
 - `76cc84e09` 原生 Pi runtime、Skill 和客户端边界对齐。
 - 本文档提交紧随其后，以 `git log -1` 为准。
 
+批次 78（待验收）：
+- 页面切换只作用于右侧主内容，使用轻量 260ms 淡入；左侧 Pi Sessions 列表完全静态，不进入 loading、不参与过渡。
+- `StateBlock tone="loading"` 统一使用 π 条带翻牌加载动画；右侧空态使用 88px 主墨色版本，并尊重 reduced motion。
+- 右侧 Agent 空态只保留 π 翻牌动画，不再显示 Agent 名称、说明文字或“使用默认交接提示”。
+- 界面字体替换为官方 OPPO Sans 4.0 可变字体；OPPO Sans 是比例字体，数字启用 `tnum`，代码仍用 IBM Plex Mono。
+- Skill 页改为先走 Pi `DefaultPackageManager.resolve()`，再通过 `loadSkills()` 读取完整启用资源；已能显示 package skills。
+- 已删除 `pisvg/`、`pisvg-animations/`、旧 Monaspace / Maple 字体和未使用的 SkillSettings 组件。
+
 下一步：
-1. 恢复阶段 5 完整回归与收尾：用内置 Pi 1.1.0 回归会话、Fork、模型、Thinking、压缩、
+1. 用户验收批次 78 的页面切换、加载动画、字体和完整 Skill 列表。
+2. 恢复阶段 5 完整回归与收尾：用内置 Pi 1.1.0 回归会话、Fork、模型、Thinking、压缩、
    diff、终端、MCP、Provider、Pi Packages 和 native Skill 发现。
-2. 用户要求时再推送；在此之前保持本地提交。
+3. 用户要求时再推送；在此之前保持本地提交。
 
 不要重做已验收功能：工作区文件工作台 / 文档预览、特殊模型只读目录、Provider 无损保存、
 Provider `!command` Key、MCP、Prompt 模板、Pi Packages、Shell command prefix、Telemetry、
@@ -261,7 +270,7 @@ UI 改完 build 通过后自动重启 Electron，不用询问用户。
 - **不改 Pi core（`packages/coding-agent`）**。Pi 可以更新，所有增强必须走它提供的扩展点（`tool_call` / `tool_result` / `tool_execution_*` 等）。
 - 不引入 Tailwind 或第二套框架，沿用现有 Vite + React + 单个 `styles.css` 的组织方式，必要时拆成多个 CSS 分片。
 
-## 当前状态（2026-12-01 批次 77 已提交，内置 Pi 1.1.0）
+## 当前状态（2026-12-01 批次 78 待验收，内置 Pi 1.1.0）
 
 ### 主线顺序（2026-12-01 更新）
 
@@ -271,7 +280,8 @@ UI 改完 build 通过后自动重启 Electron，不用询问用户。
 3. 内置 Pi runtime 已更新到 `1.1.0`，packaged runtime、smoke test、README 和客户端适配已提交并推送。
 4. 批次 77 已完成：浅色原生标题栏、工作区路径边界、项目根 reveal、输入框 URL 即时识别、
    Mermaid / LaTeX 渲染、Pi Session 原生路径和客户端边界重对齐均已提交。
-5. 下一步恢复阶段 5 回归与收尾。
+5. 批次 78 已实现页面切换淡入、π 翻牌加载、OPPO Sans 4.0 和完整 Skill 资源发现，等待视觉验收。
+6. 验收后恢复阶段 5 回归与收尾。
 
 T15 长会话窗口化 + minimap 继续搁置，不算主线。阶段 5 不得提前回填到 runtime 更新之前。
 
@@ -285,6 +295,9 @@ T15 长会话窗口化 + minimap 继续搁置，不算主线。阶段 5 不得�
 - 左侧导航改为项目下的扁平 Pi Session 列表；内部需求 / Bug / Agent 角色仍可作为启动上下文，但不再作为会话分类展示。
 - Pi 已更新多个版本，追上版本属于后续规划；本轮先把已知 bug 和边界修正完并验收。
 - 涉及不确定的 Pi / 第三方库行为时，先用联网搜索 MCP 查证，不靠猜测。
+- 页面切换只在右侧使用淡入；左侧 Pi Sessions 保持静态。加载态统一使用 π 翻牌动画，并遵守 `prefers-reduced-motion`。
+- 界面字体固定为 OPPO Sans 4.0；它是比例字体，启用 tabular numerals，不冒充等宽字体。代码、路径和命令继续用 IBM Plex Mono。
+- Skill 页以 Pi Package Manager 的完整资源解析结果为数据源；不能只读 `settings.skills` 或 `get_commands`，否则会漏 package skills。
 
 ### 批次 77：标题栏、路径边界与消息渲染（已提交）
 
@@ -1825,6 +1838,47 @@ T15 长会话窗口化 + minimap 继续搁置，不算主线。阶段 5 不得�
 - 验证：`npm run check`、desktop typecheck、`npm run build:codepiddy`、composer / markdown / work-panel / workspace-ipc / diagnostics 共 16 项测试；1600px / 900px demo 截图；真实 Electron 已重启。
 - transcript search 工具卡命中展开单独提交 `c55dab840`；Session 原生路径迁移提交 `102c04ea0`。
 
+### 2026-12-01 批次 78：页面动效、正式字体与完整 Skill 目录（待验收）
+
+- 页面切换只作用于右侧主内容；设置分类切换固定为 160ms 轻微淡入，左侧分类导航和 Pi Sessions 列表不参与动画，也不因后台刷新临时替换成 loading。
+- `StateBlock tone="loading"` 的 clock 图标替换为 π 条带翻牌 loader：8 条带按左右对称延迟从中心向两侧展开，收拢时同步归零后再从中心重开，不做左右扫动；compact 和普通尺寸共用同一实现。
+- 右侧 Agent 空态用 88px 主墨色 π 翻牌动画替代原来的问号方块；页面 fade 不再在每次输入时重存 children，避免打断中文 IME。
+- 新建 Session 时直接写出新的 Pi session header，并立即切到该文件，不用 `SessionManager.list()[0]` 回退，避免短暂显示新页后跳回旧 Session。
+- 删除 Agent 启动时的自动 `setSessionName(featureId + role)`；新 Session 保持无名，由用户或 Pi 后续命名。
+- `openProject()` 不再创建 `.codepiddy`。项目只暴露一个用户数据目录中的虚拟 `pi-session` Agent；旧 `.codepiddy` 已从项目目录和客户端历史备份中彻底删除。
+- 文件树和文件搜索忽略 `.codepiddy`；绝对目录请求直接返回空列表，不再把 `C:\` 送进 `resolveInside` 并持续打印错误。
+- Session switch 不再改变右侧页面 key，也不再触发后台 Session 列表刷新，因此不会重复淡入或重挂载整个会话面板。
+- IPC 的 Agent locator 改为通用安全 ID，不再硬编码 `FEAT-\d` / `BUG-\d`；Pi Session switch
+  request 只传 `projectRoot` / `sessionPath`，由主进程内部解析当前项目 Agent，旧 Work Item ID
+  不再参与 Session 切换。
+- 无名 Session 的显示回退统一为 `PI`，新 Session 仍不写入自动生成的角色名。
+- 界面字体切换到 OPPO Sans 4.0 官方可变字体，并启用 `tnum`。OPPO Sans 不是等宽字体；代码、路径和命令继续使用 IBM Plex Mono。
+- OPPO 官方许可允许嵌入和随软件再分发未修改字体；授权文本保留在 `resources/licenses`，设置页不再显示版权提示文案。
+- Skill 资源改为 `DefaultPackageManager.resolve()` + `loadSkills()`，完整覆盖 user / project / path / package skills。真实环境验证从 2 个增加到 4 个，补出 `council-mode`、`pi-subagents` 两个 package skill。
+- Skill 行增加完整文件路径和来源 tooltip；删除未使用的 `SkillSettings.tsx`、`pisvg/`、`pisvg-animations/` 和旧 Monaspace / Maple 字体。
+- 验证：`npm run check`、desktop typecheck、`npm run build:codepiddy`；Playwright 确认左侧行数和内容保持不变、右侧执行 `app-page-enter`、中文连续输入不丢失、π 翻牌为 `rgb(23, 24, 26)`；真实 Electron 已重启。
+
+### 2026-12-02 终端 resize 生命周期收口
+
+- 修复 `codepiddy:terminal:resize` 在终端启动前、退出后或卸载竞态中报「终端会话不存在或已结束」的问题。
+- `TerminalPane` 只有在 `startTerminal` 成功后才允许上报尺寸；xterm 的 `ResizeObserver` 使用单帧合并，并在卸载时取消待执行帧。
+- 0、1、NaN、非整数和超出范围的临时尺寸在 renderer 直接丢弃；主进程的 resize handler 也按 best-effort 静默忽略无效请求和已结束会话。
+- `terminal:write` 和 `terminal:kill` 同样按生命周期边界处理：晚到的输入或重复清理不再产生 handler rejection。
+- 验证：新增终端 resize IPC 单测 3 项；`npm run check`、desktop typecheck、`npm run build:codepiddy` 通过；真实 Electron 已重启。
+
+### 2026-12-02 启动就绪页与 Session 恢复边界
+
+- 软件启动仍会恢复最近项目，但不再恢复上次保存的 Agent / Session selection；项目 UI 状态只恢复展开项。
+- 新增 `PiReadyScreen`：项目已打开但没有选中 Session 时显示 PI 标识、就绪文案和「新建会话 / 打开其他项目」操作。
+- 新增纯色 `StartupSplash`：真实桌面应用启动时先显示单块 π 标识，最短 760ms 后以 220ms 淡出到就绪页。
+- 就绪页标识改用 `PiMark` 的单矩形裁切填充，不再复用加载器的分条 rect，因此没有内部黑块分界线；悬停轻微倾斜抬升，点击可重播进入动效。
+- 点击标识会从中心触发一圈淡环和 14 个放射粒子，粒子以墨色 / 弱墨色为主、少量强调蓝，约 500ms 后消失；借鉴 MotionLab 登录模板的 particle / ripple 思路，不引入满屏粒子背景。
+- 标识回放和粒子层使用 `mark-*` / `burst-*` 前缀 key，连续快速点击只会替换当前 burst，不会叠加多个 π 节点。
+- 标题和操作以 4px 内的错峰淡入进入，随后保持静止。
+- 未打开项目时复用同一页面，主操作改为「打开项目」。
+- 项目行左侧箭头现在实际控制 Pi Sessions 抽屉的展开 / 收起，并持久化在 `ProjectUiState.expandedKeys` 中。
+- 动效参照 MotionLab「极简风」的 fade-in / reveal 原则，只保留一个品牌时刻，不引入粒子、持续旋转或背景特效。
+
 ## 待办清单（按优先级，下一批从这里挑）
 
 1. [x] **会话树弹窗**：批次 18 已验收，随 `4473a98` 提交。
@@ -1886,9 +1940,11 @@ T15 长会话窗口化 + minimap 继续搁置，不算主线。阶段 5 不得�
 
 56. [x] **客户端边界重对齐（已提交）**：客户端收敛为 Pi 官方能力的桌面外壳；停止自创编排 / 技能体系；移除用户自行更新内置 Pi runtime 的入口，runtime 由开发者适配并验证。Pi Session 已统一回到原生目录，旧会话按 ID 去重迁移。
 
+57. [ ] **批次 78：页面淡入、π 翻牌加载、OPPO Sans 与完整 Skill 目录（待验收）**：统一 PageFade 和 PiFlipLoader；OPPO Sans 4.0 用于 UI（比例字体 + tabular numerals），IBM Plex Mono 只用于代码；Skill 页合并 Pi Package Manager 解析出的全部启用 resources；删除 `pisvg*`、旧字体和未使用组件。
+
 ## 提交状态
 
-2026-12-01 当前基线：`origin/main` 为 `ac8ad3a9d`；本地批次 77 已拆分为 `102c04ea0`、`2889f75f1`、`c55dab840`、`8300e71f8`、`76cc84e09`，本文档提交紧随其后，具体 HEAD 以 `git log -1` 为准。未推送。工作树只应剩未跟踪的 `pisvg/`、`pisvg-animations/`。
+2026-12-01 当前基线：`origin/main` 为 `ac8ad3a9d`；批次 77 已提交，批次 78 尚在工作树中等待用户验收。具体 HEAD 以 `git log -1` 为准，本地尚未推送。
 
 
 批次 55-71 连同支线 64-66 工作区文件工作台、批次 67 Pi Packages、批次 68 边界清理、批次 69 Shell command prefix、批次 70 Telemetry、批次 71 Provider 无损保存、批次 73 消息页优化 T1-T5 和支线 74 工作区文档预览都已推送到 `origin/main`。`origin/main` 为 `48247a85a`；本地 `main` 已在其上追加批次 73 过程投影重构 `5097f0666`、Pi runtime 回退修复 `0c7b350c1`、文档状态提交 `c1fa1d8e0`、批次 72 特殊模型目录 `317087bec` 和批次 75 Provider `!command` Key `29b6673c7`，具体 HEAD 以 `git log -1` 为准。批次 58 Cache Warming 提交 `c17b64abf`，批次 59 云朵图标和 Provider 登录弹窗嵌套滚动条收口提交 `6640bc795`，批次 60 上下文压缩提交 `db4e91195`，批次 61 Codemode 与 Provider 模型刷新提交 `ec4dde669`，批次 62 工具设置与 MCP 自动刷新提交 `6815fc026`，批次 63 Prompt 模板提交 `8a9231079`，支线 64 工作区文件管理提交 `293c6a5e2`，批次 65 工作区文件工作台增强提交 `66f6bbe18`，支线 66 工作区文件撤销栈提交 `a1a2c0870`，批次 67 提交 `3db8f6a37`，批次 68 提交 `65607e721`，批次 69 提交 `cab6fa4ff`，批次 70 提交 `cc55936ec`，批次 71 提交 `e46d0010e`，批次 72 提交 `317087bec`，批次 75 提交 `29b6673c7`，支线 74 文档预览提交 `48247a85a`。批次 73 消息页优化在 T1-T5 `46f63909f` 之后，另有 session 提交了 `03eb42ab3`、`f0c5561bc`、`ab013f758`、`898a46d16`、`d8caf0951`，并用 `59f0ea3a8` 回滚了其中的 pending session 快照实现。另一个 session 还提交了 `fe973c826`、`032505627`、`4909d90dd`、`6592f46d0`、`b3693adba`、`7abba1aa1`、`c7174fadc`、`ebd1ea58b`、`873784d2c`。提交哈希以 `git log -1` 为准。
@@ -1988,5 +2044,5 @@ subagent / codemode 的宿主解析。
 - 批次 75 Provider `!command` Key 已提交 `29b6673c7`；Pi core 仍负责执行命令和解析 stdout，客户端不执行命令。
 - 批次 77 已提交。用户已确认：打开侧栏不再自动出现 Temp 标签或目录报错；定位按钮能打开项目根；输入 URL 发送前变蓝；Mermaid 和 LaTeX 在消息正文正常显示。
 - Session 已统一使用 Pi 原生目录。真实 Electron 验证 `E:\去哪儿` 和 `E:\testPICODE` 的历史 Session 可迁移、展示并加载对话。
-- `pisvg/`、`pisvg-animations/` 仍是未跟踪目录，按用户要求暂不处理。
+- 批次 78 待验收：页面 fade、π 翻牌 loader、OPPO Sans 4.0、完整 Skill 资源发现和中间文件清理；OPPO Sans 是比例字体，代码继续使用 IBM Plex Mono。
 - 批次 73 消息页 T1-T14/T16 已提交 `5097f0666`；T15 长会话窗口化继续搁置。

@@ -47,6 +47,12 @@ export function extractUsageOutput(message: unknown): number | null {
 	return typeof output === "number" && Number.isFinite(output) && output > 0 ? output : null;
 }
 
+export function extractStreamDurationMs(message: unknown): number | null {
+	if (typeof message !== "object" || message === null) return null;
+	const durationMs = (message as { durationMs?: unknown }).durationMs;
+	return typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0 ? durationMs : null;
+}
+
 function usageNumber(record: Record<string, unknown>, key: string): number {
 	const value = record[key];
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
@@ -87,12 +93,12 @@ export function formatStreamingStats(chars: number, elapsedMs: number): string {
 
 /**
  * 终值：有 usage 用真值，无 usage 用估算并标“约”。
- * elapsedMs 缺省（刷新后由历史重建）时省略速率与耗时，只保留 token 数。
+ * elapsedMs 缺省时显示占位速率，不把总 token 数伪装成统计结果。
  */
 export function formatFinalStats(stats: FinalStreamStats): string {
 	const prefix = stats.estimated ? "约 " : "";
 	const count = `${prefix}${stats.tokens.toLocaleString()} tok`;
-	if (stats.elapsedMs === undefined) return count;
+	if (stats.elapsedMs === undefined) return `${prefix}— tok/s`;
 	const rate = formatOneDecimal(tokensPerSecond(stats.tokens, stats.elapsedMs));
 	return `${prefix}${rate} tok/s · ${count} / ${formatElapsed(stats.elapsedMs)}`;
 }

@@ -22,25 +22,25 @@ colors:
   violet: "#7c3aed"
 typography:
   title:
-    fontFamily: '"Monaspace Argon", "Maple Mono NF CN", -apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, system-ui, sans-serif'
+    fontFamily: '"OPPO Sans 4.0", "Segoe UI Variable", Segoe UI, PingFang SC, "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif'
     fontSize: "16px"
     fontWeight: 600
     lineHeight: 1.3
     letterSpacing: "0em"
   body:
-    fontFamily: '"Monaspace Argon", "Maple Mono NF CN", -apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, system-ui, sans-serif'
+    fontFamily: '"OPPO Sans 4.0", "Segoe UI Variable", Segoe UI, PingFang SC, "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif'
     fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.5
     letterSpacing: "0em"
   label:
-    fontFamily: '"Monaspace Argon", "Maple Mono NF CN", -apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, system-ui, sans-serif'
+    fontFamily: '"OPPO Sans 4.0", "Segoe UI Variable", Segoe UI, PingFang SC, "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif'
     fontSize: "12px"
     fontWeight: 500
     lineHeight: 1.35
     letterSpacing: "0em"
   mono:
-    fontFamily: '"Monaspace Argon", "Maple Mono NF CN", ui-monospace, SFMono-Regular, Cascadia Mono, Consolas, Liberation Mono, monospace'
+    fontFamily: '"IBM Plex Mono", Cascadia Mono, "Segoe UI Mono", Consolas, ui-monospace, monospace'
     fontSize: "12.5px"
     fontWeight: 400
     lineHeight: 1.55
@@ -168,10 +168,10 @@ components:
 
 ## 3. Typography
 
-**Body Font:** `"Monaspace Argon", "Maple Mono NF CN", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`
-**Mono Font:** 同一组合。Monaspace Argon 负责拉丁字符与符号，Maple Mono NF CN 负责中文和中文标点。
+**Body Font:** `"OPPO Sans 4.0", "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif`
+**Mono Font:** `"IBM Plex Mono", "Cascadia Mono", "Segoe UI Mono", Consolas, ui-monospace, monospace`
 
-**Character:** 这是一套两层等宽字体系统，不是传统 sans 正文。Monaspace 提供编码工具的骨架，Maple 保持中文在紧凑行高下的稳定字形。只带 Regular 400 和 SemiBold 600 两个 WOFF2 字重，避免把未使用的字重打进客户端。
+**Character:** 正式、克制、适合长时间阅读的技术产品字体。OPPO Sans 4.0 负责中英文界面文字，并启用 `tnum` 等宽数字；它是比例字体，不是等宽字体。IBM Plex Mono 只用于代码、路径、命令和数值。
 
 ### Hierarchy
 
@@ -184,7 +184,7 @@ components:
 
 ### Named Rules
 
-**The Two-Layer Font Rule.** UI 固定使用 `Monaspace Argon -> Maple Mono NF CN`。前者有字形时优先走前者，中文和前者没有的象形字符由后者接住。不要再引入第三种 UI 字体。
+**The Formal UI Font Rule.** UI 固定使用 `OPPO Sans 4.0 -> Segoe UI Variable -> PingFang SC / Microsoft YaHei UI`。OPPO Sans 只用于界面和正文，数字启用 tabular numerals；代码、路径和命令使用 IBM Plex Mono。
 
 **The Fixed Scale Rule.** 产品界面不使用 `clamp()` 流体字号。字号由 `--cp-text-meta / label / mono / body / subtitle / title` 固定梯级表达，组件不写裸 px。
 
@@ -290,6 +290,8 @@ components:
 - **Error:** 使用错误红 9% 淡底、20% 半像素内描边和 15px 警告图标。正文保持主墨色，只有标题、图标和操作使用错误红，不铺整块实心红。
 - **Loading:** 文件预览使用四行骨架；目录树、斜杠命令等紧凑区域使用状态点或状态文字。运行中的 Agent 继续使用 activity spinner，因为那里表达的是持续活动，不是内容加载。
 - **State Mark:** 40px 方形、12px 圆角、无外边框；通过内底色和图标色区分中性、会话运行与错误状态。空项目仍使用透明 app icon，不套底托。
+- **Startup Splash:** 真实桌面应用启动时先显示纯色启动页，中央只放一个单块填充的 π 标识；最短停留约 760ms，再用 220ms 淡出到就绪页，避免主界面突然出现。
+- **Startup Ready:** 软件启动或项目打开但未选择 Session 时使用独立就绪页。中央 π 标识使用单块填充，不显示加载条分界；悬停有轻微倾斜和抬升，点击会重播进入动效，并从中心迸发一圈淡环和 14 个约 500ms 的局部粒子。粒子以墨色 / 弱墨色为主，仅少量强调蓝，不能铺满背景。标题和操作随后轻量进入；不自动恢复上次 Agent Session，也不使用持续装饰动画。主操作是「新建会话」，次操作是「打开其他项目」。
 
 ### Navigation
 
@@ -316,8 +318,9 @@ components:
 
 ### Settings
 
-设置页是左侧分类导航 + 右侧内容，一次只显示一个分类：`常规`（Pi 运行时、Shell、工具、Codemode、缓存预热、上下文压缩、诊断）、`集成`（Provider 与模型、llama.cpp、MCP 服务、分享）、`Agent`（Skills、Prompt 模板、Pi Packages）。Pi 运行时页只显示版本和管理边界，不提供用户自行更新或回退。Skills 页只读展示当前 Pi Session 实际发现的 Skill、来源和路径，不提供客户端自建的按 Agent 角色分配。导航是 208px 的次级底色列，选中项白底抬起；不再把所有设置堆在同一页。
+设置页是左侧分类导航 + 右侧内容，一次只显示一个分类：`常规`（Pi 运行时、Shell、工具、Codemode、缓存预热、上下文压缩、诊断）、`集成`（Provider 与模型、llama.cpp、MCP 服务、分享）、`Agent`（Skills、Prompt 模板、Pi Packages）。Pi 运行时页只显示运行版本和客户端内置版本，不提供用户自行更新或回退。Skills 页只读展示当前 Pi Session 实际发现的 Skill、来源和路径，不提供客户端自建的按 Agent 角色分配。导航是 208px 的次级底色列，选中项白底抬起；不再把所有设置堆在同一页。切换分类时导航保持不动，只让右侧当前分区做 160ms 的轻微淡入，避免整页重挂载和联动颤抖。
 
+- **工具**：可操作区域只保留 Pi 原生 `settings.json` 的 `defaultTools` 选择；内置工具与 `codemode` 分开标记。下方运行状态直接读取当前 Agent 的 `getAllTools()` / `getActiveTools()` 结果和项目有效 MCP 配置，不维护客户端旁路状态。
 - **Provider 与模型**：读写 Pi 原生 `~/.pi/agent/models.json`。直接 API Key 用 Electron safeStorage 加密保存在本机，models.json 里只写 `$ENV` 引用，启动 Agent 时通过环境变量注入，不落明文；也可选择 Pi 原生 `!command`，客户端只保存命令文本，由 Pi 使用 configured shell 执行并读取 stdout。下方“常用模型范围”把选中的模型写入 Pi 原生 `settings.json` 的 `enabledModels`；模型选择器优先显示“常用模型 · provider”，部分选择时再显示“其他模型”，明确清空常用列表时才显示“全部模型”。
 - **Pi 运行时 / 项目信任**：读取 Pi 原生 `~/.pi/agent/trust.json`。只有项目存在需要信任的本地资源且没有已保存或继承决定时才弹窗；可选择信任当前项目、信任父目录、不信任或稍后。Agent 不再无条件使用 `--approve`，项目资源是否加载由 trust 决定。
 - **Session 统计**：会话树和输入区上下文圆环可打开统计面板，显示 Session ID / 文件、消息数、工具调用与结果、Token、费用和上下文占用；只读 RPC `get_session_stats`，不改 Session 文件。
@@ -340,7 +343,7 @@ Agent 工具调用的卡片是整个客户端最有辨识度的元素。它有�
 
 ### Stream Stats Glyph
 
-Token 速率前的流星不能依赖字体字符。`codepiddy-icons/meteor.svg` 是用户提供的正式源文件，渲染层通过 Vite 资源 URL 缩到 12px，保留原始 viewBox 与多彩配色，并标记为装饰性内容。分享设置中的 `codepiddy-icons/radius.svg` 和 `codepiddy-icons/github-cli.svg` 同样作为品牌矢量例外，使用 Vite `?url` 导入，不重绘、不重着色。这样不会因 Monaspace / Maple 缺少符号而出现豆腐块，也保留图标自身的识别度。
+Token 速率前的流星不能依赖字体字符。`codepiddy-icons/meteor.svg` 是用户提供的正式源文件，渲染层通过 Vite 资源 URL 缩到 12px，保留原始 viewBox 与多彩配色，并标记为装饰性内容。分享设置中的 `codepiddy-icons/radius.svg` 和 `codepiddy-icons/github-cli.svg` 同样作为品牌矢量例外，使用 Vite `?url` 导入，不重绘、不重着色。这样不会因字体缺少符号而出现豆腐块，也保留图标自身的识别度。
 
 ## 7. Do's and Don'ts
 

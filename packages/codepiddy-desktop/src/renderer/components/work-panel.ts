@@ -152,7 +152,7 @@ export function toProjectRelativePath(value: string, projectRoot: string): strin
 	else if (/^[A-Za-z]:\//.test(raw) || raw.startsWith("/")) return null;
 	relative = relative.replace(/^\.\/+/, "").replace(/^\/+/, "");
 	const parts = relative.split("/").filter((part) => part && part !== ".");
-	if (parts.length === 0 || parts.some((part) => part === "..")) return null;
+	if (parts.length === 0 || parts.some((part) => part === ".." || part === "..." || part.includes("…"))) return null;
 	return parts.join("/");
 }
 

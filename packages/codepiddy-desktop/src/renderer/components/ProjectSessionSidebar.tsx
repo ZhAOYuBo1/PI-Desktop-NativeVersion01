@@ -3,7 +3,7 @@ import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo } from "react";
 import { AppIcon } from "./app-icon.tsx";
 import { PanelIconButton } from "./panel-icon-button.tsx";
-import { buildPiSessionRows, type PiSessionRow } from "./session-sidebar.ts";
+import { buildPiSessionRows, type PiSessionRow, sessionActivityLabel } from "./session-sidebar.ts";
 import { StateBlock } from "./state-block.tsx";
 
 export function ProjectSessionSidebar({
@@ -49,10 +49,15 @@ export function ProjectSessionSidebar({
 								title={row.name}
 								onClick={() => onSelect(row)}
 							>
-								<span className="native-session-dot status-idle" aria-hidden="true" />
+								<span className={`native-session-dot status-${row.activity}`} aria-hidden="true" />
 								<span className="project-session-copy">
 									<strong>{row.name}</strong>
-									<small>{row.preview || row.sessionId}</small>
+									<small>
+										<span className={`project-session-activity status-${row.activity}`}>
+											{sessionActivityLabel(row.activity, row.selected)}
+										</span>
+										<span>{row.preview || row.sessionId}</span>
+									</small>
 								</span>
 							</button>
 							<div className="project-session-actions">

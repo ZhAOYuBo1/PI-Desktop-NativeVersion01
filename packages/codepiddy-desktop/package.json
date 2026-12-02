@@ -21,6 +21,7 @@
   "dependencies": {
     "@codepiddy/core": "0.1.0",
     "@codepiddy/shared": "0.1.0",
+    "@fontsource/ibm-plex-mono": "5.3.0",
     "@js-preview/docx": "1.6.4",
     "@js-preview/excel": "1.7.14",
     "@js-preview/pdf": "2.0.10",
@@ -76,6 +77,7 @@
       "dist/**/*",
       "!dist/runtime-extensions/**/*",
       "resources/icons/codepiddy-icon-1024.png",
+      "resources/licenses/OPPO-Sans-4.0-License.txt",
       "package.json",
       "node_modules/node-pty/**/*"
     ],

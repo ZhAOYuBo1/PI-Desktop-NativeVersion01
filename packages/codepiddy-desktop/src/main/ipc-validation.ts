@@ -31,7 +31,6 @@ import type {
 	McpProjectOverrideInput,
 	McpProjectOverrideLocator,
 	McpServerInput,
-	PiBuiltinToolName,
 	PiPackageActionInput,
 	PiPackageExtensionInput,
 	PiPackageScope,
@@ -67,25 +66,11 @@ import type {
 	WorkspaceRevealEntryInput,
 	WorkspaceWriteFileInput,
 } from "@codepiddy/shared";
+import { isPiToolName } from "@codepiddy/shared";
 
 const AGENT_IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 const MAX_PROMPT_IMAGES = 8;
 const MAX_PROMPT_IMAGE_BYTES = 10 * 1024 * 1024;
-const PI_BUILTIN_TOOL_NAMES = [
-	"read",
-	"bash",
-	"powershell",
-	"edit",
-	"write",
-	"grep",
-	"find",
-	"ls",
-] as const satisfies readonly PiBuiltinToolName[];
-
-function isPiBuiltinToolName(value: unknown): value is PiBuiltinToolName {
-	return typeof value === "string" && (PI_BUILTIN_TOOL_NAMES as readonly string[]).includes(value);
-}
-
 function record(value: unknown, label: string): Record<string, unknown> {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${label} 格式无效`);
 	return value as Record<string, unknown>;
@@ -191,8 +176,8 @@ function projectId(value: unknown): string {
 
 function workItemId(value: unknown): string {
 	const result = text(value, "Work Item ID", 64);
-	if (!/^(FEAT|BUG)-\d{3,}$/i.test(result)) throw new Error("Work Item ID 格式无效");
-	return result.toUpperCase();
+	if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(result)) throw new Error("Work Item ID 格式无效");
+	return result;
 }
 
 function agentInstanceId(value: unknown): string {
@@ -347,7 +332,6 @@ export function parseDeletePiSessionInput(value: unknown): DeletePiSessionInput 
 export function parseSwitchPiSessionInput(value: unknown): SwitchPiSessionInput {
 	const input = record(value, "Switch Pi Session");
 	return {
-		agent: parseAgentLocator(input.agent),
 		projectRoot: parseProjectRoot(input.projectRoot),
 		sessionPath: path.resolve(text(input.sessionPath, "Session Path", 2048)),
 	};
@@ -512,6 +496,15 @@ export function parseTerminalResizeInput(value: unknown): TerminalResizeInput {
 		cols: terminalDimension(input.cols, "终端列数"),
 		rows: terminalDimension(input.rows, "终端行数"),
 	};
+}
+
+/** Resize originates from layout observers and is best-effort; stale or transient values are ignored. */
+export function tryParseTerminalResizeInput(value: unknown): TerminalResizeInput | null {
+	try {
+		return parseTerminalResizeInput(value);
+	} catch {
+		return null;
+	}
 }
 
 function terminalDimension(value: unknown, label: string): number {
@@ -1037,10 +1030,10 @@ export function parseToolSettings(value: unknown): ToolSettings {
 	}
 	if (input.defaultTools === null) return { defaultTools: null, advancedDefaultTools };
 	if (!Array.isArray(input.defaultTools)) throw new Error("内置工具列表必须是数组或 null");
-	if (input.defaultTools.length > 8) throw new Error("内置工具列表最多包含 8 项");
+	if (input.defaultTools.length > 200) throw new Error("工具列表最多包含 200 项");
 	const defaultTools = [...new Set(input.defaultTools)];
-	if (!defaultTools.every(isPiBuiltinToolName)) throw new Error("内置工具列表包含无效工具名");
-	return { defaultTools: defaultTools as PiBuiltinToolName[], advancedDefaultTools };
+	if (!defaultTools.every(isPiToolName)) throw new Error("工具列表包含无效工具名");
+	return { defaultTools, advancedDefaultTools };
 }
 
 function piPackageScope(value: unknown): PiPackageScope {

@@ -14,6 +14,8 @@ const IMAGE_LIMIT_BYTES = 8 * 1024 * 1024;
 /** 文档预览要把整份文件读进渲染进程，超过这个体积只提示过大。 */
 const DOCUMENT_LIMIT_BYTES = 32 * 1024 * 1024;
 const PDF_MIME = "application/pdf";
+const INTERNAL_WORKSPACE_DIRECTORY_NAMES = new Set([WORKSPACE_TRASH_DIR_NAME, ".codepiddy"]);
+const RETIRED_WORKSPACE_DIRECTORY_NAME = ".codepiddy";
 
 const imageMimeByExtension = new Map([
 	[".png", "image/png"],
@@ -62,6 +64,19 @@ function resolveInside(projectRoot: string, relativePath: string): string {
 	if (absolute !== root && !absolute.startsWith(root + path.sep))
 		throw new Error(`路径超出项目范围：${relativePath || "."}`);
 	return absolute;
+}
+
+function isRetiredWorkspacePath(relativePath: string): boolean {
+	return relativePath
+		.replace(/\\/g, "/")
+		.split("/")
+		.filter((segment) => segment && segment !== ".")
+		.some((segment) => segment.toLowerCase() === RETIRED_WORKSPACE_DIRECTORY_NAME);
+}
+
+function resolveVisibleInside(projectRoot: string, relativePath: string): string {
+	if (isRetiredWorkspacePath(relativePath)) throw new Error("已废弃的 .codepiddy 路径不可访问");
+	return resolveInside(projectRoot, relativePath);
 }
 
 function isInside(parentPath: string, candidatePath: string): boolean {
@@ -114,11 +129,13 @@ async function withLockRetry<T>(operation: () => Promise<T>, attempts = 3): Prom
 
 /** 列单层目录：目录优先、名称不区分大小写排序，附文件大小。 */
 export async function listWorkspaceDir(projectRoot: string, relativeDir: string): Promise<WorkspaceDirEntry[]> {
+	if (path.isAbsolute(relativeDir) || /^[A-Za-z]:/.test(relativeDir)) return [];
+	if (isRetiredWorkspacePath(relativeDir)) return [];
 	const directory = resolveInside(projectRoot, relativeDir);
 	const dirents = await readdir(directory, { withFileTypes: true });
 	const entries: WorkspaceDirEntry[] = [];
 	for (const dirent of dirents) {
-		if (dirent.name === WORKSPACE_TRASH_DIR_NAME) continue;
+		if (INTERNAL_WORKSPACE_DIRECTORY_NAMES.has(dirent.name)) continue;
 		if (dirent.isDirectory()) {
 			entries.push({ name: dirent.name, kind: "dir", size: 0 });
 			continue;
@@ -142,7 +159,7 @@ export async function listWorkspaceDir(projectRoot: string, relativeDir: string)
  * 其余大文件与二进制只报 kind 不给内容（调用方展示空态，避免渲染进程载入乱码与巨内容）。
  */
 export async function readWorkspaceFile(projectRoot: string, relativePath: string): Promise<WorkspaceFileContent> {
-	const absolute = resolveInside(projectRoot, relativePath);
+	const absolute = resolveVisibleInside(projectRoot, relativePath);
 	const fileStat = await stat(absolute);
 	if (!fileStat.isFile()) throw new Error(`不是文件：${relativePath}`);
 	const size = fileStat.size;
@@ -171,11 +188,21 @@ export async function readWorkspaceFile(projectRoot: string, relativePath: strin
 }
 
 export async function statWorkspaceFile(projectRoot: string, relativePath: string): Promise<WorkspaceFileMetadata> {
-	const absolute = resolveInside(projectRoot, relativePath);
+	const absolute = resolveVisibleInside(projectRoot, relativePath);
 	await assertRealPathInside(projectRoot, absolute);
 	const fileStat = await stat(absolute);
 	if (!fileStat.isFile()) throw new Error(`不是文件：${relativePath}`);
 	return { size: fileStat.size, mtimeMs: fileStat.mtimeMs };
+}
+
+export async function workspaceFileExists(projectRoot: string, relativePath: string): Promise<boolean> {
+	try {
+		const absolute = resolveVisibleInside(projectRoot, relativePath);
+		await assertRealPathInside(projectRoot, absolute);
+		return (await stat(absolute)).isFile();
+	} catch {
+		return false;
+	}
 }
 
 export async function writeWorkspaceFile(
@@ -183,7 +210,7 @@ export async function writeWorkspaceFile(
 	relativePath: string,
 	content: string,
 ): Promise<WorkspaceFileMetadata> {
-	const absolute = resolveInside(projectRoot, relativePath);
+	const absolute = resolveVisibleInside(projectRoot, relativePath);
 	await assertRealPathInside(projectRoot, absolute);
 	await writeFile(absolute, content, "utf8");
 	const fileStat = await stat(absolute);
@@ -195,7 +222,7 @@ export async function createWorkspaceEntry(
 	relativePath: string,
 	kind: "file" | "dir",
 ): Promise<WorkspaceMutationResult> {
-	const absolute = resolveInside(projectRoot, relativePath);
+	const absolute = resolveVisibleInside(projectRoot, relativePath);
 	await assertRealPathInside(projectRoot, absolute);
 	if (kind === "file") await writeFile(absolute, "", { encoding: "utf8", flag: "wx" });
 	else await mkdir(absolute);
@@ -207,8 +234,8 @@ export async function renameWorkspaceEntry(
 	relativePath: string,
 	nextRelativePath: string,
 ): Promise<WorkspaceMutationResult> {
-	const source = resolveInside(projectRoot, relativePath);
-	const target = resolveInside(projectRoot, nextRelativePath);
+	const source = resolveVisibleInside(projectRoot, relativePath);
+	const target = resolveVisibleInside(projectRoot, nextRelativePath);
 	await assertRealPathInside(projectRoot, source);
 	await assertRealPathInside(projectRoot, target);
 	try {
@@ -225,7 +252,7 @@ export async function deleteWorkspaceEntry(
 	projectRoot: string,
 	relativePath: string,
 ): Promise<WorkspaceMutationResult> {
-	const absolute = resolveInside(projectRoot, relativePath);
+	const absolute = resolveVisibleInside(projectRoot, relativePath);
 	await assertRealPathInside(projectRoot, absolute);
 	const entryStat = await stat(absolute);
 	await withLockRetry(() => rm(absolute, { recursive: entryStat.isDirectory(), force: false }));
@@ -238,8 +265,8 @@ export async function copyWorkspaceEntry(
 	targetRelativePath: string,
 	overwrite: boolean,
 ): Promise<WorkspaceMutationResult> {
-	const source = resolveInside(projectRoot, sourceRelativePath);
-	const target = resolveInside(projectRoot, targetRelativePath);
+	const source = resolveVisibleInside(projectRoot, sourceRelativePath);
+	const target = resolveVisibleInside(projectRoot, targetRelativePath);
 	await assertRealPathInside(projectRoot, source);
 	await assertRealPathInside(projectRoot, target);
 	const sourceStat = await stat(source);
@@ -260,7 +287,7 @@ export async function copyWorkspaceEntry(
 
 /** 解析项目内条目绝对路径，供资源管理器定位或系统打开使用。 */
 export async function resolveWorkspaceEntryPath(projectRoot: string, relativePath: string): Promise<string> {
-	const absolute = resolveInside(projectRoot, relativePath);
+	const absolute = resolveVisibleInside(projectRoot, relativePath);
 	await assertRealPathInside(projectRoot, absolute);
 	return absolute;
 }

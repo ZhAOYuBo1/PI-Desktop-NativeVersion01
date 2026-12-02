@@ -1,4 +1,12 @@
-import type { McpExposure, McpServerSummary, PiBuiltinToolName, SettingsStatus, ToolSettings } from "@codepiddy/shared";
+import type {
+	AgentInstanceLocator,
+	AgentToolInventorySnapshot,
+	McpExposure,
+	McpServerSummary,
+	PiBuiltinToolName,
+	SettingsStatus,
+	ToolSettings,
+} from "@codepiddy/shared";
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { AppIcon } from "./app-icon.tsx";
@@ -19,43 +27,19 @@ const PI_BUILTIN_TOOL_NAMES = [
 	"ls",
 ] as const satisfies readonly PiBuiltinToolName[];
 
-const PI_DEFAULT_TOOL_NAMES: PiBuiltinToolName[] = ["read", "bash", "edit", "write"];
+const PI_DEFAULT_TOOL_NAMES = ["read", "bash", "edit", "write"];
 
-const BUILTIN_TOOL_OPTIONS: Array<{ name: PiBuiltinToolName; description: string }> = [
-	{ name: "read", description: "读取文件和图片" },
-	{ name: "bash", description: "通过 bash 执行命令" },
-	{ name: "powershell", description: "通过 PowerShell 执行命令" },
-	{ name: "edit", description: "精确修改文件内容" },
-	{ name: "write", description: "创建或覆盖文件" },
-	{ name: "grep", description: "搜索文件内容" },
-	{ name: "find", description: "按路径和 glob 查找文件" },
-	{ name: "ls", description: "列出目录内容" },
+const TOOL_OPTIONS: Array<{ name: string; description: string; kind: "内置" | "扩展" }> = [
+	{ name: "read", description: "读取文件和图片", kind: "内置" },
+	{ name: "bash", description: "通过 bash 执行命令", kind: "内置" },
+	{ name: "powershell", description: "通过 PowerShell 执行命令", kind: "内置" },
+	{ name: "edit", description: "精确修改文件内容", kind: "内置" },
+	{ name: "write", description: "创建或覆盖文件", kind: "内置" },
+	{ name: "grep", description: "搜索文件内容", kind: "内置" },
+	{ name: "find", description: "按路径和 glob 查找文件", kind: "内置" },
+	{ name: "ls", description: "列出目录内容", kind: "内置" },
+	{ name: "codemode", description: "用 JavaScript 批量调用工具", kind: "扩展" },
 ];
-
-const EXPOSURE_GUIDE: Array<{ exposure: McpExposure; label: string; description: string }> = [
-	{ exposure: "direct", label: "直接可见", description: "工具定义随每轮请求直接提供给模型" },
-	{ exposure: "deferred", label: "按需加载", description: "由 tool_search 在需要时搜索并激活" },
-	{ exposure: "codemode", label: "Codemode", description: "只出现在 Codemode 脚本工具目录中" },
-	{ exposure: "hidden", label: "隐藏", description: "注册但不提供给模型调用" },
-];
-
-const PI_EXTENSION_TOOLS = [
-	{
-		name: "codemode",
-		description: "批量脚本调用工具，读取 Codemode 设置中的模式与工具目录预算。",
-		status: "已加载",
-	},
-	{
-		name: "tool_search",
-		description: "搜索 deferred / codemode 工具并按需激活；内置工具不参与搜索。",
-		status: "按需加载",
-	},
-	{
-		name: "mcp",
-		description: "连接原生 mcp.json 服务，并把服务级和工具级 exposure 交给 Pi 处理。",
-		status: "已加载",
-	},
-] as const;
 
 const DEMO_MCP_SERVERS: McpServerSummary[] = [
 	{
@@ -109,15 +93,27 @@ function effectiveToolExposure(server: McpServerSummary): Record<string, McpExpo
 	};
 }
 
+function runtimeToolStatus(snapshot: AgentToolInventorySnapshot | null, name: string): string {
+	const tool = snapshot?.tools.find((entry) => entry.name === name);
+	if (!tool) return snapshot ? "未发现" : "等待 Agent";
+	if (tool.active) return "已启用";
+	if (tool.exposure === "deferred") return "按需加载";
+	if (tool.exposure === "codemode") return "脚本可用";
+	if (tool.exposure === "hidden") return "隐藏";
+	return "未激活";
+}
+
 export function ToolSettingsPanel({
 	settings,
 	projectRoot,
+	activeAgent,
 	onStatusChange,
 	onOpenMcp,
 	onSaved,
 }: {
 	settings: ToolSettings | null;
 	projectRoot: string | null;
+	activeAgent?: AgentInstanceLocator | null;
 	onStatusChange?: (status: SettingsStatus) => void;
 	onOpenMcp: () => void;
 	onSaved?: () => Promise<string | null> | string | null;
@@ -129,6 +125,8 @@ export function ToolSettingsPanel({
 	const [saving, setSaving] = useState(false);
 	const [servers, setServers] = useState<McpServerSummary[] | null>(demoMode ? DEMO_MCP_SERVERS : null);
 	const [serversLoading, setServersLoading] = useState(false);
+	const [toolInventory, setToolInventory] = useState<AgentToolInventorySnapshot | null>(null);
+	const [toolInventoryLoading, setToolInventoryLoading] = useState(false);
 
 	useEffect(() => {
 		setDraft(settings ?? { defaultTools: null, advancedDefaultTools: null });
@@ -158,15 +156,40 @@ export function ToolSettingsPanel({
 		void loadMcpServers();
 	}, [loadMcpServers]);
 
-	const effectiveTools = new Set<PiBuiltinToolName>(draft.defaultTools ?? PI_DEFAULT_TOOL_NAMES);
+	const loadToolInventory = useCallback(async (): Promise<void> => {
+		if (demoMode || !activeAgent || !("codepiddy" in window)) {
+			setToolInventory(null);
+			return;
+		}
+		setToolInventoryLoading(true);
+		try {
+			setToolInventory(await window.codepiddy.getAgentToolInventory(activeAgent));
+		} catch (caught) {
+			showSettingsToast(caught instanceof Error ? caught.message : "读取 Agent 工具清单失败", "error");
+		} finally {
+			setToolInventoryLoading(false);
+		}
+	}, [activeAgent]);
+
+	useEffect(() => {
+		void loadToolInventory();
+	}, [loadToolInventory]);
+
+	const effectiveTools = new Set<string>(draft.defaultTools ?? PI_DEFAULT_TOOL_NAMES);
 	const advanced = draft.advancedDefaultTools !== null;
 	const custom = draft.defaultTools !== null || advanced;
 
-	function toggleTool(name: PiBuiltinToolName, checked: boolean): void {
-		const next = new Set<PiBuiltinToolName>(draft.defaultTools ?? PI_DEFAULT_TOOL_NAMES);
+	function toggleTool(name: string, checked: boolean): void {
+		const next = new Set<string>(draft.defaultTools ?? PI_DEFAULT_TOOL_NAMES);
 		if (checked) next.add(name);
 		else next.delete(name);
-		setDraft({ defaultTools: PI_BUILTIN_TOOL_NAMES.filter((tool) => next.has(tool)), advancedDefaultTools: null });
+		setDraft({
+			defaultTools: [
+				...PI_BUILTIN_TOOL_NAMES.filter((tool) => next.has(tool)),
+				...(next.has("codemode") ? ["codemode"] : []),
+			],
+			advancedDefaultTools: null,
+		});
 		setDirty(true);
 	}
 
@@ -205,15 +228,19 @@ export function ToolSettingsPanel({
 		}
 	}
 
+	const activeToolCount = toolInventory?.activeToolNames.length ?? 0;
+	const runtimeToolCount = toolInventory?.tools.length ?? 0;
+	const enabledMcpCount = servers?.filter(effectiveEnabled).length ?? null;
+
 	return (
 		<>
 			<section className="settings-card tool-settings-card">
 				<div className="settings-card-heading">
 					<div>
-						<h2>内置工具</h2>
+						<h2>默认工具</h2>
 						<p>
-							控制新 Agent 启动时默认激活哪些 Pi 内置工具。这里写入原生 <code>settings.json</code> 的{" "}
-							<code>defaultTools</code>；扩展工具和 MCP 工具不受这项开关影响。
+							选择新 Agent 启动时默认激活的 Pi 工具，写入原生 <code>settings.json</code> 的{" "}
+							<code>defaultTools</code>。
 						</p>
 					</div>
 					<div className="skill-settings-actions">
@@ -241,14 +268,18 @@ export function ToolSettingsPanel({
 				) : null}
 
 				<div className="tool-settings-grid">
-					{BUILTIN_TOOL_OPTIONS.map((tool) => (
+					{TOOL_OPTIONS.map((tool) => (
 						<SettingsCheckbox
 							className="tool-settings-option"
 							key={tool.name}
 							disabled={advanced}
 							checked={effectiveTools.has(tool.name)}
 							onChange={(checked) => toggleTool(tool.name, checked)}
-							trailing={<span className="tool-settings-kind">内置</span>}
+							trailing={
+								<span className={`tool-settings-kind${tool.kind === "扩展" ? " is-extension" : ""}`}>
+									{tool.kind}
+								</span>
+							}
 						>
 							<span className="tool-settings-option-copy">
 								<strong>{tool.name}</strong>
@@ -259,8 +290,7 @@ export function ToolSettingsPanel({
 				</div>
 
 				<StateBlock tone="neutral" icon="settings" compact>
-					Pi 默认集合是 <code>read / bash / edit / write</code>
-					。未勾选的内置工具会从 Agent 的工具注册表中排除，Codemode 也不能调用；扩展工具和 MCP 不受影响。
+					Pi 默认集合是 <code>read / bash / edit / write</code>。扩展工具和 MCP 由各自配置管理。
 				</StateBlock>
 
 				<div className="settings-actions">
@@ -271,77 +301,121 @@ export function ToolSettingsPanel({
 				<small>保存后空闲 Agent 会自动重连；运行中的 Agent 停止或手动重连后生效。</small>
 			</section>
 
-			<section className="settings-card tool-discovery-card">
+			<section className="settings-card tool-runtime-card">
 				<div className="settings-card-heading">
 					<div>
-						<h2>工具发现与曝光</h2>
-						<p>
-							Pi 的 <code>tool_search</code> 会自动发现 deferred / codemode 工具。曝光值属于 MCP
-							服务或扩展工具定义， 不是内置工具的全局开关。
-						</p>
+						<h2>运行状态</h2>
+						<p>读取当前 Agent 实际加载的工具，以及当前项目的 MCP 服务。</p>
 					</div>
 					<div className="skill-settings-actions">
-						<div className="settings-status">只读汇总</div>
-						<button className="secondary-button" type="button" onClick={onOpenMcp}>
-							在 MCP 中配置
+						<span className="settings-status">
+							{toolInventory
+								? `${activeToolCount} / ${runtimeToolCount} 已激活`
+								: toolInventoryLoading
+									? "读取中"
+									: "等待 Agent"}
+						</span>
+						<button
+							className="work-panel-icon-button"
+							type="button"
+							aria-label="刷新 Agent 工具清单"
+							title="刷新 Agent 工具清单"
+							disabled={toolInventoryLoading || !activeAgent}
+							onClick={() => void loadToolInventory()}
+						>
+							<RefreshCw size={14} strokeWidth={2} />
 						</button>
 					</div>
 				</div>
 
-				<div className="tool-exposure-list">
-					{EXPOSURE_GUIDE.map((item) => (
-						<div className="tool-exposure-row" key={item.exposure}>
-							<code>{item.exposure}</code>
-							<div>
-								<strong>{item.label}</strong>
-								<small>{item.description}</small>
-							</div>
-						</div>
-					))}
+				<div className="tool-runtime-summary">
+					<div>
+						<span>Agent 工具</span>
+						<strong>{toolInventory ? `${activeToolCount} / ${runtimeToolCount}` : "—"}</strong>
+						<small>已激活 / 已加载</small>
+					</div>
+					<div>
+						<span>Codemode</span>
+						<strong>{runtimeToolStatus(toolInventory, "codemode")}</strong>
+						<small>当前 Session</small>
+					</div>
+					<div>
+						<span>MCP 服务</span>
+						<strong>{enabledMcpCount === null ? "—" : enabledMcpCount}</strong>
+						<small>{servers ? `共 ${servers.length} 个` : "读取中"}</small>
+					</div>
 				</div>
 
 				<div className="tool-catalog-section">
 					<div className="tool-catalog-heading">
 						<div>
-							<h3>Pi 内置扩展</h3>
-							<p>这些工具由启动参数显式加载，和用户安装的第三方扩展隔离。</p>
+							<h3>当前 Agent</h3>
+							<p>来源、曝光方式和激活状态均来自 Pi runtime。</p>
 						</div>
-						<span className="settings-status">3 个</span>
 					</div>
-					<div className="tool-catalog-list">
-						{PI_EXTENSION_TOOLS.map((tool) => (
-							<div className="tool-catalog-row" key={tool.name}>
-								<div className="tool-catalog-icon">
-									<AppIcon
-										name={tool.name === "mcp" ? "plug" : tool.name === "codemode" ? "braces" : "search"}
-									/>
-								</div>
-								<div className="tool-catalog-copy">
-									<strong>{tool.name}</strong>
-									<small>{tool.description}</small>
-								</div>
-								<span className="tool-settings-badge">{tool.status}</span>
+					{toolInventoryLoading && toolInventory === null ? (
+						<StateBlock tone="loading" title="正在读取 Agent 工具清单" compact />
+					) : toolInventory ? (
+						<details className="tool-runtime-details">
+							<summary>
+								<span>查看全部 {toolInventory.tools.length} 个工具</span>
+								<small>{toolInventory.activeToolNames.length} 个当前激活</small>
+							</summary>
+							<div className="tool-catalog-list">
+								{toolInventory.tools.map((tool) => (
+									<div className={`tool-catalog-row${tool.active ? "" : " is-disabled"}`} key={tool.name}>
+										<div className="tool-catalog-icon">
+											<AppIcon
+												name={tool.name === "mcp" ? "plug" : tool.name === "codemode" ? "braces" : "search"}
+											/>
+										</div>
+										<div className="tool-catalog-copy">
+											<strong>{tool.name}</strong>
+											<small title={tool.path || tool.description}>
+												{tool.source} · {tool.exposure}
+												{tool.scope !== "unknown" ? ` · ${tool.scope}` : ""}
+											</small>
+										</div>
+										<span className={`tool-settings-badge${tool.active ? " is-enabled" : ""}`}>
+											{tool.active ? "已启用" : tool.exposure}
+										</span>
+									</div>
+								))}
 							</div>
-						))}
-					</div>
+							{toolInventory.errors.length > 0 ? (
+								<StateBlock tone="warning" title="工具清单诊断" compact>
+									{toolInventory.errors.join("；")}
+								</StateBlock>
+							) : null}
+						</details>
+					) : (
+						<StateBlock tone="neutral" title="尚未读取到运行时工具" compact>
+							打开一个 Agent Session 后可查看 Pi 实际加载结果。
+						</StateBlock>
+					)}
 				</div>
 
 				<div className="tool-catalog-section">
 					<div className="tool-catalog-heading">
 						<div>
 							<h3>MCP 服务</h3>
-							<p>显示当前项目的有效开关、服务级 exposure 和工具级覆盖；运行状态在 MCP 服务页查看。</p>
+							<p>当前项目的有效开关与工具曝光。</p>
 						</div>
-						<button
-							className="work-panel-icon-button"
-							type="button"
-							aria-label="刷新 MCP 配置"
-							title="刷新 MCP 配置"
-							disabled={serversLoading}
-							onClick={() => void loadMcpServers()}
-						>
-							<RefreshCw size={14} strokeWidth={2} />
-						</button>
+						<div className="skill-settings-actions">
+							<button
+								className="work-panel-icon-button"
+								type="button"
+								aria-label="刷新 MCP 配置"
+								title="刷新 MCP 配置"
+								disabled={serversLoading}
+								onClick={() => void loadMcpServers()}
+							>
+								<RefreshCw size={14} strokeWidth={2} />
+							</button>
+							<button className="secondary-button" type="button" onClick={onOpenMcp}>
+								打开 MCP 设置
+							</button>
+						</div>
 					</div>
 
 					{serversLoading && servers === null ? (
@@ -387,7 +461,7 @@ export function ToolSettingsPanel({
 							compact
 							actions={
 								<button className="secondary-button" type="button" onClick={onOpenMcp}>
-									打开 MCP 设置
+									配置 MCP 服务
 								</button>
 							}
 						>

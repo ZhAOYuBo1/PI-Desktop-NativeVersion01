@@ -226,7 +226,7 @@
       { "name": "The Color-Is-Information Rule", "body": "彩色只允许出现在状态、分类和当前选中上。任何纯装饰性的彩色都必须删除。判断方法：把这块颜色换成灰色，如果信息没有丢失，那它就不该是彩色的。", "section": "colors" },
       { "name": "The Blue-Is-Action Rule", "body": "蓝色只出现在可交互或当前选中的地方：主按钮、选中行、聚焦环、活动状态。它不做纯装饰填色，也不出现在静态内容上。", "section": "colors" },
       { "name": "The Ten Percent Rule", "body": "强调色在一屏内的覆盖面积不超过 10%。它的稀有性是它有效的原因。", "section": "colors" },
-      { "name": "The Two-Layer Font Rule", "body": "UI 固定使用 Monaspace Argon -> Maple Mono NF CN。前者有字形时优先走前者，中文和前者没有的象形字符由后者接住。不要再引入第三种 UI 字体。", "section": "typography" },
+      { "name": "The Formal UI Font Rule", "body": "UI 固定使用 OPPO Sans 4.0 -> Segoe UI Variable -> PingFang SC / Microsoft YaHei UI。OPPO Sans 是比例字体，数字启用 tabular numerals；IBM Plex Mono 只用于代码、路径、命令和数值。", "section": "typography" },
       { "name": "The Fixed Scale Rule", "body": "产品界面不使用 clamp() 流体字号。字号是固定的梯级，由全局 --font-scale 统一缩放。", "section": "typography" },
       { "name": "The Mono-Is-Code Rule", "body": "等宽字体只用于代码、路径、命令、数值。按钮文案、标签、标题一律用 sans。", "section": "typography" },
       { "name": "The Tonal-First Rule", "body": "先用底色分层，再考虑阴影。如果一个区块能用更深的底色表达从属关系，就不许给它加投影。", "section": "elevation" },

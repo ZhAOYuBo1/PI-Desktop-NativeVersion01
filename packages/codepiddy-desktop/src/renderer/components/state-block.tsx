@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { AppIcon, type AppIconName } from "./app-icon.tsx";
+import { PiFlipLoader } from "./pi-flip-loader.tsx";
 
 export type StateBlockTone = "neutral" | "success" | "warning" | "error" | "loading";
 
@@ -35,7 +36,11 @@ export function StateBlock({
 			aria-live={tone === "loading" ? "polite" : undefined}
 		>
 			<span className={`state-block-mark state-mark state-mark-${tone}`} aria-hidden="true">
-				<AppIcon name={icon ?? DEFAULT_ICONS[tone]} size={compact ? 14 : 17} />
+				{tone === "loading" && !icon ? (
+					<PiFlipLoader className={compact ? "is-compact" : ""} />
+				) : (
+					<AppIcon name={icon ?? DEFAULT_ICONS[tone]} size={compact ? 14 : 17} />
+				)}
 			</span>
 			<div className="state-block-copy">
 				{title ? <strong>{title}</strong> : null}

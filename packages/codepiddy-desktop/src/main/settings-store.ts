@@ -37,6 +37,7 @@ import type {
 	SettingsStatus,
 	ToolSettings,
 } from "@codepiddy/shared";
+import { isPiToolName } from "@codepiddy/shared";
 import { safeStorage } from "electron";
 
 interface StoredSecrets {
@@ -77,10 +78,6 @@ const PI_BUILTIN_TOOL_NAMES = [
 	"ls",
 ] as const satisfies readonly PiBuiltinToolName[];
 const PI_DEFAULT_TOOL_NAMES = ["read", "bash", "edit", "write"] as const satisfies readonly PiBuiltinToolName[];
-
-function isPiBuiltinToolName(value: unknown): value is PiBuiltinToolName {
-	return typeof value === "string" && (PI_BUILTIN_TOOL_NAMES as readonly string[]).includes(value);
-}
 
 function isCacheWarmingMode(value: unknown): value is CacheWarmingMode {
 	return value === "off" || value === "streaming" || value === "idle";
@@ -148,19 +145,15 @@ function normalizeToolSettings(value: unknown): ToolSettings {
 	const record = isRecord(value) ? value : {};
 	if (!Array.isArray(record.defaultTools)) return { defaultTools: null, advancedDefaultTools: null };
 	const raw = record.defaultTools.filter((entry): entry is string => typeof entry === "string");
-	const managed =
-		raw.length === 0 ||
-		raw.every((entry) => {
-			const normalized = entry.trim();
-			return normalized === entry && isPiBuiltinToolName(normalized);
-		});
+	const plain = raw.every((entry) => !entry.startsWith("+") && !entry.startsWith("-"));
+	if (plain) return { defaultTools: [...new Set(raw)], advancedDefaultTools: null };
 	return {
-		defaultTools: managed ? [...new Set(raw.filter(isPiBuiltinToolName))] : resolveEffectiveBuiltinTools(raw),
-		advancedDefaultTools: managed ? null : [...raw],
+		defaultTools: resolveEffectiveTools(raw),
+		advancedDefaultTools: [...raw],
 	};
 }
 
-function resolveEffectiveBuiltinTools(value: readonly string[] | null): PiBuiltinToolName[] {
+function resolveEffectiveTools(value: readonly string[] | null): string[] {
 	if (value === null) return [...PI_DEFAULT_TOOL_NAMES];
 	const plain = value.filter((entry) => !entry.startsWith("+") && !entry.startsWith("-"));
 	const enabled = new Set<string>(value.length === 0 ? [] : plain.length > 0 ? plain : PI_DEFAULT_TOOL_NAMES);
@@ -170,7 +163,16 @@ function resolveEffectiveBuiltinTools(value: readonly string[] | null): PiBuilti
 		if (entry.startsWith("+")) enabled.add(name);
 		else enabled.delete(name);
 	}
-	return PI_BUILTIN_TOOL_NAMES.filter((tool) => enabled.has(tool));
+	return [...enabled];
+}
+
+function toolModifiersForSelection(selected: readonly string[]): string[] {
+	const selectedSet = new Set(selected);
+	const base = new Set<string>(PI_DEFAULT_TOOL_NAMES);
+	return [
+		...PI_DEFAULT_TOOL_NAMES.filter((name) => !selectedSet.has(name)).map((name) => `-${name}`),
+		...selected.filter((name) => !base.has(name)).map((name) => `+${name}`),
+	];
 }
 
 function normalizeInstallTelemetryEnvironmentOverride(value: string | undefined): InstallTelemetryEnvironmentOverride {
@@ -1046,6 +1048,23 @@ export class AppSettingsStore {
 		await this.writeJsonRecord(this.piSettingsPath, settings);
 	}
 
+	async ensureCodemodeToolEnabled(): Promise<void> {
+		const settings = await this.readJsonRecord(this.piSettingsPath);
+		const current = settings.defaultTools;
+		let next: string[];
+		if (!Array.isArray(current)) {
+			next = ["+codemode"];
+		} else {
+			const entries = current.filter((entry): entry is string => typeof entry === "string");
+			if (entries.some((entry) => entry === "-codemode")) return;
+			const modifiers = entries.some((entry) => entry.startsWith("+") || entry.startsWith("-"));
+			next = modifiers
+				? [...entries, ...(entries.includes("+codemode") ? [] : ["+codemode"])]
+				: [...entries, ...(entries.includes("codemode") ? [] : ["codemode"])];
+		}
+		await this.writeJsonRecord(this.piSettingsPath, { ...settings, defaultTools: [...new Set(next)] });
+	}
+
 	/**
 	 * 读写 Pi 原生 settings.json 的 defaultTools。
 	 *
@@ -1086,8 +1105,10 @@ export class AppSettingsStore {
 		} else {
 			if (!Array.isArray(input.defaultTools)) throw new Error("内置工具列表无效");
 			const defaultTools = [...new Set(input.defaultTools)];
-			if (!defaultTools.every(isPiBuiltinToolName)) throw new Error("内置工具列表包含无效工具名");
-			settings.defaultTools = defaultTools;
+			if (!defaultTools.every(isPiToolName)) throw new Error("工具列表包含无效工具名");
+			settings.defaultTools = defaultTools.includes("codemode")
+				? defaultTools
+				: [...toolModifiersForSelection(defaultTools), "-codemode"];
 		}
 		await this.writeJsonRecord(this.piSettingsPath, settings);
 	}
@@ -1106,7 +1127,7 @@ export class AppSettingsStore {
 		const rawDefaultTools = Array.isArray(settings.defaultTools)
 			? settings.defaultTools.filter((entry): entry is string => typeof entry === "string")
 			: null;
-		const enabled = new Set(resolveEffectiveBuiltinTools(rawDefaultTools));
+		const enabled = new Set(resolveEffectiveTools(rawDefaultTools));
 		return PI_BUILTIN_TOOL_NAMES.filter((tool) => !enabled.has(tool));
 	}
 

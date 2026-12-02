@@ -94,10 +94,15 @@ export function NativeSkillSettings({ projectRoot }: { projectRoot: string | nul
 						<div className="skill-native-row" key={skill.id}>
 							<Sparkles size={14} strokeWidth={2} aria-hidden="true" />
 							<span className="skill-native-copy">
-								<strong>{skill.name}</strong>
-								<small>{skill.description || skill.filePath}</small>
+								<strong title={skill.name}>{skill.name}</strong>
+								<small title={skill.description || "无描述"}>{skill.description || "无描述"}</small>
+								<code className="skill-native-path" title={skill.filePath}>
+									{skill.filePath}
+								</code>
 							</span>
-							<span className="skill-native-source">{skill.sourceLabel}</span>
+							<span className="skill-native-source" title={skill.sourceLabel}>
+								{skill.sourceLabel}
+							</span>
 						</div>
 					))}
 				</div>

@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { copyFile, mkdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -30,7 +30,7 @@ if (!packageDir || !agentDir || !projectRoot || !action) {
 
 const packageRoot = path.isAbsolute(packageDir) ? packageDir : path.resolve(process.cwd(), packageDir);
 const require = createRequire(import.meta.url);
-const { SessionManager } = require(path.join(packageRoot, "dist", "bundle", "index.js"));
+const { CURRENT_SESSION_VERSION, SessionManager } = require(path.join(packageRoot, "dist", "bundle", "index.js"));
 
 function output(value) {
   process.stdout.write(JSON.stringify(value) + "\n");
@@ -38,6 +38,15 @@ function output(value) {
 
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
+}
+
+function pathKey(value) {
+  const resolved = path.resolve(value);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function isMissingPathError(error) {
+  return typeof error === "object" && error !== null && error.code === "ENOENT";
 }
 
 function summary(info) {
@@ -91,9 +100,33 @@ async function main() {
   if (action === "create") {
     const manager = SessionManager.create(projectRoot);
     const filePath = manager.getSessionFile();
-    const infos = await SessionManager.list(projectRoot);
-    const info = infos.find((entry) => entry.path === filePath) ?? infos[0] ?? null;
-    output({ type: "created", session: info ? summary(info) : null });
+    if (!filePath) throw new Error("Pi SessionManager did not return a session file");
+    const createdAt = new Date().toISOString();
+    await writeFile(
+      filePath,
+      JSON.stringify({
+        type: "session",
+        version: CURRENT_SESSION_VERSION,
+        id: manager.getSessionId(),
+        timestamp: createdAt,
+        cwd: manager.getCwd(),
+      }) + "\n",
+      { flag: "wx" },
+    );
+    const fileInfo = await stat(filePath);
+    output({
+      type: "created",
+      session: {
+        sessionId: manager.getSessionId(),
+        name: null,
+        path: filePath,
+        cwd: manager.getCwd(),
+        preview: "",
+        messageCount: 0,
+        createdAt,
+        updatedAt: new Date(fileInfo.mtimeMs).toISOString(),
+      },
+    });
     return;
   }
   if (action === "rename") {
@@ -107,8 +140,20 @@ async function main() {
     if (!sessionPath) throw new Error("delete requires --session-path");
     const resolvedSessionPath = path.resolve(sessionPath);
     const infos = await SessionManager.list(projectRoot);
-    if (!infos.some((info) => path.resolve(info.path) === resolvedSessionPath)) throw new Error("Session path is not a Pi session for this project");
+    const target = infos.find((info) => pathKey(info.path) === pathKey(resolvedSessionPath));
+    if (!target) throw new Error("Session path is not a Pi session for this project");
     await rm(resolvedSessionPath, { force: false });
+    for (const sourceDirectory of argumentsFor("--source-dir")) {
+      try {
+        const duplicates = await SessionManager.list(projectRoot, sourceDirectory);
+        for (const duplicate of duplicates) {
+          if (duplicate.id !== target.id || pathKey(duplicate.path) === pathKey(resolvedSessionPath)) continue;
+          await rm(duplicate.path, { force: false });
+        }
+      } catch (error) {
+        if (!isMissingPathError(error)) throw error;
+      }
+    }
     output({ type: "deleted", sessions: await listSessions() });
     return;
   }

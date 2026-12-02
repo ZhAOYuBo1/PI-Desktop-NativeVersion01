@@ -206,7 +206,13 @@ export interface PiSessionSummary {
 	messageCount: number;
 	createdAt: string;
 	updatedAt: string;
+	/** Runtime activity for this session when it is loaded in an Agent process. */
+	activity?: PiSessionActivity;
+	/** Persisted active session for this project. */
+	selected?: boolean;
 }
+
+export type PiSessionActivity = "idle" | "running" | "waiting" | "failed";
 
 export interface ListPiSessionsInput {
 	projectRoot: string;
@@ -228,7 +234,6 @@ export interface DeletePiSessionInput {
 }
 
 export interface SwitchPiSessionInput {
-	agent: AgentInstanceLocator;
 	projectRoot: string;
 	sessionPath: string;
 }
@@ -257,7 +262,10 @@ export interface PiResourceSnapshot {
 	updatedAt: string;
 	skills: AgentSkillSummary[];
 	models: AgentModelOption[];
+	/** Exact provider/model IDs resolved from Pi's enabledModels patterns. */
 	enabledModelIds: string[] | null;
+	/** Raw Pi enabledModels patterns. Null means no model scope restriction. */
+	enabledModelPatterns?: string[] | null;
 	catalog: SpecialModelCatalogSnapshot;
 	errors: string[];
 }
@@ -337,9 +345,13 @@ export function isPiBuiltinToolName(value: unknown): value is PiBuiltinToolName 
 	return typeof value === "string" && (PI_BUILTIN_TOOL_NAMES as readonly string[]).includes(value);
 }
 
+export function isPiToolName(value: unknown): value is string {
+	return typeof value === "string" && value.length <= 200 && /^[A-Za-z0-9_.:-]+$/.test(value);
+}
+
 export interface ToolSettings {
 	/** null 表示使用 Pi 的标准内置工具集合。 */
-	defaultTools: PiBuiltinToolName[] | null;
+	defaultTools: string[] | null;
 	/**
 	 * Pi 1.1.0 起 defaultTools 还支持 +name / -name 增量和扩展工具名。
 	 * 非 null 时表示 settings.json 使用高级格式，CodePIddy 原样保留。
@@ -469,6 +481,9 @@ export interface AgentClientEvent {
 	projectId: string;
 	workItemId: string;
 	role: AgentRole;
+	/** Set when the event came from a concrete Pi session process. */
+	piSessionId?: string;
+	piSessionPath?: string;
 	event: Record<string, unknown>;
 }
 
@@ -566,6 +581,7 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	getAgentModelScope(input: AgentInstanceLocator): Promise<AgentModelScope>;
 	refreshAgentModelScope(input: AgentInstanceLocator): Promise<AgentModelRefreshResult>;
 	getAgentModelCatalog(input: AgentInstanceLocator): Promise<SpecialModelCatalogSnapshot | null>;
+	getAgentToolInventory(input: AgentInstanceLocator): Promise<AgentToolInventorySnapshot | null>;
 	getAgentCommands(input: AgentInstanceLocator): Promise<AgentCommandOption[]>;
 	setAgentModel(input: SetAgentModelInput): Promise<AgentModelSelection>;
 	setAgentModelScope(input: SetAgentModelScopeInput): Promise<AgentModelScope>;
@@ -579,6 +595,7 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	listWorkspaceDir(projectRoot: string, relativeDir: string): Promise<WorkspaceDirEntry[]>;
 	readWorkspaceFile(projectRoot: string, relativePath: string): Promise<WorkspaceFileContent>;
 	statWorkspaceFile(projectRoot: string, relativePath: string): Promise<WorkspaceFileMetadata>;
+	workspaceFileExists(projectRoot: string, relativePath: string): Promise<boolean>;
 	writeWorkspaceFile(input: WorkspaceWriteFileInput): Promise<WorkspaceFileMetadata>;
 	createWorkspaceEntry(input: WorkspaceCreateEntryInput): Promise<WorkspaceMutationResult>;
 	renameWorkspaceEntry(input: WorkspaceRenameEntryInput): Promise<WorkspaceMutationResult>;
@@ -1292,7 +1309,9 @@ export interface AgentModelSelection {
 	thinkingLevel: string;
 	availableThinkingLevels: string[];
 	availableModels: AgentModelOption[];
+	/** Exact provider/model IDs resolved from Pi patterns. */
 	enabledModelIds: string[] | null;
+	enabledModelPatterns?: string[] | null;
 }
 
 export interface AgentModelScope {
@@ -1326,6 +1345,28 @@ export interface SpecialModelCatalogSnapshot {
 	version: 1;
 	updatedAt: string;
 	models: SpecialModelCatalogEntry[];
+	errors: string[];
+}
+
+export const AGENT_TOOL_EXPOSURES = ["direct", "model-only", "codemode", "deferred", "hidden"] as const;
+export type AgentToolExposure = (typeof AGENT_TOOL_EXPOSURES)[number];
+
+export interface AgentToolInventoryEntry {
+	name: string;
+	description: string;
+	exposure: AgentToolExposure;
+	active: boolean;
+	source: string;
+	scope: string;
+	origin: string;
+	path: string;
+}
+
+export interface AgentToolInventorySnapshot {
+	version: 1;
+	updatedAt: string;
+	activeToolNames: string[];
+	tools: AgentToolInventoryEntry[];
 	errors: string[];
 }
 

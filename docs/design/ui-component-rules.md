@@ -26,9 +26,34 @@
 4. **所有弹层只走 `ModalShell`**
    - 文件：`packages/codepiddy-desktop/src/renderer/components/modal-shell.tsx`
    - 统一遮罩、顶部右侧关闭按钮、底部 actions、关闭禁用状态和点击遮罩规则。
+   - Esc 关闭当前最上层弹层；异步提交或 `closeDisabled` 时不得关闭。
+   - 打开时自动聚焦第一个输入框或操作按钮，Tab / Shift+Tab 必须留在弹层内，关闭后焦点回到触发元素。
    - `backdropDismiss=false`：权限请求等不允许点遮罩关闭的弹层。
    - `closeDisabled=true`：异步提交中禁止关闭。
    - 关闭按钮统一使用 `ModalCloseButton` / `AppIcon name="close"`，不要手写 `×` 字符。
+   - 单行输入弹层必须支持 Enter 提交；多行编辑器保留 Enter 换行，只对明确的提交快捷键响应。
+
+5. **菜单和 Popover 必须具备桌面端关闭与键盘行为**
+   - 适用于 Agent 更多菜单、工作区右键菜单、`SelectMenu`、模型选择器和思考强度 Popover。
+   - 点击浮层外部必须关闭；Esc 必须关闭并把焦点还给触发按钮。
+   - 菜单项使用 `role="menuitem"`，打开后聚焦第一项，上下方向键循环移动。
+   - 选择器打开后支持方向键、Enter 和 Esc；不要只支持鼠标。
+
+6. **设置分区切换只动画右侧内容**
+   - 设置左侧导航在切换分类时不得卸载、缩放或位移。
+   - 只对 `.settings-content` 中当前可见的分区做 160ms 透明度与 2px 位移淡入；不要重挂载整个设置页。
+   - `prefers-reduced-motion: reduce` 下关闭分区动画和导航颜色过渡。
+   - 切换分类时先把右侧滚动位置归零，再显示目标分区，避免长短页面切换时跳动。
+
+7. **启动过渡和就绪页使用静态 π 标识**
+   - 文件：`components/startup-splash.tsx`、`components/pi-ready-screen.tsx`、`components/pi-mark.tsx`
+   - 软件启动和项目已打开但未选 Session 时都使用该页，不自动恢复上次 Agent Session。
+   - 启动过渡是纯色背景上的单块 π 标识，最短展示 760ms 后淡出。
+   - 就绪页 π 标识必须使用 `PiMark` 的单块填充，不能复用加载器的分条色带。
+   - 标识悬停允许 2px 内抬升和小角度倾斜，点击可重播一次进入动效。
+   - 点击同时触发一圈淡环和 14 个局部粒子；粒子以墨色 / 弱墨色为主，只保留少量强调蓝，整个 burst 约 500ms 后完全消失。
+   - 标题和操作可以做 4px 以内的错峰淡入；不得增加持续旋转、呼吸光晕或粒子背景。
+   - `prefers-reduced-motion: reduce` 下直接显示完整标识和操作。
 
 ## 组件边界
 
@@ -53,6 +78,7 @@ rg -n 'type="checkbox"' packages/codepiddy-desktop/src/renderer -g '*.tsx'
 rg -n 'className="modal-backdrop"|className="modal ' packages/codepiddy-desktop/src/renderer -g '*.tsx'
 rg -n 'className="toast"|error-banner' packages/codepiddy-desktop/src/renderer -g '*.tsx'
 rg -n 'showSettingsToast|StateBlock|ModalShell|SettingsCheckbox' packages/codepiddy-desktop/src/renderer -g '*.tsx'
+rg -n 'pointerdown|mousedown|Escape|ArrowDown|ArrowUp' packages/codepiddy-desktop/src/renderer -g '*.tsx'
 ```
 
 预期结果：
@@ -72,4 +98,4 @@ npm run typecheck --workspace=@codepiddy/desktop
 npm run build:codepiddy
 ```
 
-涉及组件交互时，至少用 demo `?demo=1` 检查默认态、选中态、禁用态、错误态和弹层关闭。
+涉及组件交互时，至少用 demo `?demo=1` 检查默认态、选中态、禁用态、错误态，以及 Enter、Esc、点击外部关闭和焦点恢复。

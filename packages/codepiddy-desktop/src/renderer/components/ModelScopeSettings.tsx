@@ -67,6 +67,10 @@ export function ModelScopeSettings({
 		return draft.length !== enabledModelIds.length || draft.some((id, index) => id !== enabledModelIds[index]);
 	}, [draft, enabledModelIds]);
 	const normalizedSearch = search.trim().toLowerCase();
+	const enabledOrder = useMemo(
+		() => (draft === null ? new Map<string, number>() : new Map(enabledIds.map((id, index) => [id, index] as const))),
+		[draft, enabledIds],
+	);
 	const visibleModels = useMemo(
 		() =>
 			models.filter((model) =>
@@ -74,7 +78,24 @@ export function ModelScopeSettings({
 			),
 		[models, normalizedSearch],
 	);
-	const visibleProviders = useMemo(() => [...new Set(visibleModels.map((model) => model.provider))], [visibleModels]);
+	const providerEnabledCounts = useMemo(() => {
+		const counts = new Map<string, number>();
+		if (draft === null) return counts;
+		for (const model of visibleModels) {
+			if (!enabledSet.has(modelId(model))) continue;
+			counts.set(model.provider, (counts.get(model.provider) ?? 0) + 1);
+		}
+		return counts;
+	}, [draft, enabledSet, visibleModels]);
+	const visibleProviders = useMemo(
+		() =>
+			[...new Set(visibleModels.map((model) => model.provider))].sort((left, right) => {
+				const leftEnabled = providerEnabledCounts.get(left) ?? 0;
+				const rightEnabled = providerEnabledCounts.get(right) ?? 0;
+				return rightEnabled - leftEnabled || left.localeCompare(right);
+			}),
+		[providerEnabledCounts, visibleModels],
+	);
 
 	function materializedSelection(): string[] {
 		return draft === null ? [...allIds] : [...draft];
@@ -169,7 +190,16 @@ export function ModelScopeSettings({
 			</div>
 			<div className="model-scope-list">
 				{visibleProviders.map((provider) => {
-					const providerModels = visibleModels.filter((model) => model.provider === provider);
+					const providerModels = visibleModels
+						.filter((model) => model.provider === provider)
+						.sort((left, right) => {
+							const leftIndex = enabledOrder.get(modelId(left));
+							const rightIndex = enabledOrder.get(modelId(right));
+							if (leftIndex === undefined && rightIndex === undefined) return 0;
+							if (leftIndex === undefined) return 1;
+							if (rightIndex === undefined) return -1;
+							return leftIndex - rightIndex;
+						});
 					const providerIds = providerModels.map(modelId);
 					const providerEnabled = providerIds.length > 0 && providerIds.every((id) => enabledSet.has(id));
 					return (

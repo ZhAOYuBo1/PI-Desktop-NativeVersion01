@@ -11,6 +11,7 @@ const ignoredDirectories = new Set([
 	"coverage",
 	".next",
 	".cache",
+	".codepiddy",
 	WORKSPACE_TRASH_DIR_NAME,
 ]);
 

@@ -64,7 +64,7 @@ describe("diagnostics", () => {
 		const locator: AgentInstanceLocator = {
 			agentInstanceId: "agent-1",
 			projectId: "project-1",
-			workItemId: "FEAT-001",
+			workItemId: "pi-session",
 			role: "coding",
 		};
 		const manager = new DiagnosticsManager({

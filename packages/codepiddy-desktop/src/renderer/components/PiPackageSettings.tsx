@@ -163,6 +163,7 @@ export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSet
 	}
 
 	async function installPackage(): Promise<void> {
+		if (busy === "install") return;
 		const source = installSource.trim();
 		if (!source) {
 			showSettingsToast("请输入 npm、Git 或本地路径来源", "error");
@@ -452,8 +453,14 @@ export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSet
 						<span>来源</span>
 						<div className="pi-package-source-field">
 							<input
+								autoComplete="off"
 								value={installSource}
 								onChange={(event) => setInstallSource(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+									event.preventDefault();
+									void installPackage();
+								}}
 								placeholder="npm:@scope/package、git:github.com/user/repo 或本地路径"
 							/>
 							<button
@@ -493,8 +500,8 @@ export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSet
 						/>
 					</div>
 					<StateBlock tone="warning" title="第三方包风险" compact>
-						extension 当前不会进入 CodePIddy Agent；skills、prompts 和 themes 仍可能被 Pi
-						资源解析。安装前请确认来源可信。
+						extension 会按 Pi 原生配置在 Agent 启动时执行；skills、prompts 和 themes 也会参与资源加载。
+						安装前请确认来源可信。
 					</StateBlock>
 				</ModalShell>
 			) : null}
