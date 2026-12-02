@@ -4,7 +4,7 @@
 
 ## 如何续接（压缩后先读这里）
 
-1. 读 [PRODUCT.md](../../PRODUCT.md)（定位、边界、反参考）→ [DESIGN.md](../../DESIGN.md)（配色、字体、层次、组件规则）→ [ui-component-rules.md](./ui-component-rules.md)（统一组件规则）→ [reference-pi-desktop.md](./reference-pi-desktop.md)（主参考项目拆解）→ [reference-dsh-effort-dial.md](./reference-dsh-effort-dial.md)（思考强度波场拆解）→ [reference-dsh-workbench.md](./reference-dsh-workbench.md)（工作区文件管理参考拆解）→ [pi-1.0.1-feature-audit.md](./pi-1.0.1-feature-audit.md)（Pi 1.0.1 功能审计和后续清单）。
+1. 读 [PRODUCT.md](../../PRODUCT.md)（定位、边界、反参考）→ [DESIGN.md](../../DESIGN.md)（配色、字体、层次、组件规则）→ [ui-component-rules.md](./ui-component-rules.md)（统一组件规则）→ [reference-pi-desktop.md](./reference-pi-desktop.md)（主参考项目拆解）→ [reference-dsh-effort-dial.md](./reference-dsh-effort-dial.md)（思考强度波场拆解）→ [reference-dsh-workbench.md](./reference-dsh-workbench.md)（工作区文件管理参考拆解）→ [pi-1.7.0-client-audit.md](./pi-1.7.0-client-audit.md)（当前 Pi 1.7 客户端适配清单）→ [pi-1.0.1-feature-audit.md](./pi-1.0.1-feature-audit.md)（历史审计）。
 2. 翻到本文件底部「进度日志」，读最后一条，确认上一批做到哪、验证到什么程度。
 3. 恢复环境：
    - 依赖已装过，需要时 `npm install --ignore-scripts`
@@ -64,7 +64,45 @@ UI 改完 build 通过后自动重启客户端，不用询问用户。
 真实客户端：先 build，再 Start-Process node_modules\electron\dist\electron.exe -ArgumentList "." -WorkingDirectory packages\codepiddy-desktop。
 ```
 
-### 最新恢复提示词（压缩后直接发这一段）
+### 最新恢复提示词（Pi 1.7.0，压缩后直接发这一段）
+
+```text
+继续 CodePIddy 客户端开发。先读 docs/design/redesign-plan.md（尤其「如何续接」「当前状态」
+「客户端边界重对齐」「进度日志」最后三条和「待办清单」），再读 PRODUCT.md、DESIGN.md、
+docs/design/ui-component-rules.md、docs/design/pi-1.7.0-client-audit.md、
+docs/design/reference-dsh-workbench.md。
+
+当前 HEAD 以 git log -1 为准；写这份提示词时是 efcbb7023 / tag v0.2.0，origin/main 已同步。
+Pi runtime 1.7.0 升级和批次 79 已验收提交；当前 HEAD 以 git log -1 为准，先跑 git status 确认工作树。
+
+已完成：
+- 内置 packages/coding-agent-runtime 已从 1.1.0 升到 1.7.0。
+- npm run build:codepiddy-runtime、npm run check、desktop typecheck 已通过。
+- CLI --version 为 1.7.0；RPC + review / retry / cache-warming / model-catalog 扩展 smoke 已通过。
+- 1.7 与 1.1 的 RPC 命令集合没有增删。
+
+批次 79 已验收：
+1. 已删除 Telemetry 页面、shared 类型、IPC、settings-store 读写和单测。
+2. 已迁移到 notices.cacheMisses / cacheWarming / compactionCosts / reasoningDrops；旧
+   showCacheMissNotices 只在读取时兼容，保存会删除旧字段并保留 notices 未知字段。
+3. 四个 CodePIddy extensions 已改用 @codepiddy/pi-runtime-sdk 1.7 官方类型。
+4. check、desktop typecheck、build、定向测试、宽窄 demo 和真实 Electron 启动已通过。
+
+下一批从 docs/design/pi-1.7.0-client-audit.md 的批次 80 继续。
+
+不要恢复 deleted permission / Tavily 专用实现，不要恢复用户侧 runtime 更新入口，不要修改
+packages/coding-agent。Pi core 行为以 packages/coding-agent-runtime 和 1.7 npm 包为准。
+统一组件规则：SettingsToast / StateBlock / SettingsCheckbox / ModalShell / SelectMenu。
+
+仓库在 E:\mypi，依赖已装好。改完必须跑：
+  npm run check
+  npm run typecheck --workspace=@codepiddy/desktop
+  npm run build:codepiddy
+
+真实客户端：build 通过后自动重启 Electron，不用询问。
+```
+
+### 上一版恢复提示词（批次 78，已被上方 1.7 提示词替代）
 
 ```text
 继续 CodePIddy 客户端开发。先读 docs/design/redesign-plan.md（尤其「如何续接」「当前状态」
@@ -270,18 +308,20 @@ UI 改完 build 通过后自动重启 Electron，不用询问用户。
 - **不改 Pi core（`packages/coding-agent`）**。Pi 可以更新，所有增强必须走它提供的扩展点（`tool_call` / `tool_result` / `tool_execution_*` 等）。
 - 不引入 Tailwind 或第二套框架，沿用现有 Vite + React + 单个 `styles.css` 的组织方式，必要时拆成多个 CSS 分片。
 
-## 当前状态（2026-12-01 批次 78 待验收，内置 Pi 1.1.0）
+## 当前状态（2026-12-02 内置 Pi 1.7.0，批次 79 已验收）
 
 ### 主线顺序（2026-12-01 更新）
 
 1. 批次 72：特殊模型只读目录，已完成并提交 `317087bec`。
 2. 批次 75：Provider `!command` Key，已完成并提交 `29b6673c7`。命令型 Key 写入 Pi
    原生 `models.json`，由 Pi 的 configured shell 执行并读取 stdout；CodePIddy 不执行命令。
-3. 内置 Pi runtime 已更新到 `1.1.0`，packaged runtime、smoke test、README 和客户端适配已提交并推送。
+3. 内置 Pi runtime 已更新到 `1.7.0`。packaged runtime、CLI、RPC 和四个客户端扩展 smoke 已通过；
+   客户端语义适配按 [pi-1.7.0-client-audit.md](./pi-1.7.0-client-audit.md) 分批完成。
 4. 批次 77 已完成：浅色原生标题栏、工作区路径边界、项目根 reveal、输入框 URL 即时识别、
    Mermaid / LaTeX 渲染、Pi Session 原生路径和客户端边界重对齐均已提交。
 5. 批次 78 已实现页面切换淡入、π 翻牌加载、OPPO Sans 4.0 和完整 Skill 资源发现，等待视觉验收。
-6. 验收后恢复阶段 5 回归与收尾。
+6. 批次 79 已验收：删除 Telemetry、迁移 notices、对齐扩展类型；下一批进入 Session / 分享 / 模型诊断。
+7. 阶段 5 回归与收尾放到批次 83，不再提前宣称完成。
 
 T15 长会话窗口化 + minimap 继续搁置，不算主线。阶段 5 不得提前回填到 runtime 更新之前。
 
@@ -1879,6 +1919,24 @@ T15 长会话窗口化 + minimap 继续搁置，不算主线。阶段 5 不得�
 - 项目行左侧箭头现在实际控制 Pi Sessions 抽屉的展开 / 收起，并持久化在 `ProjectUiState.expandedKeys` 中。
 - 动效参照 MotionLab「极简风」的 fade-in / reveal 原则，只保留一个品牌时刻，不引入粒子、持续旋转或背景特效。
 
+### 2026-12-02 Pi runtime 1.7.0 升级与客户端适配审计
+
+- 使用 `npm run update:pi-runtime -- 1.7.0` 替换内置 runtime；`build:codepiddy-runtime` 成功。
+- `node packages/coding-agent-runtime/dist/bundle/cli.js --version` 为 `1.7.0`；RPC 与 review / retry / cache-warming / model-catalog 扩展 smoke 通过。
+- `npm run check` 和 desktop typecheck 通过；runtime 提交 `a2cc80a8b`。
+- 完成 1.1.0 -> 1.7.0 发布说明、settings schema、models schema、RPC、SDK 和 Codemode / Package 文档审计。
+- 新增 [pi-1.7.0-client-audit.md](./pi-1.7.0-client-audit.md)，拆出批次 79-83：P0 Telemetry / notices / 扩展类型，P1 Session / 分享 / 模型诊断 / Codemode 媒体，P2 Package / catalog / tool 细节。
+- Pi 1.7 已删除安装遥测；客户端现有 Telemetry 页面是 no-op，不能继续当作有效功能。
+- `showCacheMissNotices` 已由 `notices.cacheMisses / cacheWarming / compactionCosts / reasoningDrops` 取代。
+
+### 2026-12-02 批次 79：Pi 1.7 P0 兼容收口（已验收）
+
+- 删除 Telemetry 设置导航、页面、shared 类型、preload / IPC、settings-store 读写和旧单测。
+- `cacheWarming` 只保留模式；新增 Pi 原生 `notices` 四项，设置页提供四个 `SettingsCheckbox`。
+- 读取兼容旧 `showCacheMissNotices`，显式 `notices` 键优先；保存写入四项、保留未知 notices 键并删除旧字段。
+- 四个 CodePIddy extensions 改用 `@codepiddy/pi-runtime-sdk` 1.7 类型；运行包不包含该类型依赖。
+- 验证通过：notices 6 项、review 3 项、retry 3 项、cache-warming 1 项、model-catalog 3 项；`npm run check`、desktop typecheck、`build:codepiddy`、runtime extension RPC smoke、1600 / 900 demo 截图和真实 Electron 启动均通过。代码提交 `f9ade1426`。
+
 ## 待办清单（按优先级，下一批从这里挑）
 
 1. [x] **会话树弹窗**：批次 18 已验收，随 `4473a98` 提交。
@@ -1940,11 +1998,21 @@ T15 长会话窗口化 + minimap 继续搁置，不算主线。阶段 5 不得�
 
 56. [x] **客户端边界重对齐（已提交）**：客户端收敛为 Pi 官方能力的桌面外壳；停止自创编排 / 技能体系；移除用户自行更新内置 Pi runtime 的入口，runtime 由开发者适配并验证。Pi Session 已统一回到原生目录，旧会话按 ID 去重迁移。
 
-57. [ ] **批次 78：页面淡入、π 翻牌加载、OPPO Sans 与完整 Skill 目录（待验收）**：统一 PageFade 和 PiFlipLoader；OPPO Sans 4.0 用于 UI（比例字体 + tabular numerals），IBM Plex Mono 只用于代码；Skill 页合并 Pi Package Manager 解析出的全部启用 resources；删除 `pisvg*`、旧字体和未使用组件。
+57. [x] **批次 78：页面淡入、π 翻牌加载、OPPO Sans 与完整 Skill 目录**：统一 PageFade 和 PiFlipLoader；OPPO Sans 4.0 用于 UI（比例字体 + tabular numerals），IBM Plex Mono 只用于代码；Skill 页合并 Pi Package Manager 解析出的全部启用 resources；删除 `pisvg*`、旧字体和未使用组件。
+
+58. [x] **批次 79：Pi 1.7.0 P0 兼容收口（已验收）**：删除 Telemetry；把 `showCacheMissNotices` 迁移到四项 `notices`；CodePIddy extensions 的 typecheck 对齐 1.7 SDK。详见 [pi-1.7.0-client-audit.md](./pi-1.7.0-client-audit.md)。
+
+59. [ ] **批次 80：Session / 分享 / 模型诊断**：处理 Session 工作目录不存在时的 Continue / Fork / Cancel；分享目标读写 `sessionShareDestination`；展示非法 `models.json` 的启动 diagnostics。
+
+60. [ ] **批次 81：Codemode 图片与 usage 真值**：展示 codemode 生成图片；区分 provider 实际账单和目录估算；显示 `responseModel`。
+
+61. [ ] **批次 82：Package / Catalog / Tool 细节**：展示 Package update result 和 changelog；凭据变化后刷新全量模型目录；展示 `fullOutputError`；llama.cpp 默认端口从 8080 对齐 Pi 1.6 的 9931。
+
+62. [ ] **批次 83：Pi 1.7 全量回归与发布收口**：真实 Electron 回归、README / PRODUCT / DESIGN / audit 更新、版本发布和推送。
 
 ## 提交状态
 
-2026-12-01 当前基线：`origin/main` 为 `ac8ad3a9d`；批次 77 已提交，批次 78 尚在工作树中等待用户验收。具体 HEAD 以 `git log -1` 为准，本地尚未推送。
+2026-12-02 当前基线：从 `efcbb7023`（tag `v0.2.0`）继续；Pi 1.7.0 runtime 提交 `a2cc80a8b`，批次 79 代码提交 `f9ade1426`，文档提交紧随其后。`origin/main` 仍为 `efcbb7023`；本地领先 3 个提交，尚未推送。当前 HEAD 以 `git log -1` 为准。
 
 
 批次 55-71 连同支线 64-66 工作区文件工作台、批次 67 Pi Packages、批次 68 边界清理、批次 69 Shell command prefix、批次 70 Telemetry、批次 71 Provider 无损保存、批次 73 消息页优化 T1-T5 和支线 74 工作区文档预览都已推送到 `origin/main`。`origin/main` 为 `48247a85a`；本地 `main` 已在其上追加批次 73 过程投影重构 `5097f0666`、Pi runtime 回退修复 `0c7b350c1`、文档状态提交 `c1fa1d8e0`、批次 72 特殊模型目录 `317087bec` 和批次 75 Provider `!command` Key `29b6673c7`，具体 HEAD 以 `git log -1` 为准。批次 58 Cache Warming 提交 `c17b64abf`，批次 59 云朵图标和 Provider 登录弹窗嵌套滚动条收口提交 `6640bc795`，批次 60 上下文压缩提交 `db4e91195`，批次 61 Codemode 与 Provider 模型刷新提交 `ec4dde669`，批次 62 工具设置与 MCP 自动刷新提交 `6815fc026`，批次 63 Prompt 模板提交 `8a9231079`，支线 64 工作区文件管理提交 `293c6a5e2`，批次 65 工作区文件工作台增强提交 `66f6bbe18`，支线 66 工作区文件撤销栈提交 `a1a2c0870`，批次 67 提交 `3db8f6a37`，批次 68 提交 `65607e721`，批次 69 提交 `cab6fa4ff`，批次 70 提交 `cc55936ec`，批次 71 提交 `e46d0010e`，批次 72 提交 `317087bec`，批次 75 提交 `29b6673c7`，支线 74 文档预览提交 `48247a85a`。批次 73 消息页优化在 T1-T5 `46f63909f` 之后，另有 session 提交了 `03eb42ab3`、`f0c5561bc`、`ab013f758`、`898a46d16`、`d8caf0951`，并用 `59f0ea3a8` 回滚了其中的 pending session 快照实现。另一个 session 还提交了 `fe973c826`、`032505627`、`4909d90dd`、`6592f46d0`、`b3693adba`、`7abba1aa1`、`c7174fadc`、`ebd1ea58b`、`873784d2c`。提交哈希以 `git log -1` 为准。
@@ -2036,7 +2104,10 @@ subagent / codemode 的宿主解析。
 | 2026-12-01 | 产品方向改为 Pi 官方能力的桌面客户端，内置 runtime 只由开发者更新 | 用户明确否决继续扩展自创编排 / 技能体系，也否决用户自行更新内核 |
 | 2026-12-01 | 删除自建角色 Skill 分配和内置 Skill 分发，保留只读 Skills 页 | Skill 发现和加载属于 Pi core；客户端展示当前 Session 实际发现的 Skill，不另造角色分配语义 |
 | 2026-12-01 | 不把 Pi TUI 的 `!` / `!!` 或已有 GUI 对应的 slash command 搬进聊天输入框 | 图形客户端应按用户任务提供终端、设置和会话操作，而不是复刻终端语法 |
+| 2026-12-02 | 升级内置 runtime 到 Pi 1.7.0，并把后续适配拆成批次 79-83 | 1.7 有删除 Telemetry、notices 重组等语义破坏；先完成兼容修复，再做 Codemode 媒体、Session 恢复和 Package 体验 |
 ## 待用户确认
+
+- Pi 1.7.0 runtime 已升级并提交 `a2cc80a8b`；批次 79 已验收并提交 `f9ade1426`。下一批按 `pi-1.7.0-client-audit.md` 的批次 80 开始。
 
 - Pi 1.1.0 runtime、客户端 durationMs / 高级 defaultTools 适配和 README 已提交并推送；`origin/main` 为 `ac8ad3a9d`。
 - 支线 74 工作区文档预览已推送 `48247a85a`；用户已确认 docx/xlsx/pptx/pdf 预览、去阴影、窄面板适配和激活标签持久化可用。

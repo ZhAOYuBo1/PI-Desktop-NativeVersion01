@@ -1,5 +1,8 @@
 # Pi 1.0.1 客户端功能审计
 
+> 历史文档。当前内置 runtime 已升级到 Pi 1.7.0；后续客户端适配以
+> [pi-1.7.0-client-audit.md](./pi-1.7.0-client-audit.md) 为准。本文保留批次 1-76 的审计依据。
+
 审计日期：2026-10-03  
 审计对象：`@earendil-works/pi-coding-agent` 1.0.1  
 审计范围：Pi 1.0.1 文档、RPC、SDK、原生 MCP 与当前 CodePIddy 外壳

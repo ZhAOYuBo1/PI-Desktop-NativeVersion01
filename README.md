@@ -4,7 +4,7 @@
 
 <h1 align="center">CodePIddy</h1>
 
-<p align="center"><strong>Pi 1.1.0 的原生 Windows 桌面客户端。</strong></p>
+<p align="center"><strong>Pi 1.7.0 的原生 Windows 桌面客户端。</strong></p>
 
 <p align="center">
   项目、Session、模型、工具、工作区和终端都在同一个桌面工作台里；Pi 仍然是运行时事实源。
@@ -13,7 +13,7 @@
 <p align="center">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows-2563eb?style=flat-square" />
   <img alt="Electron" src="https://img.shields.io/badge/client-Electron-334155?style=flat-square" />
-  <img alt="Runtime" src="https://img.shields.io/badge/runtime-Pi_1.1.0-111827?style=flat-square" />
+  <img alt="Runtime" src="https://img.shields.io/badge/runtime-Pi_1.7.0-111827?style=flat-square" />
   <img alt="Release" src="https://img.shields.io/github/v/release/ZhAOYuBo1/PI-Desktop-NativeVersion01?style=flat-square" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-16a34a?style=flat-square" />
 </p>
@@ -35,7 +35,7 @@ CodePIddy 是 [Pi](https://github.com/earendil-works/pi) 的图形客户端，�
 - 内置 runtime 由 CodePIddy 开发者更新并随客户端发布。用户不需要、也不能在客户端里替换 Pi 内核。
 - Session 继续使用 Pi 原生目录和格式，客户端读写的是同一套 `~/.pi/agent` 配置。
 
-当前内置 Pi Runtime：**1.1.0**。
+当前内置 Pi Runtime：**1.7.0**。
 
 ## 主要能力
 
@@ -68,7 +68,7 @@ CodePIddy 是 [Pi](https://github.com/earendil-works/pi) 的图形客户端，�
 
 - Provider、模型、认证、常用模型范围和加密 Key / Shell 命令型 Key。
 - MCP 服务、工具 exposure、Codemode、Tool Search 和 Cache Warming。
-- Pi 原生 `settings.json` 中的 Shell、compaction、`defaultTools` 和 Telemetry。
+- Pi 原生 `settings.json` 中的 Shell、compaction、`defaultTools`、cache warming 和转录通知。
 - Pi Session 实际发现的 Skills、Prompt 模板与 Pi Packages。
 - Skills 只按 Pi 原生规则发现和加载，不维护客户端私有的角色 Skill 分配。
 
@@ -168,7 +168,7 @@ npm run package:installer --workspace=@codepiddy/desktop
 packages/codepiddy-desktop/        Electron Main / Preload / React Renderer
 packages/codepiddy-core/           桌面端项目、文件与本地能力
 packages/codepiddy-shared/         共享 IPC 与配置类型
-packages/coding-agent-runtime/     内置 Pi Runtime 1.1.0
+packages/coding-agent-runtime/     内置 Pi Runtime 1.7.0
 packages/codepiddy-*-extension/    review / retry / cache-warming / model-catalog 扩展
 docs/design/                       设计与实现记录
 docs/images/                       README 截图
