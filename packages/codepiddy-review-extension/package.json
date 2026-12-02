@@ -17,7 +17,6 @@
 		"test": "vitest --run"
 	},
 	"dependencies": {
-		"@earendil-works/pi-coding-agent": "0.85.1",
 		"diff": "8.0.4"
 	},
 	"devDependencies": {

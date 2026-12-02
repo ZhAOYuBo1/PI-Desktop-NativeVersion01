@@ -1504,6 +1504,15 @@
   background: var(--cp-surface-secondary);
 }
 
+.cache-warming-checkbox-group {
+  display: grid;
+  gap: var(--cp-space-sm);
+}
+
+.cache-warming-checkbox-group .cache-warming-checkbox {
+  margin-top: 0;
+}
+
 .cache-warming-checkbox .settings-checkbox-content strong {
   color: var(--cp-ink);
   font-size: var(--cp-text-mono);

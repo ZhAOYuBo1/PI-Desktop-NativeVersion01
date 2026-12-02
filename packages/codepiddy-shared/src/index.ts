@@ -304,8 +304,11 @@ export type CacheWarmingMode = (typeof CACHE_WARMING_MODES)[number];
 
 export interface CacheWarmingSettings {
 	mode: CacheWarmingMode;
-	showCacheMissNotices: boolean;
 }
+
+export const PI_NOTICE_KEYS = ["cacheMisses", "cacheWarming", "compactionCosts", "reasoningDrops"] as const;
+export type PiNoticeKey = (typeof PI_NOTICE_KEYS)[number];
+export type PiNoticesSettings = Record<PiNoticeKey, boolean>;
 
 export interface CompactionModelOverride {
 	reserveTokens?: number;
@@ -357,17 +360,6 @@ export interface ToolSettings {
 	 * 非 null 时表示 settings.json 使用高级格式，CodePIddy 原样保留。
 	 */
 	advancedDefaultTools: string[] | null;
-}
-
-export type InstallTelemetryEnvironmentOverride = "enabled" | "disabled" | null;
-
-export interface InstallTelemetrySettings {
-	/** Pi 原生 settings.json 中的 enableInstallTelemetry，默认 true。 */
-	enabled: boolean;
-	/** 环境变量存在时，这是 Pi 实际使用的值；否则与 enabled 相同。 */
-	effectiveEnabled: boolean;
-	/** PI_TELEMETRY 的规范化覆盖状态；null 表示未设置。 */
-	environmentOverride: InstallTelemetryEnvironmentOverride;
 }
 
 export interface CacheWarmingDecisionSummary {
@@ -530,8 +522,8 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	restartCodePIddy(): Promise<void>;
 	saveShellPath(shellPath: string): Promise<SettingsStatus>;
 	saveShellCommandPrefix(prefix: string): Promise<SettingsStatus>;
-	saveInstallTelemetry(enabled: boolean): Promise<SettingsStatus>;
 	saveCacheWarmingSettings(input: CacheWarmingSettings): Promise<SettingsStatus>;
+	savePiNoticesSettings(input: PiNoticesSettings): Promise<SettingsStatus>;
 	saveContextCompactionSettings(input: ContextCompactionSettings): Promise<SettingsStatus>;
 	saveCodemodeSettings(input: CodemodeSettings): Promise<SettingsStatus>;
 	saveToolSettings(input: ToolSettings): Promise<SettingsStatus>;
@@ -757,8 +749,8 @@ export interface SettingsStatus {
 	shellPath: string | null;
 	/** Pi 原生 shellCommandPrefix；为 null 表示不添加命令前缀。 */
 	shellCommandPrefix: string | null;
-	installTelemetry: InstallTelemetrySettings;
 	cacheWarming: CacheWarmingSettings;
+	notices: PiNoticesSettings;
 	contextCompaction: ContextCompactionSettings;
 	codemode: CodemodeSettings;
 	tools: ToolSettings;

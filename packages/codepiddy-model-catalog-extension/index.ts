@@ -1,11 +1,11 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type {
 	AgentToolExposure,
 	AgentToolInventoryEntry,
 	AgentToolInventorySnapshot,
 } from "@codepiddy/shared";
+import type { ExtensionAPI, ModelRegistry, ToolInfo } from "@codepiddy/pi-runtime-sdk";
 
 type RuntimeModelType = "chat" | "classifier" | "image";
 
@@ -41,37 +41,12 @@ interface RuntimeModel {
 	maxTokens?: number;
 }
 
-interface ModelRegistry {
-	getModelsOfType(type: RuntimeModelType, provider?: string): readonly RuntimeModel[];
-	getAvailableOfType(type: RuntimeModelType, provider?: string): Promise<readonly RuntimeModel[]>;
-	getRegisteredProviderIds(): readonly string[];
-}
+type ModelCatalogRegistry = Pick<
+	ModelRegistry,
+	"getModelsOfType" | "getAvailableOfType" | "getRegisteredProviderIds"
+>;
 
-interface SessionStartContext {
-	modelRegistry: ModelRegistry;
-}
-
-interface RuntimeToolInfo {
-	name: string;
-	description?: string;
-	exposure?: string;
-	sourceInfo?: {
-		path?: string;
-		source?: string;
-		scope?: string;
-		origin?: string;
-	};
-}
-
-interface RuntimeToolApi {
-	getAllTools(): readonly RuntimeToolInfo[];
-	getActiveTools(): readonly string[];
-}
-
-type RegisterSessionStart = (
-	event: "session_start",
-	handler: (event: { type: "session_start" }, context: SessionStartContext) => Promise<void> | void,
-) => void;
+type RuntimeToolInfo = Pick<ToolInfo, "name" | "description" | "exposure" | "sourceInfo">;
 
 const MODEL_TYPES: readonly RuntimeModelType[] = ["chat", "classifier", "image"];
 const SNAPSHOT_TYPE_ORDER: readonly SpecialModelCatalogType[] = ["chat", "virtual", "classifier", "image"];
@@ -103,7 +78,7 @@ function snapshotSource(
 	return providerIds.has(provider) ? "extension" : "configured";
 }
 
-export async function buildModelCatalogSnapshot(registry: ModelRegistry): Promise<SpecialModelCatalogSnapshot> {
+export async function buildModelCatalogSnapshot(registry: ModelCatalogRegistry): Promise<SpecialModelCatalogSnapshot> {
 	const errors: string[] = [];
 	const registeredProviderIds = new Set(registry.getRegisteredProviderIds());
 	const availability = new Map<RuntimeModelType, ReadonlySet<string> | null>();
@@ -218,16 +193,14 @@ export default function modelCatalogExtension(pi: ExtensionAPI): void {
 	const toolInventoryPath = resolveToolInventoryPath();
 	if (!catalogPath && !toolInventoryPath) return;
 
-	const onSessionStart = pi.on as unknown as RegisterSessionStart;
-	onSessionStart("session_start", async (_event, context) => {
+	pi.on("session_start", async (_event, context) => {
 		if (catalogPath) {
 			const snapshot = await buildModelCatalogSnapshot(context.modelRegistry);
 			await mkdir(path.dirname(catalogPath), { recursive: true });
 			await writeFile(catalogPath, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
 		}
 		if (toolInventoryPath) {
-			const toolApi = pi as unknown as RuntimeToolApi;
-			const snapshot = buildToolInventorySnapshot(toolApi.getAllTools(), toolApi.getActiveTools());
+			const snapshot = buildToolInventorySnapshot(pi.getAllTools(), pi.getActiveTools());
 			await mkdir(path.dirname(toolInventoryPath), { recursive: true });
 			await writeFile(toolInventoryPath, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
 		}

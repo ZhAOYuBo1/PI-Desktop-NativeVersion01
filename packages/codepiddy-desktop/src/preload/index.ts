@@ -30,6 +30,7 @@ import type {
 	McpProjectOverrideInput,
 	McpProjectOverrideLocator,
 	McpServerInput,
+	PiNoticesSettings,
 	PiPackageActionInput,
 	PiPackageExtensionInput,
 	PiPackageListResult,
@@ -150,8 +151,8 @@ const channels = {
 	openExternalUrl: "codepiddy:app:open-external-url",
 	settingsSaveShell: "codepiddy:settings:shell:save",
 	settingsSaveShellCommandPrefix: "codepiddy:settings:shell-command-prefix:save",
-	settingsSaveInstallTelemetry: "codepiddy:settings:install-telemetry:save",
 	settingsSaveCacheWarming: "codepiddy:settings:cache-warming:save",
+	settingsSavePiNotices: "codepiddy:settings:notices:save",
 	settingsSaveContextCompaction: "codepiddy:settings:context-compaction:save",
 	settingsSaveCodemode: "codepiddy:settings:codemode:save",
 	settingsSaveTools: "codepiddy:settings:tools:save",
@@ -337,9 +338,9 @@ const api: CodePIddyClientApi = {
 	restartCodePIddy: () => ipcRenderer.invoke(channels.piRuntimeRestart),
 	saveShellPath: (shellPath: string) => ipcRenderer.invoke(channels.settingsSaveShell, shellPath),
 	saveShellCommandPrefix: (prefix: string) => ipcRenderer.invoke(channels.settingsSaveShellCommandPrefix, prefix),
-	saveInstallTelemetry: (enabled: boolean) => ipcRenderer.invoke(channels.settingsSaveInstallTelemetry, enabled),
 	saveCacheWarmingSettings: (input: CacheWarmingSettings) =>
 		ipcRenderer.invoke(channels.settingsSaveCacheWarming, input),
+	savePiNoticesSettings: (input: PiNoticesSettings) => ipcRenderer.invoke(channels.settingsSavePiNotices, input),
 	saveContextCompactionSettings: (input: ContextCompactionSettings) =>
 		ipcRenderer.invoke(channels.settingsSaveContextCompaction, input),
 	saveCodemodeSettings: (input: CodemodeSettings) => ipcRenderer.invoke(channels.settingsSaveCodemode, input),

@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { ExtensionAPI, ExtensionContext, ToolCallEvent, ToolResultEvent } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ToolCallEvent, ToolResultEvent } from "@codepiddy/pi-runtime-sdk";
 import { buildReviewEvidence, readReviewFile, type ReviewSnapshot } from "./src/review.ts";
 
 const MUTATION_TOOLS = new Set(["write", "edit"]);

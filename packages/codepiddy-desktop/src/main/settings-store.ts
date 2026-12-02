@@ -12,8 +12,6 @@ import type {
 	CompactionSettings,
 	ContextCompactionSettings,
 	CredentialSource,
-	InstallTelemetryEnvironmentOverride,
-	InstallTelemetrySettings,
 	JsonObject,
 	JsonValue,
 	McpClientRegistration,
@@ -26,6 +24,7 @@ import type {
 	McpServerInput,
 	McpServerSummary,
 	PiBuiltinToolName,
+	PiNoticesSettings,
 	ProviderInput,
 	ProviderModelCost,
 	ProviderModelInput,
@@ -56,6 +55,12 @@ const DEFAULT_RETRY_SETTINGS = {
 } as const;
 
 const DEFAULT_CACHE_WARMING_MODE: CacheWarmingMode = "streaming";
+const DEFAULT_PI_NOTICES_SETTINGS: PiNoticesSettings = {
+	cacheMisses: false,
+	cacheWarming: false,
+	compactionCosts: false,
+	reasoningDrops: false,
+};
 const DEFAULT_COMPACTION_SETTINGS: CompactionSettings = {
 	enabled: true,
 	reserveTokens: 16384,
@@ -81,6 +86,21 @@ const PI_DEFAULT_TOOL_NAMES = ["read", "bash", "edit", "write"] as const satisfi
 
 function isCacheWarmingMode(value: unknown): value is CacheWarmingMode {
 	return value === "off" || value === "streaming" || value === "idle";
+}
+
+function normalizePiNoticesSettings(settings: Record<string, unknown>): PiNoticesSettings {
+	const notices = isRecord(settings.notices) ? settings.notices : {};
+	const legacy = typeof settings.showCacheMissNotices === "boolean" ? settings.showCacheMissNotices : undefined;
+	const read = (key: keyof PiNoticesSettings): boolean => {
+		const value = notices[key];
+		return typeof value === "boolean" ? value : (legacy ?? DEFAULT_PI_NOTICES_SETTINGS[key]);
+	};
+	return {
+		cacheMisses: read("cacheMisses"),
+		cacheWarming: read("cacheWarming"),
+		compactionCosts: read("compactionCosts"),
+		reasoningDrops: read("reasoningDrops"),
+	};
 }
 
 function isNonNegativeSafeInteger(value: unknown): value is number {
@@ -173,12 +193,6 @@ function toolModifiersForSelection(selected: readonly string[]): string[] {
 		...PI_DEFAULT_TOOL_NAMES.filter((name) => !selectedSet.has(name)).map((name) => `-${name}`),
 		...selected.filter((name) => !base.has(name)).map((name) => `+${name}`),
 	];
-}
-
-function normalizeInstallTelemetryEnvironmentOverride(value: string | undefined): InstallTelemetryEnvironmentOverride {
-	if (value === undefined) return null;
-	const normalized = value.toLowerCase();
-	return value === "1" || normalized === "true" || normalized === "yes" ? "enabled" : "disabled";
 }
 
 function isNotFound(error: unknown): boolean {
@@ -918,9 +932,9 @@ export class AppSettingsStore {
 	}
 
 	/**
-	 * 读写 Pi 原生 settings.json 的 cacheWarming / showCacheMissNotices。
+	 * 读写 Pi 原生 settings.json 的 cacheWarming 和 notices。
 	 *
-	 * Pi 1.0.1 的 RPC 没有暴露设置命令，所以这里和 shellPath、retry 一样走配置文件；
+	 * Pi 的 RPC 没有暴露设置命令，所以这里和 shellPath、retry 一样走配置文件；
 	 * 合并写而不是覆盖，保留用户自己的其他设置。改动对新启动或重置后的 Agent 生效。
 	 */
 	async getCacheWarmingSettings(): Promise<CacheWarmingSettings> {
@@ -932,7 +946,6 @@ export class AppSettingsStore {
 		}
 		return {
 			mode: isCacheWarmingMode(settings.cacheWarming) ? settings.cacheWarming : DEFAULT_CACHE_WARMING_MODE,
-			showCacheMissNotices: settings.showCacheMissNotices === true,
 		};
 	}
 
@@ -942,8 +955,34 @@ export class AppSettingsStore {
 		await this.writeJsonRecord(this.piSettingsPath, {
 			...settings,
 			cacheWarming: input.mode,
-			showCacheMissNotices: input.showCacheMissNotices,
 		});
+	}
+
+	async getPiNoticesSettings(): Promise<PiNoticesSettings> {
+		let settings: Record<string, unknown> = {};
+		try {
+			settings = await this.readJsonRecord(this.piSettingsPath);
+		} catch {
+			// settings.json 损坏时不要让整个设置页失败；写入时仍会正常报错。
+		}
+		return normalizePiNoticesSettings(settings);
+	}
+
+	async setPiNoticesSettings(input: PiNoticesSettings): Promise<void> {
+		for (const [key, value] of Object.entries(input)) {
+			if (typeof value !== "boolean") throw new Error(`Pi 通知设置无效：${key}`);
+		}
+		const settings = await this.readJsonRecord(this.piSettingsPath);
+		const existingNotices = isRecord(settings.notices) ? settings.notices : {};
+		settings.notices = {
+			...existingNotices,
+			cacheMisses: input.cacheMisses,
+			cacheWarming: input.cacheWarming,
+			compactionCosts: input.compactionCosts,
+			reasoningDrops: input.reasoningDrops,
+		};
+		delete settings.showCacheMissNotices;
+		await this.writeJsonRecord(this.piSettingsPath, settings);
 	}
 
 	/**
@@ -1160,35 +1199,6 @@ export class AppSettingsStore {
 		const settings = await this.readJsonRecord(this.piSettingsPath);
 		if (shellCommandPrefix) settings.shellCommandPrefix = shellCommandPrefix;
 		else delete settings.shellCommandPrefix;
-		await this.writeJsonRecord(this.piSettingsPath, settings);
-		return this.status();
-	}
-
-	/**
-	 * 读写 Pi 原生 settings.json 的 enableInstallTelemetry。
-	 *
-	 * PI_TELEMETRY 优先于文件设置；这里同时返回规范化后的覆盖状态和实际生效值，
-	 * 避免界面把 settings.json 的值误当成 Pi 的真实行为。
-	 */
-	async getInstallTelemetrySettings(): Promise<InstallTelemetrySettings> {
-		let settings: Record<string, unknown> = {};
-		try {
-			settings = await this.readJsonRecord(this.piSettingsPath);
-		} catch {
-			// 配置损坏时设置页仍可打开；写入时会正常报错。
-		}
-		const enabled = Boolean(settings.enableInstallTelemetry ?? true);
-		const environmentOverride = normalizeInstallTelemetryEnvironmentOverride(process.env.PI_TELEMETRY);
-		return {
-			enabled,
-			effectiveEnabled: environmentOverride === null ? enabled : environmentOverride === "enabled",
-			environmentOverride,
-		};
-	}
-
-	async setInstallTelemetrySettings(enabled: boolean): Promise<SettingsStatus> {
-		const settings = await this.readJsonRecord(this.piSettingsPath);
-		settings.enableInstallTelemetry = enabled;
 		await this.writeJsonRecord(this.piSettingsPath, settings);
 		return this.status();
 	}
@@ -1620,8 +1630,8 @@ export class AppSettingsStore {
 			encryptionAvailable: safeStorage.isEncryptionAvailable(),
 			shellPath: await this.getShellPath(),
 			shellCommandPrefix: await this.getShellCommandPrefix(),
-			installTelemetry: await this.getInstallTelemetrySettings(),
 			cacheWarming: await this.getCacheWarmingSettings(),
+			notices: await this.getPiNoticesSettings(),
 			contextCompaction: await this.getContextCompactionSettings(),
 			codemode: await this.getCodemodeSettings(),
 			tools: await this.getToolSettings(),

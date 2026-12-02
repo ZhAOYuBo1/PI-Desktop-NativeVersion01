@@ -31,6 +31,7 @@ import type {
 	McpProjectOverrideInput,
 	McpProjectOverrideLocator,
 	McpServerInput,
+	PiNoticesSettings,
 	PiPackageActionInput,
 	PiPackageExtensionInput,
 	PiPackageScope,
@@ -526,10 +527,6 @@ export function parseShellCommandPrefix(value: unknown): string {
 	return rawText(value, "Shell 命令前缀", 16_000, true).replace(/\r\n?/gu, "\n");
 }
 
-export function parseInstallTelemetryEnabled(value: unknown): boolean {
-	return booleanValue(value, "安装统计开关");
-}
-
 function workspaceRelativePath(value: unknown, label: string): string {
 	const result = text(value, label, 1000).replace(/\\/g, "/");
 	if (path.isAbsolute(result) || result.startsWith("/")) throw new Error(`${label}必须是项目内相对路径`);
@@ -963,8 +960,17 @@ export function parseCacheWarmingSettings(value: unknown): CacheWarmingSettings 
 	if (input.mode !== "off" && input.mode !== "streaming" && input.mode !== "idle") {
 		throw new Error("缓存预热模式无效");
 	}
-	if (typeof input.showCacheMissNotices !== "boolean") throw new Error("缓存未命中提示设置无效");
-	return { mode: input.mode, showCacheMissNotices: input.showCacheMissNotices };
+	return { mode: input.mode };
+}
+
+export function parsePiNoticesSettings(value: unknown): PiNoticesSettings {
+	const input = record(value, "Pi 通知设置");
+	return {
+		cacheMisses: booleanValue(input.cacheMisses, "缓存未命中提示"),
+		cacheWarming: booleanValue(input.cacheWarming, "缓存预热提示"),
+		compactionCosts: booleanValue(input.compactionCosts, "压缩成本提示"),
+		reasoningDrops: booleanValue(input.reasoningDrops, "推理丢弃提示"),
+	};
 }
 
 export function parseContextCompactionSettings(value: unknown): ContextCompactionSettings {

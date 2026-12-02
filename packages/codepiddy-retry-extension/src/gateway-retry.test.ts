@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@codepiddy/pi-runtime-sdk";
 import { describe, expect, it } from "vitest";
 import { installGatewayRetry } from "./gateway-retry.ts";
 import { DEFAULT_RETRY_POLICY } from "./retry-policy.ts";

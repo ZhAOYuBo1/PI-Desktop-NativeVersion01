@@ -106,7 +106,6 @@ import {
 	parseExtensionUiResponseInput,
 	parseExternalUrl,
 	parseForkAgentSessionInput,
-	parseInstallTelemetryEnabled,
 	parseInvokeAgentBuiltinCommandInput,
 	parseListPiResourcesInput,
 	parseListPiSessionsInput,
@@ -115,6 +114,7 @@ import {
 	parseMcpProjectOverrideInput,
 	parseMcpProjectOverrideLocator,
 	parseMcpServerInput,
+	parsePiNoticesSettings,
 	parsePiPackageActionInput,
 	parsePiPackageExtensionInput,
 	parseProjectId,
@@ -243,8 +243,8 @@ const channels = {
 	openExternalUrl: "codepiddy:app:open-external-url",
 	settingsSaveShell: "codepiddy:settings:shell:save",
 	settingsSaveShellCommandPrefix: "codepiddy:settings:shell-command-prefix:save",
-	settingsSaveInstallTelemetry: "codepiddy:settings:install-telemetry:save",
 	settingsSaveCacheWarming: "codepiddy:settings:cache-warming:save",
+	settingsSavePiNotices: "codepiddy:settings:notices:save",
 	settingsSaveContextCompaction: "codepiddy:settings:context-compaction:save",
 	settingsSaveCodemode: "codepiddy:settings:codemode:save",
 	settingsSaveTools: "codepiddy:settings:tools:save",
@@ -2936,11 +2936,12 @@ function registerIpcHandlers(
 	ipcMain.handle(channels.settingsSaveShellCommandPrefix, (_event, rawPrefix: unknown) =>
 		settingsStore.setShellCommandPrefix(parseShellCommandPrefix(rawPrefix)),
 	);
-	ipcMain.handle(channels.settingsSaveInstallTelemetry, (_event, rawEnabled: unknown) =>
-		settingsStore.setInstallTelemetrySettings(parseInstallTelemetryEnabled(rawEnabled)),
-	);
 	ipcMain.handle(channels.settingsSaveCacheWarming, async (_event, raw: unknown) => {
 		await settingsStore.setCacheWarmingSettings(parseCacheWarmingSettings(raw));
+		return settingsStore.status();
+	});
+	ipcMain.handle(channels.settingsSavePiNotices, async (_event, raw: unknown) => {
+		await settingsStore.setPiNoticesSettings(parsePiNoticesSettings(raw));
 		return settingsStore.status();
 	});
 	ipcMain.handle(channels.settingsSaveContextCompaction, async (_event, raw: unknown) => {

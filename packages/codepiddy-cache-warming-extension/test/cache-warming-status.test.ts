@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@codepiddy/pi-runtime-sdk";
 import { afterEach, describe, expect, it } from "vitest";
 import cacheWarmingStatusExtension from "../index.ts";
 

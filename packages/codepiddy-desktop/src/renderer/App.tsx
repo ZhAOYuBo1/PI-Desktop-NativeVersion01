@@ -16,9 +16,9 @@ import type {
 	AuthProviderSummary,
 	CacheWarmingMode,
 	CacheWarmingSettings,
-	InstallTelemetrySettings,
 	LaneKind,
 	PendingExtensionUiRequest,
+	PiNoticesSettings,
 	PiRuntimeStatus,
 	PiSessionSummary,
 	ProjectSummary,
@@ -1923,7 +1923,6 @@ const demoMode = import.meta.env.DEV && new URLSearchParams(window.location.sear
 type SettingsSectionId =
 	| "runtime"
 	| "shell"
-	| "telemetry"
 	| "tools"
 	| "codemode"
 	| "cache-warming"
@@ -1944,7 +1943,6 @@ const SETTINGS_NAV: { label: string; items: { id: SettingsSectionId; label: stri
 		items: [
 			{ id: "runtime", label: "Pi 运行时", icon: "settings" },
 			{ id: "shell", label: "Shell", icon: "terminal" },
-			{ id: "telemetry", label: "Telemetry", icon: "activity" },
 			{ id: "tools", label: "工具", icon: "wrench" },
 			{ id: "codemode", label: "Codemode", icon: "braces" },
 			{ id: "cache-warming", label: "缓存预热", icon: "cloud" },
@@ -2070,7 +2068,6 @@ const demoSessionStats: AgentSessionStats = {
 	contextUsage: { tokens: 42_500, contextWindow: 128_000, percent: 33.2 },
 	cacheWarming: {
 		mode: "streaming",
-		showCacheMissNotices: false,
 		decision: {
 			warmCost: 0.0021,
 			missCost: 0.034,
@@ -2455,8 +2452,6 @@ export function App() {
 	const [shellCommandPrefix, setShellCommandPrefix] = useState("");
 	const [shellCommandPrefixSaving, setShellCommandPrefixSaving] = useState(false);
 	const [shellCommandPrefixError, setShellCommandPrefixError] = useState<string | null>(null);
-	const [installTelemetrySaving, setInstallTelemetrySaving] = useState(false);
-	const [installTelemetryError, setInstallTelemetryError] = useState<string | null>(null);
 	const [transcripts, setTranscripts] = useState<Record<string, TranscriptItem[]>>(
 		demoMode
 			? {
@@ -3043,23 +3038,6 @@ export function App() {
 			return "Shell 命令前缀已保存；当前 Agent 已重新连接。";
 		} catch (caught) {
 			return `Shell 命令前缀已保存；刷新 Agent 失败：${clientErrorMessage(caught, "未知错误")}`;
-		}
-	}, []);
-
-	const refreshAfterTelemetryChange = useCallback(async (): Promise<string> => {
-		if (demoMode || !("codepiddy" in window)) return "安装统计设置已保存。";
-		const locator = lastActiveAgentLocatorRef.current;
-		if (!locator) return "安装统计设置已保存；新启动或重置后的 Agent 生效。";
-		const status = findAgentStatus(projectRef.current, locator);
-		if (!status) return "安装统计设置已保存；重新打开 Agent 后生效。";
-		if (status === "running" || status === "waiting") {
-			return "安装统计设置已保存；当前 Agent 正在运行，停止或重新连接后生效。";
-		}
-		try {
-			await window.codepiddy.reconnectAgent(locator);
-			return "安装统计设置已保存；当前 Agent 已重新连接。";
-		} catch (caught) {
-			return `安装统计设置已保存；刷新 Agent 失败：${clientErrorMessage(caught, "未知错误")}`;
 		}
 	}, []);
 
@@ -5714,7 +5692,6 @@ export function App() {
 		setSettingsStatus(status);
 		setShellCommandPrefix(status.shellCommandPrefix ?? "");
 		setShellCommandPrefixError(null);
-		setInstallTelemetryError(null);
 		setPiRuntimeStatus(piRuntime);
 	}
 
@@ -5777,33 +5754,6 @@ export function App() {
 		}
 	}
 
-	async function saveInstallTelemetry(enabled: boolean): Promise<void> {
-		if (!("codepiddy" in window) || installTelemetrySaving) return;
-		const previous = settingsStatus;
-		if (!previous) return;
-		const optimisticInstallTelemetry: InstallTelemetrySettings = {
-			...previous.installTelemetry,
-			enabled,
-			effectiveEnabled:
-				previous.installTelemetry.environmentOverride === null
-					? enabled
-					: previous.installTelemetry.effectiveEnabled,
-		};
-		setSettingsStatus({ ...previous, installTelemetry: optimisticInstallTelemetry });
-		setInstallTelemetrySaving(true);
-		setInstallTelemetryError(null);
-		try {
-			const next = await window.codepiddy.saveInstallTelemetry(enabled);
-			setSettingsStatus(next);
-			showSettingsToast(await refreshAfterTelemetryChange(), "success");
-		} catch (caught) {
-			setSettingsStatus(previous);
-			setInstallTelemetryError(caught instanceof Error ? caught.message : "保存安装统计设置失败");
-		} finally {
-			setInstallTelemetrySaving(false);
-		}
-	}
-
 	async function updateCacheWarmingSettings(patch: Partial<CacheWarmingSettings>): Promise<void> {
 		if (!("codepiddy" in window) || cacheWarmingSaving) return;
 		const previous = settingsStatus;
@@ -5816,6 +5766,23 @@ export function App() {
 		} catch (caught) {
 			setSettingsStatus(previous);
 			showSettingsToast(caught instanceof Error ? caught.message : "保存缓存预热设置失败", "error");
+		} finally {
+			setCacheWarmingSaving(false);
+		}
+	}
+
+	async function updatePiNoticesSettings(patch: Partial<PiNoticesSettings>): Promise<void> {
+		if (!("codepiddy" in window) || cacheWarmingSaving) return;
+		const previous = settingsStatus;
+		if (!previous) return;
+		const next: PiNoticesSettings = { ...previous.notices, ...patch };
+		setSettingsStatus({ ...previous, notices: next });
+		setCacheWarmingSaving(true);
+		try {
+			setSettingsStatus(await window.codepiddy.savePiNoticesSettings(next));
+		} catch (caught) {
+			setSettingsStatus(previous);
+			showSettingsToast(caught instanceof Error ? caught.message : "保存 Pi 通知设置失败", "error");
 		} finally {
 			setCacheWarmingSaving(false);
 		}
@@ -5930,7 +5897,6 @@ export function App() {
 
 	function renderMainContent() {
 		if (selection.type === "settings") {
-			const installTelemetry = settingsStatus?.installTelemetry ?? null;
 			return (
 				<div className="settings-page">
 					<aside className="settings-nav" aria-label="设置分类">
@@ -6014,13 +5980,43 @@ export function App() {
 									onChange={(value) => void updateCacheWarmingSettings({ mode: value as CacheWarmingMode })}
 								/>
 							</div>
-							<SettingsCheckbox
-								className="cache-warming-checkbox"
-								checked={settingsStatus?.cacheWarming.showCacheMissNotices ?? false}
-								onChange={(checked) => void updateCacheWarmingSettings({ showCacheMissNotices: checked })}
-							>
-								<strong>显示缓存未命中提示</strong>
-							</SettingsCheckbox>
+							<div className="settings-field">
+								<span>转录通知</span>
+								<div className="cache-warming-checkbox-group">
+									<SettingsCheckbox
+										className="cache-warming-checkbox"
+										checked={settingsStatus?.notices.cacheMisses ?? false}
+										disabled={cacheWarmingSaving}
+										onChange={(checked) => void updatePiNoticesSettings({ cacheMisses: checked })}
+									>
+										缓存未命中
+									</SettingsCheckbox>
+									<SettingsCheckbox
+										className="cache-warming-checkbox"
+										checked={settingsStatus?.notices.cacheWarming ?? false}
+										disabled={cacheWarmingSaving}
+										onChange={(checked) => void updatePiNoticesSettings({ cacheWarming: checked })}
+									>
+										缓存预热成本
+									</SettingsCheckbox>
+									<SettingsCheckbox
+										className="cache-warming-checkbox"
+										checked={settingsStatus?.notices.compactionCosts ?? false}
+										disabled={cacheWarmingSaving}
+										onChange={(checked) => void updatePiNoticesSettings({ compactionCosts: checked })}
+									>
+										压缩与分支摘要成本
+									</SettingsCheckbox>
+									<SettingsCheckbox
+										className="cache-warming-checkbox"
+										checked={settingsStatus?.notices.reasoningDrops ?? false}
+										disabled={cacheWarmingSaving}
+										onChange={(checked) => void updatePiNoticesSettings({ reasoningDrops: checked })}
+									>
+										Provider 丢弃推理内容
+									</SettingsCheckbox>
+								</div>
+							</div>
 						</section>
 						<div className="settings-section-slot" hidden={settingsSection !== "compaction"}>
 							<CompactionSettingsPanel
@@ -6120,39 +6116,6 @@ export function App() {
 									<StateBlock compact tone="error" title={shellCommandPrefixError} />
 								) : null}
 							</div>
-						</section>
-						<section className="settings-card" hidden={settingsSection !== "telemetry"}>
-							<div className="settings-card-heading">
-								<div>
-									<h2>Telemetry</h2>
-								</div>
-								<div className="settings-status">
-									{installTelemetrySaving
-										? "保存中"
-										: (installTelemetry?.effectiveEnabled ?? true)
-											? "实际开启"
-											: "实际关闭"}
-								</div>
-							</div>
-							<SettingsCheckbox
-								checked={installTelemetry?.enabled ?? true}
-								disabled={installTelemetrySaving}
-								onChange={(checked) => void saveInstallTelemetry(checked)}
-							>
-								<strong>允许安装统计和 Provider 归属请求头</strong>
-							</SettingsCheckbox>
-							{installTelemetry?.environmentOverride ? (
-								<StateBlock
-									compact
-									tone="warning"
-									title={`PI_TELEMETRY 已覆盖为${installTelemetry.environmentOverride === "enabled" ? "开启" : "关闭"}`}
-								>
-									当前实际生效状态为
-									{installTelemetry.effectiveEnabled ? "开启" : "关闭"}，上面的文件设置暂时不会改变 Pi
-									行为。移除该环境变量后，settings.json 的值才会生效。
-								</StateBlock>
-							) : null}
-							{installTelemetryError ? <StateBlock compact tone="error" title={installTelemetryError} /> : null}
 						</section>
 						<div className="settings-section-slot" hidden={settingsSection !== "codemode"}>
 							<CodemodeSettingsPanel

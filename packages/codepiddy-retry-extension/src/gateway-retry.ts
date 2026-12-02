@@ -1,25 +1,9 @@
-import type { ExtensionAPI, MessageEndEvent } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, MessageEndEvent } from "@codepiddy/pi-runtime-sdk";
 import { matchesGatewayConcurrencyError, type RetryPolicy, retryDelayMs } from "./retry-policy.ts";
 
 /**
  * 目标 runtime 是更新后的 Pi（v0.99.1+，`agent_before_settle` 已存在），不做旧版本兼容。
- * 仓库里 vendored 的类型仍停在 0.85.1，所以这里用最小结构声明 + 一次窄化 cast。
  */
-interface AgentBeforeSettleEvent {
-	type: "agent_before_settle";
-	outcome: "completed" | "aborted" | "error";
-	context: { canContinue: boolean };
-}
-
-interface BoundaryResult {
-	continue?: boolean;
-}
-
-type RegisterBeforeSettle = (
-	event: "agent_before_settle",
-	handler: (event: AgentBeforeSettleEvent) => Promise<BoundaryResult | undefined>,
-) => void;
-
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -51,8 +35,7 @@ export function installGatewayRetry(pi: ExtensionAPI, policy: RetryPolicy): void
 		attempts = 0;
 	});
 
-	const onBeforeSettle = pi.on as unknown as RegisterBeforeSettle;
-	onBeforeSettle("agent_before_settle", async (event) => {
+	pi.on("agent_before_settle", async (event) => {
 		if (event.outcome !== "error" || !event.context?.canContinue) return;
 		if (!lastError || !matchesGatewayConcurrencyError(lastError)) return;
 		if (attempts >= policy.maxRetries) return;

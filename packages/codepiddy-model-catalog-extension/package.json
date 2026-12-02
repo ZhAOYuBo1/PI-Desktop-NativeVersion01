@@ -17,8 +17,7 @@
 		"test": "vitest --run"
 	},
 	"dependencies": {
-		"@codepiddy/shared": "0.1.0",
-		"@earendil-works/pi-coding-agent": "0.85.1"
+		"@codepiddy/shared": "0.1.0"
 	},
 	"devDependencies": {
 		"vitest": "4.1.11"
