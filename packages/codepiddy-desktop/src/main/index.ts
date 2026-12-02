@@ -1220,12 +1220,17 @@ class AgentManager {
 		return process.getEntries();
 	}
 
-	private async broadcastHistory(agent: StoredAgentInstance, process: PiRpcProcess): Promise<void> {
+	private async broadcastHistory(
+		agent: StoredAgentInstance,
+		process: PiRpcProcess,
+		sessionPath?: string,
+	): Promise<void> {
 		this.broadcast({
 			agentInstanceId: agent.id,
 			projectId: agent.projectId,
 			workItemId: agent.workItemId,
 			role: agent.role,
+			...(sessionPath ? { piSessionPath: sessionPath } : {}),
 			event: { type: "agent_history", entries: await this.historyEntries(process) },
 		});
 	}
@@ -1402,14 +1407,27 @@ class AgentManager {
 				typeof currentState.sessionFile === "string" ? path.resolve(currentState.sessionFile) : "";
 			if (currentSessionPath && sessionPathKey(currentSessionPath) === sessionPathKey(requestedSessionPath)) {
 				await this.persistCurrentSession(agent, currentProcess);
-				await this.broadcastHistory(agent, currentProcess);
+				await this.broadcastHistory(agent, currentProcess, requestedSessionPath);
 				return;
 			}
 		}
 
 		// Pi 的 switch_session 会 teardown 当前 runtime，正在生成的回复也会被中止。
 		// 桌面端改为每个 Session 独立进程：切换只是把目标进程设为当前视图，原进程继续执行。
-		const targetProcess = await this.ensureSessionProcess(agent, requestedSessionPath, cwdOverride);
+		const requestedSessionKey = sessionPathKey(requestedSessionPath);
+		const previousActiveSessionPath = this.activeSessionPaths.get(agent.id);
+		// Gate the old process immediately. Starting the target process can take
+		// hundreds of milliseconds; events from the still-running source session
+		// must not be projected into the new active transcript during that window.
+		this.activeSessionPaths.set(agent.id, requestedSessionKey);
+		let targetProcess: PiRpcProcess;
+		try {
+			targetProcess = await this.ensureSessionProcess(agent, requestedSessionPath, cwdOverride);
+		} catch (error) {
+			if (previousActiveSessionPath) this.activeSessionPaths.set(agent.id, previousActiveSessionPath);
+			else this.activeSessionPaths.delete(agent.id);
+			throw error;
+		}
 		const targetProcessKey = this.sessionProcessKey(agent.id, requestedSessionPath);
 		if (this.sessionProcesses.get(targetProcessKey) === targetProcess) {
 			this.sessionProcesses.delete(targetProcessKey);
@@ -1417,7 +1435,7 @@ class AgentManager {
 		}
 		this.processes.set(agent.id, targetProcess);
 		this.processAgents.set(agent.id, agent);
-		this.activeSessionPaths.set(agent.id, sessionPathKey(requestedSessionPath));
+		this.activeSessionPaths.set(agent.id, requestedSessionKey);
 		const pendingUiRequest = this.pendingSessionUiRequests.get(targetProcess);
 		if (pendingUiRequest) this.pendingExtensionUiRequests.set(agent.id, pendingUiRequest);
 		else this.pendingExtensionUiRequests.delete(agent.id);
@@ -1434,7 +1452,7 @@ class AgentManager {
 			piSessionPath: requestedSessionPath,
 			event: { type: "agent_status", status: targetStatus },
 		});
-		await this.broadcastHistory(agent, targetProcess);
+		await this.broadcastHistory(agent, targetProcess, requestedSessionPath);
 		await this.retireIdleSessionProcesses(agent, targetProcess);
 	}
 
@@ -2177,7 +2195,9 @@ class AgentManager {
 			});
 		};
 		rpc.onEvent((event) => {
-			const active = this.processes.get(agent.id) === rpc;
+			const active =
+				this.processes.get(agent.id) === rpc &&
+				(!runtimeSessionPath || this.activeSessionPaths.get(agent.id) === sessionPathKey(runtimeSessionPath));
 			if (event.type === "runtime_diagnostic" && isRecord(event.diagnostic)) {
 				const diagnostic = event.diagnostic;
 				if (
@@ -2488,8 +2508,8 @@ function createWindow(stateStore: RecentProjectStore): BrowserWindow {
 			? storedBounds
 			: null;
 	/**
-	 * Windows 11 22H2（build 22621）起才有系统背景材质，更早的系统会被忽略。
-	 * 侧栏的毛玻璃靠这层材质提供模糊，渲染层只叠 tint + sheen（与参考项目 macOS vibrancy 同构）。
+	 * Windows 11 22H2（build 22621）起才有系统背景材质。侧栏毛玻璃由这层材质提供，
+	 * 渲染层只叠 tint + sheen；旧系统退回实色白底，避免标题栏和主区颜色断层。
 	 */
 	function supportsWindowsBackgroundMaterial(): boolean {
 		if (process.platform !== "win32") return false;
@@ -2504,11 +2524,15 @@ function createWindow(stateStore: RecentProjectStore): BrowserWindow {
 		...(visibleBounds ? { x: visibleBounds.x, y: visibleBounds.y } : {}),
 		minWidth: 900,
 		minHeight: 620,
-		backgroundColor: useBackgroundMaterial ? "#00000000" : "#f2f2f4",
+		backgroundColor: useBackgroundMaterial ? "#00000000" : "#ffffff",
 		...(process.platform === "win32"
 			? {
 					titleBarStyle: "hidden" as const,
-					titleBarOverlay: { color: "#00000000", symbolColor: "#17181a", height: 34 },
+					titleBarOverlay: {
+						color: useBackgroundMaterial ? "#00000000" : "#ffffff",
+						symbolColor: "#17181a",
+						height: 34,
+					},
 					...(useBackgroundMaterial ? { backgroundMaterial: "acrylic" as const } : {}),
 				}
 			: {}),
@@ -2524,6 +2548,22 @@ function createWindow(stateStore: RecentProjectStore): BrowserWindow {
 		},
 	});
 	window.once("ready-to-show", () => window.show());
+	let rendererRecoveryAttempts = 0;
+	let rendererStableTimer: NodeJS.Timeout | null = null;
+	window.webContents.on("did-finish-load", () => {
+		if (rendererStableTimer) clearTimeout(rendererStableTimer);
+		rendererStableTimer = setTimeout(() => {
+			rendererRecoveryAttempts = 0;
+			rendererStableTimer = null;
+		}, 10_000);
+	});
+	window.webContents.on("render-process-gone", (_event, details) => {
+		if (details.reason === "clean-exit" || rendererRecoveryAttempts >= 2) return;
+		rendererRecoveryAttempts += 1;
+		setTimeout(() => {
+			if (!window.isDestroyed()) window.reload();
+		}, 250);
+	});
 	window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 	const rendererUrl = process.env.CODEPIDDY_RENDERER_URL;
 	const allowedOrigin = rendererUrl ? new URL(rendererUrl).origin : "file://";
@@ -2548,6 +2588,7 @@ function createWindow(stateStore: RecentProjectStore): BrowserWindow {
 	window.on("unmaximize", scheduleWindowStateSave);
 	window.on("closed", () => {
 		if (saveTimer) clearTimeout(saveTimer);
+		if (rendererStableTimer) clearTimeout(rendererStableTimer);
 	});
 	return window;
 }

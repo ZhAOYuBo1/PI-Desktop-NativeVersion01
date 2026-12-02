@@ -1,12 +1,11 @@
-// 按轮次分组折叠（desktop-tool-collapse）：纯函数，供 App.tsx 与单测共用。
+// 参考项目 projectTranscriptTurn / ProcessActivityGroup：连续过程行就地折叠，其余行保持原始顺序。
 export interface TurnEntry<T> {
 	item: T;
-	/** 在整条转录流中的全局下标（跳转定位与统计行判断沿用它）。 */
+	/** 在整条转录流中的全局下标。 */
 	index: number;
 }
 
 export interface TranscriptTurn<T> {
-	/** 首条记录的全局下标派生，追加消息不改变旧轮 id，手动折叠态跨刷新保留。 */
 	id: string;
 	entries: TurnEntry<T>[];
 	startedAt?: string;
@@ -16,6 +15,38 @@ export interface TranscriptTurn<T> {
 export interface TranscriptEntryTiming {
 	startedAt?: number;
 	endedAt?: number;
+}
+
+export interface TranscriptBlockEntry<T> {
+	kind: "entry";
+	id: string;
+	entry: TurnEntry<T>;
+}
+
+export interface TranscriptBlockProcess<T> {
+	kind: "process";
+	id: string;
+	entries: TurnEntry<T>[];
+	startedAt?: number;
+	endedAt?: number;
+	errorCount: number;
+}
+
+export type TranscriptBlock<T> = TranscriptBlockEntry<T> | TranscriptBlockProcess<T>;
+
+export interface TranscriptBlockOptions<T> {
+	/** 工具、纯思考片段等可折叠过程行。 */
+	isProcessEntry(item: T): boolean;
+	/** 用户、系统、session event、正文、错误行必须留在过程外。 */
+	isBoundaryItem(item: T): boolean;
+	isProcessError?(item: T): boolean;
+	timing?(item: T): TranscriptEntryTiming;
+}
+
+export interface TranscriptTurnRow<T> {
+	turn: TranscriptTurn<T>;
+	/** 这一轮最后一条记录在整条转录流中的下标，用来挂载整轮用量页脚。 */
+	endIndex: number;
 }
 
 /**
@@ -32,36 +63,7 @@ export function hideLeadingSessionConfigurationEvents<T extends { type: string }
 	);
 }
 
-export type TranscriptTurnBlock<T> =
-	| {
-			kind: "entry";
-			id: string;
-			entry: TurnEntry<T>;
-	  }
-	| {
-			kind: "process";
-			id: string;
-			entries: TurnEntry<T>[];
-			startedAt?: number;
-			endedAt?: number;
-			errorCount: number;
-	  };
-
-export interface TranscriptTurnProjectionOptions<T> {
-	/** The visible final response. Earlier assistant fragments are process. */
-	isFinalEntry(item: T): boolean;
-	/** Tool/assistant fragments that belong in the foldable process block. */
-	isProcessEntry(item: T): boolean;
-	/** Session events and messages that always remain visible timeline rows. */
-	isTimelineEvent?(item: T): boolean;
-	isProcessError?(item: T): boolean;
-	timing?(item: T): TranscriptEntryTiming;
-}
-
-/**
- * 一轮 = 一条 user 消息及其之后、下一条 user 消息之前的所有记录；
- * 开头尚未出现 user 消息的记录自成一轮。
- */
+/** 一轮 = 一条 user 消息及其之后、下一条 user 消息之前的所有记录。 */
 export function groupTranscriptIntoTurns<T extends { id: string; type: string; createdAt?: string }>(
 	items: T[],
 ): TranscriptTurn<T>[] {
@@ -86,40 +88,53 @@ export function groupTranscriptIntoTurns<T extends { id: string; type: string; c
 	return turns;
 }
 
-/** 中文口径：45秒 / 13分钟15秒 / 2小时3分钟。 */
-export function formatTurnElapsed(ms: number): string {
-	const totalSeconds = Math.max(0, Math.round(ms / 1000));
-	if (totalSeconds < 60) return `${totalSeconds}秒`;
-	const minutes = Math.floor(totalSeconds / 60);
-	if (minutes < 60) {
-		const seconds = totalSeconds % 60;
-		return seconds === 0 ? `${minutes}分钟` : `${minutes}分钟${seconds}秒`;
-	}
-	const hours = Math.floor(minutes / 60);
-	const restMinutes = minutes % 60;
-	return restMinutes === 0 ? `${hours}小时` : `${hours}小时${restMinutes}分钟`;
+/** 按原始 items 渲染；这里只额外给出每轮结束位置，供页脚汇总 usage。 */
+export function buildTranscriptTurnRows<T extends { id: string; type: string; createdAt?: string }>(
+	items: T[],
+): TranscriptTurnRow<T>[] {
+	return groupTranscriptIntoTurns(items).map((turn) => ({
+		turn,
+		endIndex: turn.entries.at(-1)?.index ?? 0,
+	}));
 }
 
 /**
- * 按原始顺序把一轮投影成可见条目和过程块。
- *
- * 参考项目先构建助手回合，再从 ordered parts 中分出 process / response。
- * 这里保留 CodePIddy 的 user-turn 容器，但采用同一原则：
- * - 只有工具和非最终 assistant 片段进入过程；
- * - 用户消息、系统消息和 session event 始终是普通时间线行；
- * - event 会切断过程块，因此 model / thinking 切换不会被折进过程；
- * - 过程和事件保持原始先后顺序，多个过程块也可以共存。
+ * 最后一轮回答只给每轮最后一条有正文的 assistant 展开操作。中间的说明、思考和
+ * 工具调用属于过程，不能获得 Fork / 复制这类最终回答语义。
  */
-export function projectTranscriptTurn<T>(
-	turn: TranscriptTurn<T>,
-	options: TranscriptTurnProjectionOptions<T>,
-): TranscriptTurnBlock<T>[] {
-	const blocks: TranscriptTurnBlock<T>[] = [];
+export function findFinalAssistantIds<
+	T extends { id: string; type: string; text?: string; parts?: readonly { type: string }[] },
+>(items: T[]): Set<string> {
+	const result = new Set<string>();
+	for (const turn of groupTranscriptIntoTurns(items)) {
+		let lastProcessIndex = -1;
+		for (const entry of turn.entries) {
+			const item = entry.item;
+			const hasToolCall = item.parts?.some((part) => part.type === "toolCall") ?? false;
+			if (item.type === "tool" || hasToolCall) lastProcessIndex = entry.index;
+		}
+		const finalTextAssistant = turn.entries
+			.filter((entry) => entry.index > lastProcessIndex)
+			.map((entry) => entry.item)
+			.filter(
+				(item) =>
+					item.type === "assistant" &&
+					item.text?.trim().length &&
+					!(item.parts?.some((part) => part.type === "toolCall") ?? false),
+			);
+		const finalAssistant = finalTextAssistant.at(-1);
+		if (finalAssistant) result.add(finalAssistant.id);
+	}
+	return result;
+}
+
+/**
+ * 把连续过程行收进一个就地过程组，遇到正文/事件/用户行立即 flush。
+ * 与参考项目的差别只是：过程组不统一搬到正文上方，而是留在它原本发生的位置。
+ */
+export function buildInlineTranscriptBlocks<T>(items: T[], options: TranscriptBlockOptions<T>): TranscriptBlock<T>[] {
+	const blocks: TranscriptBlock<T>[] = [];
 	let processEntries: TurnEntry<T>[] = [];
-	let finalEntryIndex = -1;
-	turn.entries.forEach((entry, index) => {
-		if (options.isFinalEntry(entry.item)) finalEntryIndex = index;
-	});
 
 	const flushProcess = (): void => {
 		if (processEntries.length === 0) return;
@@ -145,14 +160,11 @@ export function projectTranscriptTurn<T>(
 		processEntries = [];
 	};
 
-	turn.entries.forEach((entry, index) => {
-		if (
-			index === finalEntryIndex ||
-			options.isTimelineEvent?.(entry.item) === true ||
-			!options.isProcessEntry(entry.item)
-		) {
+	items.forEach((item, index) => {
+		const entry = { item, index };
+		if (options.isBoundaryItem(item) || !options.isProcessEntry(item)) {
 			flushProcess();
-			blocks.push({ kind: "entry", id: `entry-${entry.index}`, entry });
+			blocks.push({ kind: "entry", id: `entry-${index}`, entry });
 			return;
 		}
 		processEntries.push(entry);
@@ -161,16 +173,55 @@ export function projectTranscriptTurn<T>(
 	return blocks;
 }
 
-/**
- * 过程块默认折叠态，与参考项目一致：
- * - detailed 模式且正在运行：展开；
- * - compact 模式正在运行：默认收起，除非过程里有错误；
- * - 已完成过程：默认收起。
- * 用户手动切换过的过程块始终以手动状态为准。
- */
+/** 最新一轮只要仍在运行，它最后一个过程组就继续计时，即使后面已开始输出正文。 */
+export function findActiveTranscriptProcessBlockId<T>(
+	blocks: readonly TranscriptBlock<T>[],
+	latestTurnStartIndex: number,
+	running: boolean,
+): string | null {
+	if (!running) return null;
+	for (let index = blocks.length - 1; index >= 0; index -= 1) {
+		const block = blocks[index];
+		if (block?.kind === "process" && block.entries.some((entry) => entry.index >= latestTurnStartIndex)) {
+			return block.id;
+		}
+	}
+	return null;
+}
+
+export function processGroupElapsedMs(
+	active: boolean,
+	now: number,
+	startedAt: number | undefined,
+	recordedEnd: number | undefined,
+): number | null {
+	if (startedAt === undefined) return null;
+	const endedAt = active ? now : (recordedEnd ?? startedAt);
+	return Math.max(0, endedAt - startedAt);
+}
+
+export function shouldShowTurnUsageFooter(running: boolean, latestTurn: boolean): boolean {
+	return !(running && latestTurn);
+}
+
+/** 中文口径：45秒 / 13分钟15秒 / 2小时3分钟。 */
+export function formatTurnElapsed(ms: number): string {
+	const totalSeconds = Math.max(0, Math.round(ms / 1000));
+	if (totalSeconds < 60) return `${totalSeconds}秒`;
+	const minutes = Math.floor(totalSeconds / 60);
+	if (minutes < 60) {
+		const seconds = totalSeconds % 60;
+		return seconds === 0 ? `${minutes}分钟` : `${minutes}分钟${seconds}秒`;
+	}
+	const hours = Math.floor(minutes / 60);
+	const restMinutes = minutes % 60;
+	return restMinutes === 0 ? `${hours}小时` : `${hours}小时${restMinutes}分钟`;
+}
+
+/** 与参考项目一致：运行中展开，已完成收起，失败过程保持展开，手动状态优先。 */
 export function resolveProcessCollapsed(
 	manual: boolean | undefined,
-	options: { active: boolean; thinkingDisplayMode: "compact" | "detailed"; errorCount: number },
+	options: { active: boolean; errorCount: number },
 ): boolean {
-	return manual ?? !(options.active && (options.thinkingDisplayMode === "detailed" || options.errorCount > 0));
+	return manual ?? !(options.active || options.errorCount > 0);
 }

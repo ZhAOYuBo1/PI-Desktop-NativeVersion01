@@ -64,6 +64,9 @@ describe("panelDiffLines", () => {
 describe("toProjectRelativePath", () => {
 	it("converts project absolute paths and keeps project-relative paths", () => {
 		expect(toProjectRelativePath("E:\\testPICODE\\src\\a.ts", "E:\\testPICODE")).toBe("src/a.ts");
+		expect(toProjectRelativePath("E:\\testpi\\第11题_双曲线_详细解析.md", "E:\\testpi")).toBe(
+			"第11题_双曲线_详细解析.md",
+		);
 		expect(toProjectRelativePath("./src/a.ts", "E:\\testPICODE")).toBe("src/a.ts");
 	});
 

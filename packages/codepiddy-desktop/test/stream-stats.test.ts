@@ -43,7 +43,27 @@ describe("extractUsageSummary (Pi core native usage)", () => {
 
 	it("uses Pi duration for final token rate and never falls back to total tokens", () => {
 		expect(extractStreamDurationMs({ durationMs: 6015 })).toBe(6015);
-		expect(formatFinalStats({ tokens: 150, estimated: false, elapsedMs: 6000 })).toContain("25.0 tok/s");
+		expect(formatFinalStats({ tokens: 150, estimated: false, elapsedMs: 6000 })).toBe("25.0 tok/s");
 		expect(formatFinalStats({ tokens: 761, estimated: false })).toBe("— tok/s");
+	});
+
+	it("keeps the final stats row limited to output-token throughput", () => {
+		const formatted = formatFinalStats({
+			tokens: 2_859,
+			estimated: false,
+			elapsedMs: 31_800,
+			usage: {
+				input: 997,
+				output: 2_859,
+				cacheRead: 53_000,
+				cacheWrite: 0,
+				reasoning: 147,
+				total: 57_000,
+				cost: 0.002,
+			},
+		});
+		expect(formatted).toContain("89.9 tok/s");
+		expect(formatted).not.toContain("5.7万");
+		expect(formatted).not.toContain("31.8s");
 	});
 });

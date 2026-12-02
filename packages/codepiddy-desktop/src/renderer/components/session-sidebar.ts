@@ -43,6 +43,9 @@ export function buildPiSessionRows(
 		.map((session) => ({
 			...session,
 			name: sessionDisplayName(session.name),
+			preview: String(session.preview ?? ""),
+			sessionId: String(session.sessionId ?? ""),
+			updatedAt: String(session.updatedAt ?? ""),
 			selected: session.sessionId === selectedSessionId,
 			activity: session.activity ?? "idle",
 		}))

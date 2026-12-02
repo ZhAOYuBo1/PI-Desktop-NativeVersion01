@@ -5,6 +5,10 @@
 进度：T1-T5 已完成并提交 `46f63909f`（T1/T2/T3 原始提交 `4f3183067`，功能生效验证脚本 `204733bff`）。
 T6-T14 和 T16 已提交 `5097f0666`；T15 先搁置。
 
+后续交互批次已完成：侧栏切换动画与展开态稳定、后台 Session 活动回收、thinking-only 历史恢复、
+过程组实时计时和完成后用量页脚、最终回答操作语义、flat 工具行 / Pi 图标 / 蓝色 Canvas 花火、
+项目内绝对路径解析、会话树和 Fork 统一到当前 Pi Session，并移除重复的会话管理入口。
+
 ## 目标与边界
 
 - 只做 Pi core 原生能力（RPC / 事件 / session entries / 内置工具）。
@@ -17,7 +21,7 @@ T6-T14 和 T16 已提交 `5097f0666`；T15 先搁置。
 ## 任务清单
 
 - [x] T1 工具行语义化（原生 8 工具）+ 历史 `toolCall` 参数修复
-- [x] T2 回复元信息：模型 / usage / cost / thinkingLevel。每条回复都显示，放在正文**上方**；
+- [x] T2 回复元信息：模型 / usage / cost / thinkingLevel。按 Codex/参考项目 flat 模式放在每轮**末尾**；
       历史消息按各自实际使用的模型取值（不是当前模型）。流式统计行（tok/s）仍只在最新一条。
 - [x] T3 复制整段对话（Agent 操作菜单）
 - [x] T4 markdown 换成参考项目方案：`react-markdown` + `remark-gfm` + `remark-math` +
@@ -32,15 +36,15 @@ T6-T14 和 T16 已提交 `5097f0666`；T15 先搁置。
 - [x] T6 渲染 `compaction` 行（tokensBefore + 可折叠 summary）
 - [x] T7 渲染 `context_edit` 行
 - [x] T8 渲染 `model_change` / `thinking_level_change` 行
-- [x] T10 会话内搜索 + 高亮 + 命中折叠过程组自动展开
-- [x] T11 助手回合 + 部件（part）模型：`thinking / text / toolCall` 有序部件
+- [x] T10 会话内搜索 + 高亮；命中就地过程组时自动展开
+- [x] T11 顺序消息流：连续 `thinking / toolCall` 行就地折叠为过程组，正文与事件行留在原位置
 - [x] T12 Thinking 显示模式（compact / detailed），依赖 T11
 - [x] T13 平滑流式输出 + 光标，尊重 reduced-motion
-- [x] T14 分支 / 重放入口放到助手回合（`fork` 与 draft 回填已有）
-- [x] T16 过程投影对齐参考项目：只有工具和非最终 assistant 片段进入可折叠过程；
-      `model_change` / `thinking_level_change` 等 session entry 始终保留为独立时间线行，
-      并会切断过程块。过程计数、耗时和默认展开规则只取当前过程块；detailed 运行中展开，
-      compact 运行中默认收起，过程有错误时展开。
+- [x] T14 分支 / 重放入口放到助手正文行（`fork` 与 draft 回填已有）
+- [x] T16 对齐参考项目 `projectTranscriptTurn` / `ProcessActivityGroup`：连续 tool / thinking
+      行就地折叠为过程组，user / assistant 正文 / tool / session event 按原始顺序穿插，
+      不把过程统一搬到正文上方。运行中提示跟在当前过程组或输出尾部，不再固定视口底部。
+      模型、思考级别、usage 和成本按整轮汇总，放在该轮末尾的低对比页脚；流式 tok/s 只跟最新回答。
 - [ ] T15 长会话窗口化 + minimap 配套（先搁置）
 
 ## 不做

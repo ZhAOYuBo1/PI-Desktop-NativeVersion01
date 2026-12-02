@@ -88,7 +88,6 @@ export const ToolCallCard = memo(function ToolCallCard({
 	const detailRows = action ? toolDetailRows(item.name, args) : [];
 	return (
 		<div className={`tool-block ${item.isError ? "error" : ""}`}>
-			{duration ? <span className="tool-elapsed">用时 {duration}</span> : null}
 			<button
 				className="tool-summary"
 				type="button"
@@ -104,12 +103,13 @@ export const ToolCallCard = memo(function ToolCallCard({
 						</span>
 					) : null}
 				</strong>
+				{duration ? <span className="tool-elapsed">{duration}</span> : null}
 				<span className={`tool-status ${item.status === "running" ? "running" : item.isError ? "failed" : "done"}`}>
 					<ToolIcon
 						name={item.status === "running" ? "clock" : item.isError ? "x-circle" : "check-circle"}
 						size={12}
 					/>
-					{item.status === "running" ? "运行中" : failureKind ? toolFailureLabel(failureKind) : "完成"}
+					{item.status === "running" ? "运行中" : failureKind ? toolFailureLabel(failureKind) : null}
 				</span>
 				<ToolIcon name="caret" size={13} className={`tool-caret${expanded ? " open" : ""}`} />
 			</button>

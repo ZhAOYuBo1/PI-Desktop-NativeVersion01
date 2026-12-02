@@ -25,6 +25,7 @@ import {
 	type LucideIcon,
 	MessageCircleQuestion,
 	Package,
+	PanelLeft,
 	PanelRight,
 	Paperclip,
 	Pencil,
@@ -62,6 +63,7 @@ export type AppIconName =
 	| "more"
 	| "paperclip"
 	| "panel"
+	| "sidebar"
 	| "plus"
 	| "restore"
 	| "search"
@@ -106,6 +108,7 @@ const APP_ICONS: Record<AppIconName, LucideIcon> = {
 	more: Ellipsis,
 	paperclip: Paperclip,
 	panel: PanelRight,
+	sidebar: PanelLeft,
 	plus: Plus,
 	restore: ArchiveRestore,
 	search: Search,

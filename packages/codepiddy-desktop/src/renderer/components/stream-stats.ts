@@ -97,8 +97,7 @@ export function formatStreamingStats(chars: number, elapsedMs: number): string {
  */
 export function formatFinalStats(stats: FinalStreamStats): string {
 	const prefix = stats.estimated ? "约 " : "";
-	const count = `${prefix}${stats.tokens.toLocaleString()} tok`;
 	if (stats.elapsedMs === undefined) return `${prefix}— tok/s`;
 	const rate = formatOneDecimal(tokensPerSecond(stats.tokens, stats.elapsedMs));
-	return `${prefix}${rate} tok/s · ${count} / ${formatElapsed(stats.elapsedMs)}`;
+	return `${prefix}${rate} tok/s`;
 }

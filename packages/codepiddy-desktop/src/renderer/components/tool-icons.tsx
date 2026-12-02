@@ -19,6 +19,7 @@ import {
 	TextSearch,
 } from "lucide-react";
 import { memo } from "react";
+import { PiMark } from "./pi-mark.tsx";
 
 /** 工具卡图标同样走 lucide-react，和应用图标共用一套几何语言。 */
 export type ToolIconName =
@@ -31,6 +32,7 @@ export type ToolIconName =
 	| "file-search"
 	| "list"
 	| "sparkles"
+	| "pi"
 	| "plug"
 	| "checklist"
 	| "message-question"
@@ -50,15 +52,15 @@ export function toolIconForTool(toolName: string): ToolIconName {
 	if (name === "grep") return "text-search";
 	if (name === "find") return "file-search";
 	if (name === "ls") return "list";
-	if (name === "skill") return "sparkles";
+	if (name === "skill") return "pi";
 	if (name === "mcp") return "plug";
 	if (name === "todo") return "checklist";
 	if (name === "question") return "message-question";
 	if (name.startsWith("mcp__")) return "plug";
-	return "sparkles";
+	return "pi";
 }
 
-const TOOL_ICONS: Record<ToolIconName, LucideIcon> = {
+const TOOL_ICONS: Record<Exclude<ToolIconName, "pi">, LucideIcon> = {
 	eye: Eye,
 	braces: Braces,
 	terminal: Terminal,
@@ -87,6 +89,7 @@ export const ToolIcon = memo(function ToolIcon({
 	size?: number;
 	className?: string;
 }) {
+	if (name === "pi") return <PiMark className={`tool-glyph pi-mark ${className}`.trim()} />;
 	const Icon = TOOL_ICONS[name];
 	return (
 		<Icon className={`app-svg-icon tool-glyph ${className}`.trim()} size={size} strokeWidth={2} aria-hidden="true" />

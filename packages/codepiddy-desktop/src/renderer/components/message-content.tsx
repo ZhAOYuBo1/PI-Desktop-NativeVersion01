@@ -128,7 +128,8 @@ function PreBlock({ node: _node, children, ...rest }: ComponentProps<"pre"> & { 
 function InlineCode({ node: _node, className, children, ...rest }: ComponentProps<"code"> & { node?: unknown }) {
 	const fileActions = useContext(MessageFileOpenContext);
 	const text = typeof children === "string" ? children : null;
-	const candidate = Boolean(!className && fileActions && text && looksLikeFilePath(text));
+	const pathLike = Boolean(!className && fileActions && text && looksLikeFilePath(text));
+	const candidate = pathLike;
 	const [openable, setOpenable] = useState<boolean | null>(null);
 	useEffect(() => {
 		if (!candidate || !text || !fileActions) {
@@ -161,12 +162,17 @@ function InlineCode({ node: _node, className, children, ...rest }: ComponentProp
 				title={`打开 ${text}`}
 				onClick={() => fileActions.onOpenFile(text)}
 			>
-				<code className="inline-code">{text}</code>
+				<code className="inline-code inline-path-code">{text}</code>
 			</button>
 		);
 	}
 	return (
-		<code className={className ? `inline-code ${className}` : "inline-code"} {...rest}>
+		<code
+			className={["inline-code", pathLike ? "inline-path-code" : "", className ? className : ""]
+				.filter(Boolean)
+				.join(" ")}
+			{...rest}
+		>
 			{children}
 		</code>
 	);

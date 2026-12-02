@@ -8,7 +8,6 @@ import type {
 	AgentRuntimeDiagnostic,
 	AgentSessionSnapshot,
 	AgentSessionStats,
-	AgentSessionSummary,
 	AgentSlotSummary,
 	AgentStatus,
 	AuthClientEvent,
@@ -32,7 +31,6 @@ import type {
 	ShareAgentSessionResult,
 	WorkItemSummary,
 } from "@codepiddy/shared";
-import { Trash2 } from "lucide-react";
 import {
 	type ButtonHTMLAttributes,
 	type CSSProperties,
@@ -49,12 +47,21 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { createPortal } from "react-dom";
+import { ActivitySpark } from "./components/activity-spark.tsx";
+import {
+	activeToolActivityLabel,
+	completedToolActivitySummary,
+	thinkingActivityPreview,
+} from "./components/activity-summary.ts";
 import { AppIcon, type AppIconName } from "./components/app-icon.tsx";
+import { sumAssistantUsage } from "./components/assistant-turn-summary.ts";
 import { CodemodeSettingsPanel } from "./components/CodemodeSettingsPanel.tsx";
 import { CompactionSettingsPanel } from "./components/CompactionSettingsPanel.tsx";
 import { ComposerTextarea } from "./components/composer-textarea.tsx";
 import { DiagnosticsSettings } from "./components/DiagnosticsSettings.tsx";
 import { FileMentionMenu } from "./components/FileMentionMenu.tsx";
+import { isAbsoluteFilePath } from "./components/file-path.ts";
 import { McpSettings } from "./components/McpSettings.tsx";
 import { ModelCatalogSettings } from "./components/ModelCatalogSettings.tsx";
 import { ModelScopeSettings } from "./components/ModelScopeSettings.tsx";
@@ -62,26 +69,33 @@ import { MessageContent } from "./components/message-content.tsx";
 import { ModalShell } from "./components/modal-shell.tsx";
 import { NativeSkillSettings } from "./components/NativeSkillSettings.tsx";
 import { PiPackageSettings } from "./components/PiPackageSettings.tsx";
-import { ProjectSessionSidebar } from "./components/ProjectSessionSidebar.tsx";
 import { ProjectTrustSettings } from "./components/ProjectTrustSettings.tsx";
 import { PromptTemplateSettings } from "./components/PromptTemplateSettings.tsx";
 import { ProviderSettings } from "./components/ProviderSettings.tsx";
 import { PageFade } from "./components/page-fade.tsx";
 import { PanelResizeHandle } from "./components/panel-resize-handle.tsx";
 import { PiFlipLoader } from "./components/pi-flip-loader.tsx";
+import { PiMark } from "./components/pi-mark.tsx";
 import { PiReadyScreen } from "./components/pi-ready-screen.tsx";
 import { ProviderIcon } from "./components/provider-icon.tsx";
-import { type SessionCreateDraft, SessionCreateForm } from "./components/SessionCreateForm.tsx";
 import { SessionShareDialog } from "./components/SessionShareDialog.tsx";
 import { SessionStatsDialog } from "./components/SessionStatsDialog.tsx";
 import { ShareSettings } from "./components/ShareSettings.tsx";
 import { SlashCommandMenu } from "./components/SlashCommandMenu.tsx";
 import { StreamStats } from "./components/StreamStats.tsx";
 import { SelectMenu } from "./components/select-menu.tsx";
+import { SessionExplorer } from "./components/session-explorer.tsx";
 import { demoPiSessions, type PiSessionRow, sessionDisplayName } from "./components/session-sidebar.ts";
+import {
+	acceptsSessionSwitchEvent,
+	remainingSessionSwitchLoadingMs,
+	resolveSessionSwitchActivityState,
+	shouldClearAgentActivityForSessionStatus,
+} from "./components/session-switch-events.ts";
 import { SettingsCheckbox } from "./components/settings-checkbox.tsx";
 import { SettingsToastHost } from "./components/settings-toast-host.tsx";
 import { showSettingsToast } from "./components/settings-toast-store.ts";
+import { buildSidebarCatalog, type SidebarProjectGroup, sidebarProjectKey } from "./components/sidebar-catalog.ts";
 import { StartupSplash } from "./components/startup-splash.tsx";
 import { StateBlock } from "./components/state-block.tsx";
 import {
@@ -90,7 +104,6 @@ import {
 	extractUsageOutput,
 	extractUsageSummary,
 	type FinalStreamStats,
-	formatElapsed,
 	type MessageUsageSummary,
 } from "./components/stream-stats.ts";
 import { ThinkingControl } from "./components/ThinkingControl.tsx";
@@ -108,14 +121,20 @@ import {
 import { findTranscriptSearchMatches, transcriptItemMatches } from "./components/transcript-search.ts";
 import { transcriptSearchRanges } from "./components/transcript-search-dom.ts";
 import {
+	buildInlineTranscriptBlocks,
+	buildTranscriptTurnRows,
+	findActiveTranscriptProcessBlockId,
+	findFinalAssistantIds,
 	formatTurnElapsed,
 	groupTranscriptIntoTurns,
 	hideLeadingSessionConfigurationEvents,
-	projectTranscriptTurn,
+	processGroupElapsedMs,
 	resolveProcessCollapsed,
+	shouldShowTurnUsageFooter,
+	type TranscriptBlockOptions,
+	type TranscriptBlockProcess,
 	type TranscriptEntryTiming,
-	type TranscriptTurnBlock,
-	type TranscriptTurnProjectionOptions,
+	type TranscriptTurn,
 	type TurnEntry,
 } from "./components/turn-group.ts";
 import { useSmoothText } from "./components/use-smooth-text.ts";
@@ -133,6 +152,7 @@ const SIDEBAR_DEFAULT_WIDTH = 266;
 const SIDEBAR_MIN_WIDTH = 220;
 const SIDEBAR_MAX_WIDTH = 420;
 const MIN_PI_SESSION_SWITCH_LOADING_MS = 420;
+const SIDEBAR_EXPANDED_PROJECTS_STORAGE_KEY = "codepiddy.sidebar.expandedProjects";
 
 function clampSidebarWidth(value: number): number {
 	return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(value)));
@@ -144,6 +164,23 @@ function loadStoredSidebarWidth(): number {
 		return Number.isFinite(stored) && stored > 0 ? clampSidebarWidth(stored) : SIDEBAR_DEFAULT_WIDTH;
 	} catch {
 		return SIDEBAR_DEFAULT_WIDTH;
+	}
+}
+
+function loadStoredSidebarVisible(): boolean {
+	try {
+		return window.localStorage.getItem("codepiddy.sidebar.visible") !== "false";
+	} catch {
+		return true;
+	}
+}
+
+function loadStoredExpandedSidebarProjectKeys(): Set<string> {
+	try {
+		const parsed: unknown = JSON.parse(window.localStorage.getItem(SIDEBAR_EXPANDED_PROJECTS_STORAGE_KEY) ?? "[]");
+		return new Set(Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : []);
+	} catch {
+		return new Set();
 	}
 }
 
@@ -164,18 +201,6 @@ function workspacePathsFromDrag(dataTransfer: DataTransfer): string[] {
 	}
 }
 
-interface SessionRenameDialogState {
-	locator: AgentInstanceLocator;
-	displayName: string;
-	name: string;
-}
-
-interface SessionDeleteDialogState {
-	locator: AgentInstanceLocator;
-	sessionId: string;
-	name: string;
-}
-
 interface ResetAgentDialogState {
 	workItem: WorkItemSummary;
 	slot: AgentSlotSummary;
@@ -188,7 +213,6 @@ interface SessionPanelState {
 	role: AgentRole;
 	displayName: string;
 	snapshot: AgentSessionSnapshot;
-	sessions: AgentSessionSummary[];
 }
 
 interface SessionStatsDialogState {
@@ -208,6 +232,12 @@ interface PiSessionCwdDialogState {
 	locator: AgentInstanceLocator;
 	row: PiSessionRow;
 	previousSessionId: string | null;
+	projectRoot: string;
+}
+
+interface PiSessionActionTarget {
+	projectRoot: string;
+	row: PiSessionRow;
 }
 
 interface ExtensionDialogState {
@@ -248,6 +278,7 @@ type TranscriptItem =
 			parts?: AssistantTranscriptPart[];
 			status: AssistantMessageStatus;
 			createdAt?: string;
+			completedAt?: number;
 			streamStartedAt?: number;
 			streamStats?: FinalStreamStats;
 			/** Pi 原生 message.usage 的完整值；缺失时回退到字符估算。 */
@@ -375,6 +406,24 @@ function sessionPathKey(value: string): string {
 	return /^[A-Za-z]:\//.test(normalized) ? normalized.toLowerCase() : normalized;
 }
 
+/** 更新最近项目元数据但不按最近打开时间重排侧栏。 */
+function mergeRecentProjects(current: RecentProject[], fresh: RecentProject[]): RecentProject[] {
+	const result = [...current];
+	const indexByKey = new Map(current.map((item, index) => [sessionPathKey(item.rootPath), index]));
+	for (const item of fresh) {
+		const key = sessionPathKey(item.rootPath);
+		const index = indexByKey.get(key);
+		if (index !== undefined) {
+			const existing = result[index];
+			if (existing) result[index] = { ...existing, ...item };
+			continue;
+		}
+		indexByKey.set(key, result.length);
+		result.push(item);
+	}
+	return result;
+}
+
 function findAgentStatus(project: ProjectSummary | null, locator: AgentInstanceLocator): AgentStatus | null {
 	for (const lane of project?.lanes ?? []) {
 		for (const workItem of lane.workItems) {
@@ -404,26 +453,36 @@ function extractThinkingText(value: unknown): string {
 	return "";
 }
 
-function extractMessageImages(value: unknown, messageIndex: number): AgentImageAttachment[] {
-	if (Array.isArray(value)) return value.flatMap((item) => extractMessageImages(item, messageIndex));
-	if (!isRecord(value)) return [];
-	if (
-		value.type === "image" &&
-		typeof value.data === "string" &&
-		typeof value.mimeType === "string" &&
-		PROMPT_IMAGE_MIME_TYPES.has(value.mimeType)
-	) {
-		return [
-			{
-				id: `history-image-${messageIndex}-${value.data.slice(0, 12)}`,
-				name: `图片 ${messageIndex + 1}`,
-				mimeType: value.mimeType as AgentImageAttachment["mimeType"],
-				data: value.data,
-			},
-		];
-	}
-	if ("content" in value) return extractMessageImages(value.content, messageIndex);
-	return [];
+function extractMessageImages(value: unknown): AgentImageAttachment[] {
+	const images: AgentImageAttachment[] = [];
+	const visit = (current: unknown): void => {
+		if (Array.isArray(current)) {
+			for (const item of current) visit(item);
+			return;
+		}
+		if (!isRecord(current)) return;
+		if (
+			current.type === "image" &&
+			typeof current.data === "string" &&
+			typeof current.mimeType === "string" &&
+			PROMPT_IMAGE_MIME_TYPES.has(current.mimeType)
+		) {
+			const name =
+				(typeof current.name === "string" && current.name.trim()) ||
+				(typeof current.fileName === "string" && current.fileName.trim()) ||
+				`图片 ${images.length + 1}`;
+			images.push({
+				id: `history-image-${images.length}-${current.data.slice(0, 12)}`,
+				name,
+				mimeType: current.mimeType as AgentImageAttachment["mimeType"],
+				data: current.data,
+			});
+			return;
+		}
+		if ("content" in current) visit(current.content);
+	};
+	visit(value);
+	return images;
 }
 
 async function imageAttachmentFromFile(file: File): Promise<AgentImageAttachment> {
@@ -493,12 +552,17 @@ function finalizeAssistantTranscript(
 			messageRecord && typeof messageRecord.thinkingLevel === "string" && messageRecord.thinkingLevel.trim()
 				? messageRecord.thinkingLevel
 				: undefined;
+		const messageTimestamp =
+			messageRecord && typeof messageRecord.timestamp === "number" && Number.isFinite(messageRecord.timestamp)
+				? messageRecord.timestamp
+				: Date.now();
 		return [
 			{
 				...item,
 				...assistantModelRef(messageRecord),
 				...(usage ? { usage } : {}),
 				...(thinkingLevel ? { thinkingLevel } : {}),
+				completedAt: messageTimestamp,
 				...(finalParts.length > 0 ? { parts: finalParts } : {}),
 				text:
 					text ||
@@ -652,6 +716,17 @@ function hasRenderableAssistantParts(item: Extract<TranscriptItem, { type: "assi
 	return Boolean(item.parts?.some((part) => (part.type === "thinking" || part.type === "text") && part.text.trim()));
 }
 
+function assistantRenderableParts(item: Extract<TranscriptItem, { type: "assistant" }>): AssistantTranscriptPart[] {
+	return item.parts?.length
+		? item.parts
+		: [
+				...(item.thinking?.trim()
+					? [{ type: "thinking" as const, key: "thinking-fallback", text: item.thinking }]
+					: []),
+				...(item.text.trim() ? [{ type: "text" as const, key: "text-fallback", text: item.text }] : []),
+			];
+}
+
 function historyEntryId(entry: Record<string, unknown>): string | undefined {
 	return typeof entry.id === "string" && entry.id ? entry.id : undefined;
 }
@@ -777,9 +852,11 @@ function normalizeHistory(values: unknown[]): TranscriptItem[] {
 					: null;
 		if (!message) continue;
 		const text = extractMessageText(message.content);
-		const images = extractMessageImages(message.content, index);
+		const images = extractMessageImages(message.content);
 		const role = message.role;
-		if (!text && !(role === "user" && images.length > 0)) continue;
+		const thinking = role === "assistant" ? extractThinkingText(message.content) : "";
+		const assistantParts = role === "assistant" ? assistantTranscriptParts(message.content) : [];
+		if (!text && !(role === "user" && images.length > 0) && !thinking) continue;
 		const createdAt = historyEntryTimestamp(entry) ?? historyTimestamp(message);
 		if (role === "toolResult") {
 			const patch = patchFromDetails(message.details);
@@ -802,8 +879,6 @@ function normalizeHistory(values: unknown[]): TranscriptItem[] {
 				...(createdAt ? { completedAt: Date.parse(createdAt) } : {}),
 			});
 		} else if (role === "assistant") {
-			const thinking = extractThinkingText(message.content);
-			const parts = assistantTranscriptParts(message.content);
 			const usage = extractUsageSummary(message);
 			const historyUsage = usage?.output ?? extractUsageOutput(message);
 			const historyTokens = historyUsage ?? estimateTokens(text.length);
@@ -819,9 +894,10 @@ function normalizeHistory(values: unknown[]): TranscriptItem[] {
 				...(parentId !== undefined ? { parentId } : {}),
 				text,
 				...(thinking ? { thinking } : {}),
-				...(parts.length > 0 ? { parts } : {}),
+				...(assistantParts.length > 0 ? { parts: assistantParts } : {}),
 				status: assistantMessageStatus(message),
 				...(createdAt ? { createdAt } : {}),
+				...(createdAt ? { completedAt: Date.parse(createdAt) } : {}),
 				...(usage ? { usage } : {}),
 				...(thinkingLevel ? { thinkingLevel } : {}),
 				...(historyTokens > 0
@@ -873,12 +949,6 @@ function beginTranscriptHistoryMerge(
 		Number.isFinite(activeStartedAt) && Number.isFinite(historyCompletedAt) && historyCompletedAt >= activeStartedAt;
 	if (historyIsStale) return history;
 	return [...history, active];
-}
-
-/** 统计行只保留一条：该 assistant 消息之后是否还有更新的 assistant 消息。 */
-function hasLaterAssistant(items: TranscriptItem[], index: number): boolean {
-	for (let i = index + 1; i < items.length; i += 1) if (items[i]?.type === "assistant") return true;
-	return false;
 }
 
 function formatMessageTime(value: string | undefined): string | null {
@@ -955,51 +1025,82 @@ function buildTurnForkEntryMap(
  * 每条回复正文上方的低对比元信息行：模型、思考级别、Pi 原生 usage 明细和成本。
  * 历史消息按各自实际使用的模型取值，缺失字段的 chip 不显示。
  */
-function AssistantMeta({
-	item,
+function TurnUsageFooter({
+	items,
 	assistantModel,
+	statsItem,
 }: {
-	item: Extract<TranscriptItem, { type: "assistant" }>;
+	items: readonly Extract<TranscriptItem, { type: "assistant" }>[];
 	assistantModel?: string;
+	statsItem?: Extract<TranscriptItem, { type: "assistant" }>;
 }) {
-	const model = assistantModel || item.modelId;
-	const usage = item.usage;
+	const latest = [...items].reverse().find((item) => item.modelId || item.usage || item.thinkingLevel);
+	const model = assistantModel || latest?.modelId;
+	const usage = sumAssistantUsage(items);
+	const timeItem = statsItem ?? items.at(-1);
+	const messageTime = formatMessageTime(
+		timeItem?.completedAt !== undefined ? new Date(timeItem.completedAt).toISOString() : timeItem?.createdAt,
+	);
 	const chips: string[] = [];
 	if (model) chips.push(model);
-	if (item.thinkingLevel) chips.push(`思考 ${item.thinkingLevel}`);
+	if (latest?.thinkingLevel) chips.push(`思考 ${latest.thinkingLevel}`);
 	if (usage) {
-		const parts = [`输入 ${formatTokenCount(usage.input)}`, `输出 ${formatTokenCount(usage.output)}`];
-		if (usage.cacheRead > 0) parts.push(`缓存读 ${formatTokenCount(usage.cacheRead)}`);
-		if (usage.cacheWrite > 0) parts.push(`缓存写 ${formatTokenCount(usage.cacheWrite)}`);
-		if (usage.reasoning > 0) parts.push(`推理 ${formatTokenCount(usage.reasoning)}`);
-		parts.push(`合计 ${formatTokenCount(usage.total)}`);
-		chips.push(parts.join(" · "));
+		chips.push(`输入 ${formatTokenCount(usage.input)}`);
+		chips.push(`输出 ${formatTokenCount(usage.output)}`);
+		if (usage.cacheRead > 0) chips.push(`缓存读 ${formatTokenCount(usage.cacheRead)}`);
+		if (usage.cacheWrite > 0) chips.push(`缓存写 ${formatTokenCount(usage.cacheWrite)}`);
+		if (usage.reasoning > 0) chips.push(`推理 ${formatTokenCount(usage.reasoning)}`);
+		chips.push(`合计 ${formatTokenCount(usage.total)}`);
 		if (usage.cost > 0) chips.push(`$${usage.cost < 0.01 ? usage.cost.toFixed(4) : usage.cost.toFixed(2)}`);
 	}
-	if (chips.length === 0) return null;
+	if (chips.length === 0 && !statsItem && !messageTime) return null;
 	return (
-		<div className="message-meta">
-			{chips.map((chip) => (
-				<span className="message-meta-chip" key={chip} title={chip}>
-					{chip}
-				</span>
-			))}
+		<div className="turn-usage-footer">
+			<div className="turn-usage-summary">
+				{messageTime ? <time>{messageTime}</time> : null}
+				{chips.map((chip, index) => (
+					<span className="turn-usage-chip" key={`${index}:${chip}`} title={chip}>
+						{chip}
+					</span>
+				))}
+			</div>
+			{statsItem ? (
+				<StreamStats
+					status={statsItem.status}
+					text={statsItem.text}
+					streamStartedAt={statsItem.streamStartedAt}
+					streamStats={statsItem.streamStats}
+				/>
+			) : null}
 		</div>
 	);
 }
 
-function AssistantThinkingPart({ text, mode }: { text: string; mode: ThinkingDisplayMode }) {
+function AssistantThinkingPart({
+	text,
+	mode,
+	streaming,
+}: {
+	text: string;
+	mode: ThinkingDisplayMode;
+	streaming: boolean;
+}) {
 	const [open, setOpen] = useState(mode === "detailed");
 	useEffect(() => {
 		setOpen(mode === "detailed");
 	}, [mode]);
+	const preview = thinkingActivityPreview(text);
 	return (
 		<details
 			className="thinking-block assistant-thinking-part"
 			open={open}
 			onToggle={(event) => setOpen(event.currentTarget.open)}
 		>
-			<summary>思考过程</summary>
+			<summary title={preview}>
+				<PiMark className="pi-inline-mark" />
+				<span>思考</span>
+				<small aria-live={streaming ? "polite" : undefined}>{preview}</small>
+			</summary>
 			<p>{text}</p>
 		</details>
 	);
@@ -1054,7 +1155,12 @@ function AssistantParts({
 		<div className="assistant-parts">
 			{visibleParts.map((part) =>
 				part.type === "thinking" ? (
-					<AssistantThinkingPart key={part.key} text={part.text} mode={thinkingDisplayMode} />
+					<AssistantThinkingPart
+						key={part.key}
+						text={part.text}
+						mode={thinkingDisplayMode}
+						streaming={streaming}
+					/>
 				) : (
 					<AssistantTextPart
 						key={part.key}
@@ -1072,8 +1178,7 @@ function AssistantParts({
 
 const TranscriptMessage = memo(function TranscriptMessage({
 	item,
-	assistantModel,
-	showStats,
+	showAssistantActions,
 	forkEntryId,
 	forkPending,
 	onFork,
@@ -1085,8 +1190,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 	smoothStreaming,
 }: {
 	item: Extract<TranscriptItem, { type: "user" | "assistant" | "system" }>;
-	assistantModel?: string;
-	showStats: boolean;
+	showAssistantActions: boolean;
 	forkEntryId?: string;
 	forkPending?: boolean;
 	onFork?(entryId: string): void;
@@ -1098,11 +1202,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 	smoothStreaming: boolean;
 }) {
 	const [copied, setCopied] = useState(false);
-	const messageTime = formatMessageTime(item.createdAt);
-	const elapsedText =
-		item.type === "assistant" && item.status !== "streaming" && item.streamStats?.elapsedMs !== undefined
-			? formatElapsed(item.streamStats.elapsedMs)
-			: null;
+	const [imagePreviewIndex, setImagePreviewIndex] = useState<number | null>(null);
 	const systemOutputIsLong = item.type === "system" && (item.text.length > 360 || item.text.split("\n").length > 8);
 	async function copyMessage(): Promise<void> {
 		if (!item.text) return;
@@ -1112,34 +1212,15 @@ const TranscriptMessage = memo(function TranscriptMessage({
 			setTimeout(() => setCopied(false), 1400);
 		} catch {}
 	}
-	const assistantStatus =
-		item.type === "assistant"
-			? item.status === "streaming"
-				? "回复中"
-				: item.status === "aborted"
-					? "已中断"
-					: item.status === "error"
-						? "失败"
-						: null
-			: null;
+	const messageImages = item.type === "user" ? (item.images ?? []) : [];
+	const previewImage = imagePreviewIndex === null ? null : (messageImages[imagePreviewIndex] ?? null);
 	return (
 		<div className={`message message-${item.type} ${item.type === "assistant" ? `message-${item.status}` : ""}`}>
 			<div className="message-body">
 				<div className={item.type === "user" ? "message-user-bubble" : "message-content-block"}>
-					<div className="message-role-label">
-						{item.type === "assistant" ? <span className="pi-response-dot" /> : null}
-						<strong>{item.type === "assistant" ? "Pi" : item.type === "user" ? "你" : "系统"}</strong>
-						{item.type === "assistant" && assistantStatus ? (
-							<span className={`message-status status-${item.status}`}>{assistantStatus}</span>
-						) : null}
-						{messageTime ? <time>{messageTime}</time> : null}
-						{elapsedText ? <span className="message-elapsed">用时 {elapsedText}</span> : null}
-					</div>
-					{/* 元信息（模型 / 思考级别 / usage / 成本）放在正文上方，每条回复都有。 */}
-					{item.type === "assistant" ? <AssistantMeta item={item} assistantModel={assistantModel} /> : null}
 					{item.type === "assistant" && hasRenderableAssistantParts(item) ? (
 						<AssistantParts
-							parts={item.parts ?? []}
+							parts={assistantRenderableParts(item)}
 							streaming={item.status === "streaming"}
 							thinkingDisplayMode={thinkingDisplayMode}
 							smoothStreaming={smoothStreaming}
@@ -1147,26 +1228,32 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							onResolveFile={onResolveFile}
 						/>
 					) : item.type === "assistant" && item.thinking ? (
-						<AssistantThinkingPart text={item.thinking} mode={thinkingDisplayMode} />
+						<AssistantThinkingPart
+							text={item.thinking}
+							mode={thinkingDisplayMode}
+							streaming={item.status === "streaming"}
+						/>
 					) : null}
 					{item.type === "user" && item.images?.length ? (
 						<div className="message-image-grid">
-							{item.images.map((image) => (
-								<img
+							{item.images.map((image, index) => (
+								<button
 									key={image.id}
-									src={`data:${image.mimeType};base64,${image.data}`}
-									alt={image.name}
+									type="button"
+									className="message-image-button"
 									title={image.name}
-								/>
+									aria-label={`预览图片 ${image.name}`}
+									onClick={() => setImagePreviewIndex(index)}
+								>
+									<img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name} />
+								</button>
 							))}
 						</div>
 					) : null}
 					{item.type === "assistant" && item.status === "streaming" && !item.text && !item.thinking ? (
 						<output className="message-streaming-placeholder" aria-live="polite">
 							<span className="sr-only">Pi 正在生成回复</span>
-							<span aria-hidden="true" />
-							<span aria-hidden="true" />
-							<span aria-hidden="true" />
+							<ActivitySpark />
 						</output>
 					) : item.type === "assistant" && hasRenderableAssistantParts(item) ? null : systemOutputIsLong ? (
 						<details className="system-output-fold">
@@ -1186,16 +1273,8 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							{item.delivery === "steer" ? "已追加到当前运行" : "已排队等待"}
 						</small>
 					) : null}
-					{item.type === "assistant" && showStats ? (
-						<StreamStats
-							status={item.status}
-							text={item.text}
-							streamStartedAt={item.streamStartedAt}
-							streamStats={item.streamStats}
-						/>
-					) : null}
 				</div>
-				{item.text || (item.type === "user" && forkEntryId) ? (
+				{showAssistantActions && (item.text || forkEntryId || replayText) ? (
 					<div className="message-actions">
 						{item.type === "assistant" && forkEntryId ? (
 							<button
@@ -1237,6 +1316,51 @@ const TranscriptMessage = memo(function TranscriptMessage({
 					</div>
 				) : null}
 			</div>
+			{previewImage
+				? createPortal(
+						<ModalShell
+							title={previewImage.name}
+							onClose={() => setImagePreviewIndex(null)}
+							width="xl"
+							className="message-image-preview-modal"
+							footer={
+								messageImages.length > 1 ? (
+									<div className="message-image-preview-navigation">
+										<button
+											type="button"
+											disabled={imagePreviewIndex === 0}
+											onClick={() => setImagePreviewIndex((current) => Math.max(0, (current ?? 0) - 1))}
+										>
+											上一张
+										</button>
+										<span>
+											{(imagePreviewIndex ?? 0) + 1} / {messageImages.length}
+										</span>
+										<button
+											type="button"
+											disabled={imagePreviewIndex === messageImages.length - 1}
+											onClick={() =>
+												setImagePreviewIndex((current) =>
+													Math.min(messageImages.length - 1, (current ?? 0) + 1),
+												)
+											}
+										>
+											下一张
+										</button>
+									</div>
+								) : undefined
+							}
+						>
+							<div className="message-image-preview">
+								<img
+									src={`data:${previewImage.mimeType};base64,${previewImage.data}`}
+									alt={previewImage.name}
+								/>
+							</div>
+						</ModalShell>,
+						document.body,
+					)
+				: null}
 		</div>
 	);
 });
@@ -1257,7 +1381,11 @@ const TranscriptEventRow = memo(function TranscriptEventRow({
 	return (
 		<div className={`transcript-event-row transcript-event-${item.type}`}>
 			<div className="transcript-event-rail" aria-hidden="true">
-				<AppIcon name={icon} size={13} />
+				{item.type === "thinking_level_change" ? (
+					<PiMark className="pi-inline-mark" />
+				) : (
+					<AppIcon name={icon} size={13} />
+				)}
 			</div>
 			<div className="transcript-event-body">
 				<div className="transcript-event-title">{item.text}</div>
@@ -1284,75 +1412,80 @@ const TranscriptEventRow = memo(function TranscriptEventRow({
 	);
 });
 
-function isTranscriptTimelineEvent(item: TranscriptItem): boolean {
+function transcriptBlockOptions(finalAssistantIds: ReadonlySet<string>): TranscriptBlockOptions<TranscriptItem> {
+	const isProcessAssistant = (item: TranscriptItem): boolean =>
+		item.type === "assistant" &&
+		!finalAssistantIds.has(item.id) &&
+		item.status !== "error" &&
+		item.status !== "aborted";
+	return {
+		isProcessEntry: (item) => item.type === "tool" || isProcessAssistant(item),
+		isBoundaryItem: (item) =>
+			item.type === "user" ||
+			item.type === "system" ||
+			item.type === "compaction" ||
+			item.type === "context_edit" ||
+			item.type === "model_change" ||
+			item.type === "thinking_level_change" ||
+			(item.type === "assistant" && !isProcessAssistant(item)),
+		isProcessError: (item) => item.type === "tool" && item.isError,
+		timing: (item): TranscriptEntryTiming => {
+			if (item.type === "tool") {
+				return {
+					...(item.startedAt !== undefined
+						? { startedAt: item.startedAt }
+						: item.completedAt !== undefined
+							? { startedAt: item.completedAt }
+							: {}),
+					...(item.completedAt !== undefined ? { endedAt: item.completedAt } : {}),
+				};
+			}
+			if (item.type === "assistant" && item.createdAt) {
+				const startedAt = Date.parse(item.createdAt);
+				if (!Number.isFinite(startedAt)) return {};
+				const duration = item.streamStats?.elapsedMs;
+				return {
+					startedAt,
+					...(item.completedAt !== undefined
+						? { endedAt: item.completedAt }
+						: typeof duration === "number" && Number.isFinite(duration) && duration > 0
+							? { endedAt: startedAt + duration }
+							: {}),
+				};
+			}
+			return {};
+		},
+	};
+}
+
+function InlineStatus({ activity }: { activity?: AgentActivity }) {
+	const label = activity?.label ?? "Pi 正在运行";
+	const kind = activity?.kind ?? "working";
 	return (
-		item.type === "compaction" ||
-		item.type === "context_edit" ||
-		item.type === "model_change" ||
-		item.type === "thinking_level_change"
+		<div className="inline-status">
+			<output className={`agent-activity activity-${kind}`} aria-live="polite">
+				<ActivitySpark />
+				<span className="activity-label">{label}</span>
+				{activity && activity.queued > 0 ? <small>{activity.queued} 条排队</small> : null}
+			</output>
+		</div>
 	);
 }
 
-function isTranscriptFinalEntry(item: TranscriptItem): boolean {
-	return (
-		item.type === "assistant" && (item.text.trim().length > 0 || item.status === "error" || item.status === "aborted")
-	);
-}
-
-function isTranscriptProcessEntry(item: TranscriptItem): boolean {
-	return item.type === "tool" || item.type === "assistant";
-}
-
-function isTranscriptProcessError(item: TranscriptItem): boolean {
-	return item.type === "tool" && item.isError;
-}
-
-function transcriptEntryTiming(item: TranscriptItem): TranscriptEntryTiming {
-	if (item.type === "tool") {
-		return {
-			...(item.startedAt !== undefined
-				? { startedAt: item.startedAt }
-				: item.completedAt !== undefined
-					? { startedAt: item.completedAt }
-					: {}),
-			...(item.completedAt !== undefined ? { endedAt: item.completedAt } : {}),
-		};
-	}
-	if (item.type === "assistant" && item.createdAt) {
-		const startedAt = Date.parse(item.createdAt);
-		if (!Number.isFinite(startedAt)) return {};
-		const duration = item.streamStats?.elapsedMs;
-		return {
-			startedAt,
-			...(typeof duration === "number" && Number.isFinite(duration) && duration > 0
-				? { endedAt: startedAt + duration }
-				: {}),
-		};
-	}
-	return {};
-}
-
-const TRANSCRIPT_PROJECTION_OPTIONS: TranscriptTurnProjectionOptions<TranscriptItem> = {
-	isFinalEntry: isTranscriptFinalEntry,
-	isProcessEntry: isTranscriptProcessEntry,
-	isTimelineEvent: isTranscriptTimelineEvent,
-	isProcessError: isTranscriptProcessError,
-	timing: transcriptEntryTiming,
-};
-
-function TranscriptProcessBlock({
+function InlineProcessGroup({
 	block,
 	active,
-	collapsed,
-	onToggle,
+	forceOpen,
+	activity,
 	renderEntry,
 }: {
-	block: Extract<TranscriptTurnBlock<TranscriptItem>, { kind: "process" }>;
+	block: TranscriptBlockProcess<TranscriptItem>;
 	active: boolean;
-	collapsed: boolean;
-	onToggle(collapsed: boolean): void;
+	forceOpen: boolean;
+	activity?: AgentActivity;
 	renderEntry(entry: TurnEntry<TranscriptItem>): ReactNode;
 }) {
+	const [manual, setManual] = useState<boolean | undefined>(undefined);
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		if (!active) return;
@@ -1360,32 +1493,73 @@ function TranscriptProcessBlock({
 		const timer = window.setInterval(() => setNow(Date.now()), 1000);
 		return () => window.clearInterval(timer);
 	}, [active]);
+	const collapsed = forceOpen ? false : resolveProcessCollapsed(manual, { active, errorCount: block.errorCount });
 	const startedAt = block.startedAt;
-	const endedAt = block.endedAt ?? (active ? now : startedAt);
-	const elapsedMs = startedAt !== undefined && endedAt !== undefined ? Math.max(0, endedAt - startedAt) : null;
+	const recordedEnd = block.endedAt;
+	const elapsedMs = processGroupElapsedMs(active, now, startedAt, recordedEnd);
 	const lastItem = block.entries.at(-1)?.item;
-	const thinkingNow =
-		active && lastItem?.type === "assistant" && lastItem.status === "streaming" && !lastItem.text.trim();
-	const label = active ? (thinkingNow ? "正在思考" : "正在处理") : "已处理";
-	const toolCount = block.entries.filter((entry) => entry.item.type === "tool").length;
+	const thinkingNow = active && lastItem?.type === "assistant" && lastItem.status === "streaming";
+	const tools = block.entries.flatMap((entry) => (entry.item.type === "tool" ? [entry.item] : []));
+	const runningTool = [...tools].reverse().find((tool) => tool.status === "running");
+	const completedLabel = completedToolActivitySummary(tools.map((tool) => tool.name));
+	const label = active
+		? runningTool
+			? activeToolActivityLabel(runningTool.name, runningTool.args)
+			: completedLabel || activity?.label || (thinkingNow ? "正在思考" : "正在处理")
+		: completedLabel || "思考过程";
+	const toolCount = tools.length;
+	const thinkingCount = block.entries.filter((entry) => entry.item.type === "assistant").length;
 	return (
-		<>
+		<div className={`process-activity-group grouped${collapsed ? "" : " open"}${active ? " active" : ""}`}>
 			<button
 				type="button"
-				className="turn-process-toggle"
+				className="tool-activity-header"
 				aria-expanded={!collapsed}
-				onClick={() => onToggle(!collapsed)}
+				onClick={() => setManual(!collapsed)}
 			>
-				<AppIcon name="caret" size={13} className={`turn-caret${collapsed ? "" : " open"}`} />
-				<span>{label}</span>
-				{elapsedMs !== null ? <span className="turn-elapsed">{formatTurnElapsed(elapsedMs)}</span> : null}
-				{toolCount > 0 ? <span className="turn-step-count">{toolCount} 个工具</span> : null}
-				{block.errorCount > 0 ? <span className="turn-process-error">{block.errorCount} 个错误</span> : null}
+				<span className="tool-activity-icon" aria-hidden="true">
+					<PiMark className="pi-inline-mark" />
+				</span>
+				<span className={`tool-activity-label${active ? " running" : ""}`}>{label}</span>
+				{active ? <ActivitySpark className="activity-spark-compact" /> : null}
+				{elapsedMs !== null && Math.round(elapsedMs / 1000) > 0 ? (
+					<>
+						<span className="turn-sep" aria-hidden="true">
+							·
+						</span>
+						<span className="tool-activity-count">{formatTurnElapsed(elapsedMs)}</span>
+					</>
+				) : null}
+				{toolCount > 0 ? (
+					<>
+						<span className="turn-sep" aria-hidden="true">
+							·
+						</span>
+						<span className="tool-activity-count">{toolCount} 个工具</span>
+					</>
+				) : null}
+				{thinkingCount > 0 ? (
+					<>
+						<span className="turn-sep" aria-hidden="true">
+							·
+						</span>
+						<span className="tool-activity-count">{thinkingCount} 段思考</span>
+					</>
+				) : null}
+				{block.errorCount > 0 ? (
+					<>
+						<span className="turn-sep" aria-hidden="true">
+							·
+						</span>
+						<span className="tool-activity-count">{block.errorCount} 个错误</span>
+					</>
+				) : null}
+				<span className="tool-activity-caret" aria-hidden="true">
+					<AppIcon name="caret" size={12} />
+				</span>
 			</button>
-			{collapsed ? null : (
-				<div className="turn-process-body">{block.entries.map((entry) => renderEntry(entry))}</div>
-			)}
-		</>
+			{collapsed ? null : <div className="process-activity-body">{block.entries.map(renderEntry)}</div>}
+		</div>
 	);
 }
 
@@ -1393,10 +1567,8 @@ const TranscriptTurns = memo(function TranscriptTurns({
 	items,
 	assistantModel,
 	modelLabels,
-	idPrefix,
+	activity,
 	running,
-	collapsedRounds,
-	onToggleRound,
 	forkEntryIds,
 	forkingEntryId,
 	onFork,
@@ -1410,13 +1582,9 @@ const TranscriptTurns = memo(function TranscriptTurns({
 }: {
 	items: TranscriptItem[];
 	assistantModel?: string;
-	/** `${provider}/${id}` → 展示名；历史消息按各自实际使用的模型取名。 */
 	modelLabels?: Map<string, string>;
-	idPrefix: string;
-	/** 当前 Agent 是否在跑，决定最新一轮中间过程是否默认展开。 */
+	activity?: AgentActivity;
 	running: boolean;
-	collapsedRounds: Record<string, boolean>;
-	onToggleRound(id: string, collapsed: boolean): void;
 	forkEntryIds: Map<string, string>;
 	forkingEntryId: string | null;
 	onFork(entryId: string): void;
@@ -1428,109 +1596,147 @@ const TranscriptTurns = memo(function TranscriptTurns({
 	thinkingDisplayMode: ThinkingDisplayMode;
 	smoothStreaming: boolean;
 }) {
-	const turns = groupTranscriptIntoTurns(items).map((turn) => ({
-		turn,
-		blocks: projectTranscriptTurn(turn, TRANSCRIPT_PROJECTION_OPTIONS),
-	}));
-	let latestProcessBlockKey: string | null = null;
-	const latestTurn = turns.at(-1);
-	if (latestTurn) {
-		for (const block of latestTurn.blocks) {
-			if (block.kind === "process") latestProcessBlockKey = `${idPrefix}:${latestTurn.turn.id}:${block.id}`;
+	const finalAssistantIds = useMemo(() => findFinalAssistantIds(items), [items]);
+	const blocks = useMemo(
+		() => buildInlineTranscriptBlocks(items, transcriptBlockOptions(finalAssistantIds)),
+		[finalAssistantIds, items],
+	);
+	const turnRows = useMemo(() => buildTranscriptTurnRows(items), [items]);
+	const turnByEndIndex = new Map(turnRows.map((row) => [row.endIndex, row.turn]));
+	let latestTurnStartIndex = 0;
+	for (let index = items.length - 1; index >= 0; index -= 1) {
+		if (items[index]?.type === "user") {
+			latestTurnStartIndex = index;
+			break;
 		}
 	}
+	const replayTextByIndex = new Map<number, string>();
+	for (const row of turnRows) {
+		const userText = row.turn.entries.find((entry) => entry.item.type === "user")?.item.text;
+		if (!userText) continue;
+		for (const entry of row.turn.entries) replayTextByIndex.set(entry.index, userText);
+	}
+	let latestAssistantId: string | undefined;
+	for (let index = items.length - 1; index >= 0; index -= 1) {
+		const item = items[index];
+		if (item?.type === "assistant") {
+			latestAssistantId = item.id;
+			break;
+		}
+	}
+	const modelLabelFor = (item: TranscriptItem | undefined): string | undefined => {
+		if (item?.type !== "assistant") return assistantModel;
+		return item.modelId
+			? (modelLabels?.get(`${item.modelProvider ?? ""}/${item.modelId}`) ?? item.modelId)
+			: assistantModel;
+	};
+	const renderFooter = (turn: TranscriptTurn<TranscriptItem> | undefined) => {
+		if (!turn) return null;
+		if (!shouldShowTurnUsageFooter(running, turn === turnRows.at(-1)?.turn)) return null;
+		const assistantItems = turn.entries
+			.map((entry) => entry.item)
+			.filter((item): item is Extract<TranscriptItem, { type: "assistant" }> => item.type === "assistant");
+		const lastAssistant = assistantItems.at(-1);
+		const statsItem = lastAssistant?.id === latestAssistantId ? lastAssistant : undefined;
+		return (
+			<TurnUsageFooter
+				items={assistantItems}
+				assistantModel={modelLabelFor(lastAssistant ?? assistantItems.at(-1))}
+				statsItem={statsItem}
+			/>
+		);
+	};
+	const renderEntry = (entry: TurnEntry<TranscriptItem>, showActions: boolean) => {
+		const item = entry.item;
+		const searchMatch = Boolean(searchQuery?.trim()) && transcriptItemMatches(item, searchQuery ?? "");
+		return (
+			<div
+				className={`transcript-entry entry-${item.type}${searchMatch ? " is-search-match" : ""}${item.id === activeSearchItemId ? " is-search-active" : ""}`}
+				data-transcript-index={entry.index}
+				{...(item.type === "user" ? { "data-minimap-id": item.id } : {})}
+				data-transcript-entry-id={item.id}
+				key={item.id}
+			>
+				{item.type === "tool" ? (
+					<ToolCallCard item={item} revealSearchMatch={item.id === activeSearchItemId} />
+				) : item.type === "compaction" ||
+					item.type === "context_edit" ||
+					item.type === "model_change" ||
+					item.type === "thinking_level_change" ? (
+					<TranscriptEventRow item={item} />
+				) : (
+					<TranscriptMessage
+						item={item}
+						showAssistantActions={
+							showActions &&
+							item.type === "assistant" &&
+							item.status !== "streaming" &&
+							finalAssistantIds.has(item.id)
+						}
+						forkEntryId={item.type === "assistant" ? forkEntryIds.get(item.id) : undefined}
+						forkPending={forkEntryIds.get(item.id) === forkingEntryId}
+						onFork={onFork}
+						onOpenFile={onOpenFile}
+						onResolveFile={onResolveFile}
+						replayText={item.type === "assistant" ? replayTextByIndex.get(entry.index) : undefined}
+						onReplay={onReplay}
+						thinkingDisplayMode={thinkingDisplayMode}
+						smoothStreaming={smoothStreaming}
+					/>
+				)}
+			</div>
+		);
+	};
+	const activeBlockId = findActiveTranscriptProcessBlockId(blocks, latestTurnStartIndex, running);
+	const hasActiveFinalAssistant = Boolean(
+		running &&
+			turnRows
+				.at(-1)
+				?.turn.entries.some(
+					(entry) =>
+						entry.item.type === "assistant" &&
+						finalAssistantIds.has(entry.item.id) &&
+						entry.index >= latestTurnStartIndex,
+				),
+	);
 	return (
 		<>
-			{turns.map(({ turn, blocks }) => {
-				const turnKey = `${idPrefix}:${turn.id}`;
-				const finalAssistantIds = new Set(
-					blocks.flatMap((block) =>
-						block.kind === "entry" &&
+			{blocks.map((block) => {
+				if (block.kind === "entry") {
+					const turn = turnByEndIndex.get(block.entry.index);
+					const activeFinalAssistant =
+						running &&
+						block.entry.index >= latestTurnStartIndex &&
 						block.entry.item.type === "assistant" &&
-						isTranscriptFinalEntry(block.entry.item)
-							? [block.entry.item.id]
-							: [],
-					),
-				);
-				const turnUserText = turn.entries.find((entry) => entry.item.type === "user")?.item.text;
-				const renderEntry = (entry: TranscriptItem, index: number) => {
-					const entryModel =
-						entry.type === "assistant" && entry.modelId
-							? (modelLabels?.get(`${entry.modelProvider ?? ""}/${entry.modelId}`) ?? entry.modelId)
-							: assistantModel;
-					const searchMatch = Boolean(searchQuery?.trim()) && transcriptItemMatches(entry, searchQuery ?? "");
+						finalAssistantIds.has(block.entry.item.id);
 					return (
-						<div
-							className={`transcript-entry entry-${entry.type}${searchMatch ? " is-search-match" : ""}${entry.id === activeSearchItemId ? " is-search-active" : ""}`}
-							data-transcript-index={index}
-							data-minimap-id={entry.id}
-							data-transcript-entry-id={entry.id}
-							key={entry.id}
-						>
-							{entry.type === "tool" ? (
-								<ToolCallCard item={entry} revealSearchMatch={entry.id === activeSearchItemId} />
-							) : entry.type === "compaction" ||
-								entry.type === "context_edit" ||
-								entry.type === "model_change" ||
-								entry.type === "thinking_level_change" ? (
-								<TranscriptEventRow item={entry} />
-							) : (
-								<TranscriptMessage
-									item={entry}
-									assistantModel={entryModel}
-									showStats={entry.type === "assistant" && !hasLaterAssistant(items, index)}
-									forkEntryId={
-										entry.type === "assistant" && finalAssistantIds.has(entry.id)
-											? forkEntryIds.get(entry.id)
-											: undefined
-									}
-									forkPending={
-										entry.type === "assistant" &&
-										finalAssistantIds.has(entry.id) &&
-										forkEntryIds.get(entry.id) === forkingEntryId
-									}
-									onFork={onFork}
-									onOpenFile={onOpenFile}
-									onResolveFile={onResolveFile}
-									replayText={entry.type === "assistant" ? turnUserText : undefined}
-									onReplay={onReplay}
-									thinkingDisplayMode={thinkingDisplayMode}
-									smoothStreaming={smoothStreaming}
-								/>
-							)}
+						<div className={`transcript-row row-${block.entry.item.type}`} key={block.id}>
+							{activeFinalAssistant ? <InlineStatus activity={activity} /> : null}
+							{renderEntry(block.entry, block.entry.item.type === "assistant")}
+							{renderFooter(turn)}
 						</div>
 					);
-				};
+				}
+				const endIndex = block.entries.at(-1)?.index ?? 0;
+				const turn = turnByEndIndex.get(endIndex);
+				const active = running && block.id === activeBlockId;
+				const forceOpen =
+					Boolean(searchQuery?.trim()) &&
+					block.entries.some((entry) => transcriptItemMatches(entry.item, searchQuery ?? ""));
 				return (
-					<section className="turn-group" key={turn.id}>
-						{blocks.map((block) => {
-							if (block.kind === "entry") return renderEntry(block.entry.item, block.entry.index);
-							const blockKey = `${turnKey}:${block.id}`;
-							const active = running && blockKey === latestProcessBlockKey;
-							const searchMatch =
-								Boolean(searchQuery?.trim()) &&
-								block.entries.some((entry) => transcriptItemMatches(entry.item, searchQuery ?? ""));
-							const collapsed = searchMatch
-								? false
-								: resolveProcessCollapsed(collapsedRounds[blockKey], {
-										active,
-										thinkingDisplayMode,
-										errorCount: block.errorCount,
-									});
-							return (
-								<TranscriptProcessBlock
-									key={block.id}
-									block={block}
-									active={active}
-									collapsed={collapsed}
-									onToggle={(nextCollapsed) => onToggleRound(blockKey, nextCollapsed)}
-									renderEntry={(entry) => renderEntry(entry.item, entry.index)}
-								/>
-							);
-						})}
-					</section>
+					<div className="transcript-row row-process" key={block.id}>
+						<InlineProcessGroup
+							block={block}
+							active={active}
+							forceOpen={forceOpen}
+							activity={active ? activity : undefined}
+							renderEntry={(entry) => renderEntry(entry, false)}
+						/>
+						{renderFooter(turn)}
+					</div>
 				);
 			})}
+			{running && activeBlockId === null && !hasActiveFinalAssistant ? <InlineStatus activity={activity} /> : null}
 		</>
 	);
 });
@@ -1548,10 +1754,6 @@ function clientErrorMessage(caught: unknown, fallback: string): string {
 		return "Pi Agent 连接已经断开，请重新打开当前 Agent 以恢复 Session。";
 	}
 	return message || fallback;
-}
-
-function Chevron({ expanded }: { expanded: boolean }) {
-	return <AppIcon name="chevron" size={15} className={`chevron ${expanded ? "expanded" : ""}`} />;
 }
 
 function IconButton({
@@ -2172,8 +2374,6 @@ const TranscriptPane = memo(function TranscriptPane({
 	running,
 	visible,
 	resetKey,
-	collapsedRounds,
-	onToggleRound,
 	forkEntryIds,
 	forkingEntryId,
 	onFork,
@@ -2201,8 +2401,6 @@ const TranscriptPane = memo(function TranscriptPane({
 	visible: boolean;
 	/** 会话切换时变化，用于把滚动重置为贴底。 */
 	resetKey: string;
-	collapsedRounds: Record<string, boolean>;
-	onToggleRound(id: string, collapsed: boolean): void;
 	forkEntryIds: Map<string, string>;
 	forkingEntryId: string | null;
 	onFork(entryId: string): void;
@@ -2361,10 +2559,8 @@ const TranscriptPane = memo(function TranscriptPane({
 							items={items}
 							assistantModel={assistantModel}
 							modelLabels={modelLabels}
-							idPrefix={agentId}
+							activity={activity}
 							running={running}
-							collapsedRounds={collapsedRounds}
-							onToggleRound={onToggleRound}
 							forkEntryIds={forkEntryIds}
 							forkingEntryId={forkingEntryId}
 							onFork={onFork}
@@ -2377,24 +2573,19 @@ const TranscriptPane = memo(function TranscriptPane({
 							smoothStreaming={smoothStreaming}
 						/>
 					)}
-					{activity ? (
-						<div className="transcript-runtime-status">
-							<output className={`agent-activity activity-${activity.kind}`} aria-live="polite">
-								<span className="activity-dots" aria-hidden="true">
-									<span />
-									<span />
-									<span />
-								</span>
-								<span className="activity-label">{activity.label}</span>
-								{activity.queued > 0 ? <small>{activity.queued} 条排队</small> : null}
-							</output>
-						</div>
-					) : null}
 				</div>
 			</div>
 		</div>
 	);
 });
+
+function SessionSwitchLoading() {
+	return (
+		<output className="agent-session-loading" aria-label="正在切换 Session">
+			<PiFlipLoader className="agent-session-loading-loader" />
+		</output>
+	);
+}
 
 export function App() {
 	const [project, setProject] = useState<ProjectSummary | null>(demoMode ? demoProject : null);
@@ -2404,26 +2595,33 @@ export function App() {
 	const startupStartedAtRef = useRef(performance.now());
 	const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
 	const [piSessions, setPiSessions] = useState<PiSessionSummary[]>(demoMode ? demoPiSessions() : []);
+	const [piSessionsByProject, setPiSessionsByProject] = useState<Record<string, PiSessionSummary[]>>(
+		demoMode ? { [sessionPathKey(demoProject.rootPath)]: demoPiSessions() } : {},
+	);
 	const [selectedPiSessionId, setSelectedPiSessionId] = useState<string | null>(null);
-	const [piSessionRenameTarget, setPiSessionRenameTarget] = useState<PiSessionRow | null>(null);
-	const [piSessionDeleteTarget, setPiSessionDeleteTarget] = useState<PiSessionRow | null>(null);
+	const selectedPiSessionIdRef = useRef<string | null>(null);
+	const piSessionsRef = useRef<PiSessionSummary[]>(piSessions);
+	selectedPiSessionIdRef.current = selectedPiSessionId;
+	piSessionsRef.current = piSessions;
+	const [piSessionRenameTarget, setPiSessionRenameTarget] = useState<PiSessionActionTarget | null>(null);
+	const [piSessionDeleteTarget, setPiSessionDeleteTarget] = useState<PiSessionActionTarget | null>(null);
 	const [piSessionBusy, setPiSessionBusy] = useState(false);
 	const [piSessionSwitchingId, setPiSessionSwitchingId] = useState<string | null>(null);
 	const [selection, setSelection] = useState<Selection>(demoMode ? { type: "project" } : { type: "welcome" });
 	const [expanded, setExpanded] = useState<Set<string>>(
 		new Set(demoMode ? ["project:demo-project", "lane:requirements", "work-item:pi-session"] : []),
 	);
+	const [expandedSidebarProjectKeys, setExpandedSidebarProjectKeys] = useState<Set<string>>(
+		loadStoredExpandedSidebarProjectKeys,
+	);
+	const knownSidebarProjectKeys = useRef(new Set(expandedSidebarProjectKeys));
 	const [sessionNotice, setSessionNotice] = useState<string | null>(null);
-	const [sessionRenameDialog, setSessionRenameDialog] = useState<SessionRenameDialogState | null>(null);
-	const [sessionDeleteDialog, setSessionDeleteDialog] = useState<SessionDeleteDialogState | null>(null);
 	const [resetAgentDialog, setResetAgentDialog] = useState<ResetAgentDialogState | null>(null);
 	const [shellRestartDialog, setShellRestartDialog] = useState(false);
 	const [cacheWarmingSaving, setCacheWarmingSaving] = useState(false);
 	const [agentActionsOpen, setAgentActionsOpen] = useState<string | null>(null);
 	const [sessionPanel, setSessionPanel] = useState<SessionPanelState | null>(null);
 	const [sessionPanelLoading, setSessionPanelLoading] = useState(false);
-	const [sessionCreateDraft, setSessionCreateDraft] = useState<SessionCreateDraft | null>(null);
-	const [sessionCreateError, setSessionCreateError] = useState<string | null>(null);
 	const [sessionStatsDialog, setSessionStatsDialog] = useState<SessionStatsDialogState | null>(null);
 	const [sessionStats, setSessionStats] = useState<AgentSessionStats | null>(null);
 	const [sessionStatsLoading, setSessionStatsLoading] = useState(false);
@@ -2460,6 +2658,25 @@ export function App() {
 	const [projectTrustPromptOpen, setProjectTrustPromptOpen] = useState(false);
 	const [piRuntimeStatus, setPiRuntimeStatus] = useState<PiRuntimeStatus | null>(null);
 	const [settingsSection, setSettingsSection] = useState<SettingsSectionId>("runtime");
+
+	useEffect(() => {
+		const rootPath = project?.rootPath;
+		if (!rootPath) return;
+		const key = sidebarProjectKey(rootPath);
+		if (knownSidebarProjectKeys.current.has(key)) return;
+		knownSidebarProjectKeys.current.add(key);
+		setExpandedSidebarProjectKeys((current) => new Set([...current, key]));
+	}, [project?.rootPath]);
+
+	useEffect(() => {
+		try {
+			window.localStorage.setItem(
+				SIDEBAR_EXPANDED_PROJECTS_STORAGE_KEY,
+				JSON.stringify([...expandedSidebarProjectKeys]),
+			);
+		} catch {}
+	}, [expandedSidebarProjectKeys]);
+
 	const settingsContentRef = useRef<HTMLDivElement | null>(null);
 	const [shellPath, setShellPath] = useState("");
 	const [shellCommandPrefix, setShellCommandPrefix] = useState("");
@@ -2473,7 +2690,31 @@ export function App() {
 							id: "demo-user",
 							type: "user",
 							text: "按照交接文档实现登录功能，并给出关键修改。",
+							images: [
+								{
+									id: "demo-user-image",
+									name: "界面截图.png",
+									mimeType: "image/png",
+									data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+								},
+							],
 							createdAt: "2026-09-17T09:30:00.000Z",
+						},
+						{
+							id: "demo-thinking-only",
+							type: "assistant",
+							text: "",
+							thinking: "先确认工作区面板的现有边界，再决定需要补哪些视图。",
+							parts: [
+								{
+									type: "thinking",
+									key: "thinking-0",
+									text: "先确认工作区面板的现有边界，再决定需要补哪些视图。",
+								},
+							],
+							status: "complete",
+							createdAt: "2026-09-17T09:30:02.000Z",
+							completedAt: Date.parse("2026-09-17T09:30:05.000Z"),
 						},
 						{
 							id: "demo-assistant",
@@ -2552,10 +2793,10 @@ export function App() {
 								{
 									type: "text",
 									key: "text-1",
-									text: "工作区面板已补齐文件、更改和运行视图。\n\n### 关键修改\n\n- 文件视图：目录树 + 全宽预览\n- 更改视图：按文件分组的 diff\n\n| 视图 | 状态 |\n| --- | --- |\n| 文件 | 完成 |\n| 更改 | 完成 |\n\n```ts\nconst entries = toolItems.map(projectToolToPanel).filter(Boolean);\n```\n\n行内代码 `WorkPanel.tsx` 与链接 [Pi 文档](https://example.com/pi)。\n\n行内公式 $E = mc^2$ 也应正常渲染。\n\n另外像 `chunk-50EJBNHG.js` 这种来自其它目录的文件不在当前项目里；`小明.txt` 这种项目内唯一同名文件仍能定位。\n\n基础检查已经通过，工作区导航和 diff 展示已更新。",
+									text: "工作区面板已补齐文件、更改和运行视图。\n\n### 关键修改\n\n- 文件视图：目录树 + 全宽预览\n- 更改视图：按文件分组的 diff\n\n| 视图 | 状态 |\n| --- | --- |\n| 文件 | 完成 |\n| 更改 | 完成 |\n\n```ts\nconst entries = toolItems.map(projectToolToPanel).filter(Boolean);\n```\n\n行内代码 `WorkPanel.tsx` 与链接 [Pi 文档](https://example.com/pi)。\n\n绝对路径 `C:\\Projects\\CodePIddy\\docs\\absolute.md` 也应先转成项目相对路径；项目外路径 `D:\\Outside\\missing.md` 只显示为路径文本。\n\n行内公式 $E = mc^2$ 也应正常渲染。\n\n另外像 `chunk-50EJBNHG.js` 这种来自其它目录的文件不在当前项目里；`小明.txt` 这种项目内唯一同名文件仍能定位。\n\n基础检查已经通过，工作区导航和 diff 展示已更新。",
 								},
 							],
-							text: "工作区面板已补齐文件、更改和运行视图。\n\n### 关键修改\n\n- 文件视图：目录树 + 全宽预览\n- 更改视图：按文件分组的 diff\n\n| 视图 | 状态 |\n| --- | --- |\n| 文件 | 完成 |\n| 更改 | 完成 |\n\n```ts\nconst entries = toolItems.map(projectToolToPanel).filter(Boolean);\n```\n\n行内代码 `WorkPanel.tsx` 与链接 [Pi 文档](https://example.com/pi)。\n\n行内公式 $E = mc^2$ 也应正常渲染。\n\n另外像 `chunk-50EJBNHG.js` 这种来自其它目录的文件不在当前项目里；`小明.txt` 这种项目内唯一同名文件仍能定位。\n\n基础检查已经通过，工作区导航和 diff 展示已更新。",
+							text: "工作区面板已补齐文件、更改和运行视图。\n\n### 关键修改\n\n- 文件视图：目录树 + 全宽预览\n- 更改视图：按文件分组的 diff\n\n| 视图 | 状态 |\n| --- | --- |\n| 文件 | 完成 |\n| 更改 | 完成 |\n\n```ts\nconst entries = toolItems.map(projectToolToPanel).filter(Boolean);\n```\n\n行内代码 `WorkPanel.tsx` 与链接 [Pi 文档](https://example.com/pi)。\n\n绝对路径 `C:\\Projects\\CodePIddy\\docs\\absolute.md` 也应先转成项目相对路径；项目外路径 `D:\\Outside\\missing.md` 只显示为路径文本。\n\n行内公式 $E = mc^2$ 也应正常渲染。\n\n另外像 `chunk-50EJBNHG.js` 这种来自其它目录的文件不在当前项目里；`小明.txt` 这种项目内唯一同名文件仍能定位。\n\n基础检查已经通过，工作区导航和 diff 展示已更新。",
 							status: "complete",
 							streamStats: { tokens: 150, estimated: false, elapsedMs: 6000 },
 							usage: {
@@ -2605,7 +2846,6 @@ export function App() {
 			: {},
 	);
 	const [drafts, setDrafts] = useState<Record<string, string>>({});
-	const [collapsedRounds, setCollapsedRounds] = useState<Record<string, boolean>>({});
 	// 右侧工作区面板启动时始终收起；宽度记忆仍然保留，只有可见性不跨会话恢复。
 	const [workPanelVisible, setWorkPanelVisible] = useState(false);
 	// 消息里的文件 chip 把「打开这个文件」的请求交给工作区面板；nonce 保证同一路径
@@ -2619,15 +2859,18 @@ export function App() {
 			const cached = messageFileResolutionCache.current.get(cacheKey);
 			if (cached) return cached;
 			const result = (async () => {
+				const absolute = isAbsoluteFilePath(path);
 				const target = openProjectRoot ? toProjectRelativePath(path, openProjectRoot) : path;
 				if (!openProjectRoot || !("codepiddy" in window)) return { target, matchCount: 0 };
 				if (!target) {
+					if (absolute) return { target: null, matchCount: 0 };
 					const matches = await findProjectFileMatches(openProjectRoot, path);
 					return { target: matches.length === 1 ? (matches[0] ?? null) : null, matchCount: matches.length };
 				}
 				if (await window.codepiddy.workspaceFileExists(openProjectRoot, target)) {
 					return { target, matchCount: 0 };
 				}
+				if (absolute) return { target: null, matchCount: 0 };
 				const matches = await findProjectFileMatches(openProjectRoot, path);
 				return { target: matches.length === 1 ? (matches[0] ?? null) : null, matchCount: matches.length };
 			})();
@@ -2670,6 +2913,12 @@ export function App() {
 	);
 	const clearWorkPanelFileRequest = useCallback(() => setWorkPanelFileRequest(null), []);
 	const [sidebarWidth, setSidebarWidth] = useState(loadStoredSidebarWidth);
+	const [sidebarVisible, setSidebarVisible] = useState(loadStoredSidebarVisible);
+	useEffect(() => {
+		try {
+			window.localStorage.setItem("codepiddy.sidebar.visible", String(sidebarVisible));
+		} catch {}
+	}, [sidebarVisible]);
 	const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
 	const [agentActivities, setAgentActivities] = useState<Record<string, AgentActivity>>(
 		demoMode ? { "CODE-001": { label: "Pi 正在处理", kind: "working", queued: 0 } } : {},
@@ -2712,6 +2961,7 @@ export function App() {
 	const [modelPickerSelectedIndex, setModelPickerSelectedIndex] = useState(0);
 	const [fileMatches, setFileMatches] = useState<string[]>([]);
 	const activeAssistantIds = useRef(new Map<string, string>());
+	const piSessionSwitchTargets = useRef(new Map<string, string>());
 	const pendingToolFailures = useRef(new Map<string, ToolRecoveryOffer>());
 	const extensionUiResponsesInFlight = useRef(new Set<string>());
 	const agentCommandLoads = useRef(new Map<string, Promise<AgentCommandOption[]>>());
@@ -2720,6 +2970,7 @@ export function App() {
 	const projectRef = useRef<ProjectSummary | null>(project);
 	projectRef.current = project;
 	const piSessionRefreshSequenceRef = useRef(0);
+	const piSessionProjectLoads = useRef(new Map<string, Promise<PiSessionSummary[]>>());
 	const imageInputRef = useRef<HTMLInputElement | null>(null);
 	const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
 	const modelSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -2826,6 +3077,7 @@ export function App() {
 				return;
 			}
 			setPiSessions(sessions);
+			setPiSessionsByProject((current) => ({ ...current, [sessionPathKey(projectRoot)]: sessions }));
 			setSelectedPiSessionId((current) =>
 				current && sessions.some((session) => session.sessionId === current) ? current : null,
 			);
@@ -2837,6 +3089,45 @@ export function App() {
 	useEffect(() => {
 		void refreshPiSessions();
 	}, [refreshPiSessions]);
+
+	useEffect(() => {
+		if (!project) return;
+		const key = sessionPathKey(project.rootPath);
+		setPiSessionsByProject((current) => (current[key] === piSessions ? current : { ...current, [key]: piSessions }));
+	}, [piSessions, project]);
+
+	const loadProjectPiSessions = useCallback(async (projectRoot: string): Promise<PiSessionSummary[]> => {
+		const key = sessionPathKey(projectRoot);
+		const existing = piSessionProjectLoads.current.get(key);
+		if (existing) return existing;
+		const load = (async () => {
+			if (demoMode || !("codepiddy" in window)) return demoPiSessions();
+			return await window.codepiddy.listPiSessions({ projectRoot });
+		})();
+		piSessionProjectLoads.current.set(key, load);
+		try {
+			const sessions = await load;
+			setPiSessionsByProject((current) => ({ ...current, [key]: sessions }));
+			if (projectRef.current && sessionPathKey(projectRef.current.rootPath) === key) {
+				setPiSessions(sessions);
+			}
+			return sessions;
+		} catch (caught) {
+			showSettingsToast(caught instanceof Error ? caught.message : "读取 Pi Sessions 失败", "error");
+			return [];
+		} finally {
+			piSessionProjectLoads.current.delete(key);
+		}
+	}, []);
+
+	useEffect(() => {
+		if (demoMode) return;
+		for (const recent of recentProjects) {
+			if (recent.available && sessionPathKey(recent.rootPath) !== sessionPathKey(project?.rootPath ?? "")) {
+				void loadProjectPiSessions(recent.rootPath);
+			}
+		}
+	}, [loadProjectPiSessions, project?.rootPath, recentProjects]);
 
 	const activeAgentIdRef = useRef<string | null>(null);
 	activeAgentIdRef.current = activeAgentId;
@@ -3308,7 +3599,17 @@ export function App() {
 
 	const updateAgentActivity = useCallback((agentId: string, activity: AgentActivity | null): void => {
 		setAgentActivities((current) => {
-			if (activity) return { ...current, [agentId]: activity };
+			if (activity) {
+				const existing = current[agentId];
+				if (
+					existing?.label === activity.label &&
+					existing.kind === activity.kind &&
+					existing.queued === activity.queued
+				) {
+					return current;
+				}
+				return { ...current, [agentId]: activity };
+			}
 			if (!(agentId in current)) return current;
 			const next = { ...current };
 			delete next[agentId];
@@ -3398,6 +3699,35 @@ export function App() {
 						sessionPathKey(session.path) === pathKey ? { ...session, activity } : session,
 					),
 				);
+				setPiSessionsByProject((current) =>
+					Object.fromEntries(
+						Object.entries(current).map(([projectRoot, sessions]) => [
+							projectRoot,
+							sessions.map((session) =>
+								sessionPathKey(session.path) === pathKey ? { ...session, activity } : session,
+							),
+						]),
+					),
+				);
+				const selectedSession = piSessionsRef.current.find(
+					(session) => session.sessionId === selectedPiSessionIdRef.current,
+				);
+				if (
+					shouldClearAgentActivityForSessionStatus(
+						selectedSession?.path,
+						clientEvent.piSessionPath,
+						activity,
+						sessionPathKey,
+					)
+				) {
+					updateAgentActivity(agentInstanceId, null);
+				}
+				return;
+			}
+			const switchTargetPath = piSessionSwitchTargets.current.get(agentInstanceId);
+			if (!acceptsSessionSwitchEvent(switchTargetPath, clientEvent.piSessionPath, sessionPathKey)) {
+				// Switching sessions does not stop the previous Pi process. Ignore its
+				// in-flight transcript events until the target session is active.
 				return;
 			}
 			const locator: AgentInstanceLocator = {
@@ -3470,7 +3800,7 @@ export function App() {
 				) {
 					updateAgentStatus(clientEvent, event.status);
 					if (event.status === "running") {
-						updateAgentActivity(agentInstanceId, { label: "Pi 正在处理", kind: "working", queued: 0 });
+						updateAgentActivity(agentInstanceId, { label: "Pi 正在运行", kind: "working", queued: 0 });
 					} else if (event.status !== "waiting") {
 						updateAgentActivity(agentInstanceId, null);
 						if (event.status === "failed") finishActiveAssistant(undefined, "error");
@@ -3480,7 +3810,7 @@ export function App() {
 			}
 			if (type === "agent_start" || type === "turn_start") {
 				updateAgentStatus(clientEvent, "running");
-				updateAgentActivity(agentInstanceId, { label: "Pi 正在思考", kind: "working", queued: 0 });
+				updateAgentActivity(agentInstanceId, { label: "Pi 正在运行", kind: "working", queued: 0 });
 			}
 			if (type === "agent_end") {
 				const lastAssistant = Array.isArray(event.messages)
@@ -3583,6 +3913,7 @@ export function App() {
 					if (update.type === "text_delta" && typeof update.delta === "string") {
 						const delta = update.delta;
 						const snapshotParts = partialAssistantParts(update.partial);
+						updateAgentActivity(agentInstanceId, { label: "正在生成回复", kind: "working", queued: 0 });
 						pendingToolFailures.current.delete(agentInstanceId);
 						setToolRecoveryOffers((current) => {
 							if (!(agentInstanceId in current)) return current;
@@ -3670,9 +4001,12 @@ export function App() {
 					finishActiveAssistant(message);
 					if (extractMessageText(message.content)) markAgentUnread(agentInstanceId);
 					const status = assistantMessageStatus(message);
+					const hasToolCall = assistantTranscriptParts(message.content).some((part) => part.type === "toolCall");
 					updateAgentActivity(
 						agentInstanceId,
-						status === "complete" ? { label: "正在处理后续步骤", kind: "working", queued: 0 } : null,
+						status === "complete" && hasToolCall
+							? { label: "正在处理后续步骤", kind: "working", queued: 0 }
+							: null,
 					);
 				}
 				return;
@@ -3917,13 +4251,6 @@ export function App() {
 		if (!("codepiddy" in window)) return;
 		return window.codepiddy.onAgentEvent(handleAgentEvent);
 	}, [handleAgentEvent]);
-
-	useEffect(() => {
-		if (sessionPanel) return;
-		setSessionCreateDraft(null);
-		setSessionCreateError(null);
-		setSessionDeleteDialog(null);
-	}, [sessionPanel]);
 
 	useEffect(() => {
 		if (sessionPanel || selection.type !== "agent" || !activeAgentId) return;
@@ -4191,14 +4518,17 @@ export function App() {
 		try {
 			const nextProject = await window.codepiddy.openProject();
 			if (!nextProject) return;
-			if (project && project.rootPath.toLowerCase() !== nextProject.rootPath.toLowerCase()) {
-				await window.codepiddy.closeProject(project.rootPath);
-			}
+			setPiSessions(piSessionsByProject[sessionPathKey(nextProject.rootPath)] ?? []);
 			setProject(nextProject);
 			setSelectedPiSessionId(null);
-			setRecentProjects(await window.codepiddy.listRecentProjects());
+			const freshProjects = await window.codepiddy.listRecentProjects();
+			setRecentProjects((current) => mergeRecentProjects(current, freshProjects));
 			setSelection({ type: "project" });
-			setExpanded(new Set([`project:${nextProject.id}`, "lane:requirements", "lane:bugs"]));
+			setExpanded((current) => {
+				const next = new Set(current);
+				next.add(`project:${nextProject.id}`);
+				return next;
+			});
 		} catch (caught) {
 			setError(caught instanceof Error ? caught.message : "打开项目失败");
 		} finally {
@@ -4206,27 +4536,52 @@ export function App() {
 		}
 	}
 
-	async function switchProject(recent: RecentProject): Promise<void> {
-		if (!recent.available) return;
+	async function switchProject(recent: RecentProject, sessionToOpen?: PiSessionRow): Promise<ProjectSummary | null> {
+		if (!recent.available) return null;
 		if (project?.rootPath.toLowerCase() === recent.rootPath.toLowerCase()) {
-			setSelectedPiSessionId(null);
-			setSelection({ type: "project" });
-			return;
+			if (sessionToOpen) await selectPiSession(sessionToOpen);
+			else {
+				setSelectedPiSessionId(null);
+				setSelection({ type: "project" });
+			}
+			return project;
 		}
 		setBusy(true);
 		setError(null);
 		try {
-			const previousProject = project;
 			const nextProject = await window.codepiddy.openRecentProject(recent.rootPath);
-			if (previousProject) await window.codepiddy.closeProject(previousProject.rootPath);
+			setPiSessions(piSessionsByProject[sessionPathKey(nextProject.rootPath)] ?? []);
 			setProject(nextProject);
 			setSelectedPiSessionId(null);
-			setRecentProjects(await window.codepiddy.listRecentProjects());
+			const freshProjects = await window.codepiddy.listRecentProjects();
+			setRecentProjects((current) => mergeRecentProjects(current, freshProjects));
 			setSelection({ type: "project" });
-			setExpanded(new Set([`project:${nextProject.id}`, "lane:requirements", "lane:bugs"]));
+			setExpanded((current) => {
+				const next = new Set(current);
+				next.add(`project:${nextProject.id}`);
+				return next;
+			});
+			if (sessionToOpen) {
+				const locator = await ensureAgentSelection(nextProject);
+				if (locator) {
+					if (!sessionToOpen.cwdExists) {
+						setPiSessionCwdDialog({
+							locator,
+							row: sessionToOpen,
+							previousSessionId: null,
+							projectRoot: nextProject.rootPath,
+						});
+					} else {
+						await performPiSessionSwitch(sessionToOpen, locator, null, undefined, nextProject.rootPath);
+					}
+				}
+			}
+			return nextProject;
 		} catch (caught) {
 			setError(caught instanceof Error ? caught.message : "切换项目失败");
-			setRecentProjects(await window.codepiddy.listRecentProjects());
+			const freshProjects = await window.codepiddy.listRecentProjects();
+			setRecentProjects((current) => mergeRecentProjects(current, freshProjects));
+			return null;
 		} finally {
 			setBusy(false);
 		}
@@ -4328,19 +4683,12 @@ export function App() {
 	async function forgetRecentProject(recent: RecentProject): Promise<void> {
 		if (project?.rootPath.toLowerCase() === recent.rootPath.toLowerCase()) return;
 		try {
-			setRecentProjects(await window.codepiddy.forgetRecentProject(recent.rootPath));
+			await window.codepiddy.forgetRecentProject(recent.rootPath);
+			const removedKey = sessionPathKey(recent.rootPath);
+			setRecentProjects((current) => current.filter((item) => sessionPathKey(item.rootPath) !== removedKey));
 		} catch (caught) {
 			setError(caught instanceof Error ? caught.message : "移除最近项目失败");
 		}
-	}
-
-	function toggle(key: string): void {
-		setExpanded((current) => {
-			const next = new Set(current);
-			if (next.has(key)) next.delete(key);
-			else next.add(key);
-			return next;
-		});
 	}
 
 	async function createAgent(slot: AgentSlotSummary): Promise<void> {
@@ -4664,26 +5012,6 @@ export function App() {
 				role: slot.role,
 				displayName: slot.displayName,
 				snapshot: demoSessionSnapshot,
-				sessions: [
-					{
-						sessionId: "demo-session",
-						name: "登录功能实现",
-						preview: "按照 design.md 和 tasks.md 实现登录功能。",
-						messageCount: 6,
-						createdAt: "2026-09-17T02:10:00.000Z",
-						updatedAt: "2026-09-17T02:38:00.000Z",
-						isCurrent: true,
-					},
-					{
-						sessionId: "demo-session-old",
-						name: "会话过期边界",
-						preview: "修复 Review Agent 提出的会话过期边界问题。",
-						messageCount: 12,
-						createdAt: "2026-09-16T09:00:00.000Z",
-						updatedAt: "2026-09-16T09:30:00.000Z",
-						isCurrent: false,
-					},
-				],
 			});
 			return;
 		}
@@ -4696,15 +5024,11 @@ export function App() {
 				workItemId: workItem.id,
 				role: slot.role,
 			};
-			const [snapshot, sessions] = await Promise.all([
-				window.codepiddy.getAgentSessionSnapshot(locator),
-				window.codepiddy.listAgentSessions(locator),
-			]);
+			const snapshot = await window.codepiddy.getAgentSessionSnapshot(locator);
 			setSessionPanel({
 				...locator,
 				displayName: slot.displayName,
 				snapshot,
-				sessions,
 			});
 			setAgentSessionSnapshots((current) => ({ ...current, [slot.currentInstanceId!]: snapshot }));
 		} catch (caught) {
@@ -4714,17 +5038,17 @@ export function App() {
 		}
 	}
 
-	async function ensureAgentSelection(): Promise<AgentInstanceLocator | null> {
-		if (!project) return null;
+	async function ensureAgentSelection(projectContext = project): Promise<AgentInstanceLocator | null> {
+		if (!projectContext) return null;
 		if (demoMode || !("codepiddy" in window)) {
-			for (const lane of project.lanes) {
+			for (const lane of projectContext.lanes) {
 				for (const item of lane.workItems) {
 					for (const slot of item.agentSlots) {
 						if (!slot.currentInstanceId) continue;
 						setSelection({ type: "agent", lane: lane.kind, workItemId: item.id, role: slot.role });
 						return {
 							agentInstanceId: slot.currentInstanceId,
-							projectId: project.id,
+							projectId: projectContext.id,
 							workItemId: item.id,
 							role: slot.role,
 						};
@@ -4733,8 +5057,8 @@ export function App() {
 			}
 			return null;
 		}
-		const locator = await window.codepiddy.ensureProjectAgent(project.rootPath);
-		const existingLane = project.lanes.find((candidate) =>
+		const locator = await window.codepiddy.ensureProjectAgent(projectContext.rootPath);
+		const existingLane = projectContext.lanes.find((candidate) =>
 			candidate.workItems.some(
 				(item) =>
 					item.id === locator.workItemId &&
@@ -4752,7 +5076,7 @@ export function App() {
 			});
 			return locator;
 		}
-		const refreshedProject = await window.codepiddy.refreshProject(project.rootPath);
+		const refreshedProject = await window.codepiddy.refreshProject(projectContext.rootPath);
 		setProject(refreshedProject);
 		const lane = refreshedProject.lanes.find((candidate) =>
 			candidate.workItems.some((item) => item.id === locator.workItemId),
@@ -4770,20 +5094,28 @@ export function App() {
 		if (!project || piSessionSwitchingId) return;
 		if (selectedPiSessionId === row.sessionId && selection.type === "agent") return;
 		const previousSessionId = selectedPiSessionId;
+		const switchStartedAt = performance.now();
+		setPiSessionSwitchingId(row.sessionId);
 		try {
-			const locator = await ensureAgentSelection();
-			if (!locator) return;
+			const locator = activeAgentLocator ?? (await ensureAgentSelection());
+			if (!locator) {
+				setPiSessionSwitchingId(null);
+				return;
+			}
 			if (!row.cwdExists) {
-				setPiSessionCwdDialog({ locator, row, previousSessionId });
+				setPiSessionSwitchingId(null);
+				setPiSessionCwdDialog({ locator, row, previousSessionId, projectRoot: project.rootPath });
 				return;
 			}
 			if (demoMode || !("codepiddy" in window)) {
 				setSelectedPiSessionId(row.sessionId);
+				setPiSessionSwitchingId(null);
 				return;
 			}
-			await performPiSessionSwitch(row, locator, previousSessionId);
+			await performPiSessionSwitch(row, locator, previousSessionId, undefined, undefined, switchStartedAt);
 		} catch (caught) {
 			setSelectedPiSessionId(previousSessionId);
+			setPiSessionSwitchingId(null);
 			showSettingsToast(caught instanceof Error ? caught.message : "切换 Pi Session 失败", "error");
 		}
 	}
@@ -4793,24 +5125,32 @@ export function App() {
 		locator: AgentInstanceLocator,
 		previousSessionId: string | null,
 		missingCwdAction?: "continue" | "fork",
+		projectRoot = project?.rootPath,
+		switchStartedAt = performance.now(),
 	): Promise<boolean> {
-		if (!project) return false;
-		const startedAt = performance.now();
+		if (!projectRoot) return false;
+		const targetSessionPath = sessionPathKey(row.path);
+		piSessionSwitchTargets.current.set(locator.agentInstanceId, targetSessionPath);
 		setPiSessionSwitchingId(row.sessionId);
+		setSelectedPiSessionId(row.sessionId);
 		try {
 			activeAssistantIds.current.delete(locator.agentInstanceId);
 			pendingToolFailures.current.delete(locator.agentInstanceId);
 			const sessions = await window.codepiddy.switchPiSession({
-				projectRoot: project.rootPath,
+				projectRoot,
 				sessionPath: row.path,
 				...(missingCwdAction ? { missingCwdAction } : {}),
 			});
 			setPiSessions(sessions);
 			setSelectedPiSessionId(row.sessionId);
-			const [modelResult, snapshotResult] = await Promise.allSettled([
-				window.codepiddy.getAgentModelSelection(locator),
-				window.codepiddy.getAgentSessionSnapshot(locator),
+			const [settledSelections, pendingRequest] = await Promise.all([
+				Promise.allSettled([
+					window.codepiddy.getAgentModelSelection(locator),
+					window.codepiddy.getAgentSessionSnapshot(locator),
+				]),
+				window.codepiddy.getPendingExtensionUiRequest(locator).catch(() => null),
 			]);
+			const [modelResult, snapshotResult] = settledSelections;
 			if (modelResult.status === "fulfilled") {
 				setModelSelections((current) => ({ ...current, [locator.agentInstanceId]: modelResult.value }));
 			}
@@ -4820,17 +5160,27 @@ export function App() {
 					...current,
 					[locator.agentInstanceId]: snapshotResult.value,
 				}));
-				setAgentActivities((current) => {
-					const next = { ...current };
-					if (snapshotResult.value.isStreaming) {
-						next[locator.agentInstanceId] = { label: "Pi 正在处理", kind: "working", queued: 0 };
-					} else {
-						delete next[locator.agentInstanceId];
-					}
-					return next;
-				});
 			}
-			const pendingRequest = await window.codepiddy.getPendingExtensionUiRequest(locator).catch(() => null);
+			const switchedSession =
+				sessions.find((session) => session.sessionId === row.sessionId) ??
+				(snapshotResult.status === "fulfilled"
+					? sessions.find((session) => session.sessionId === snapshotResult.value.sessionId)
+					: undefined);
+			const activityState = resolveSessionSwitchActivityState(
+				switchedSession?.activity,
+				snapshotResult.status === "fulfilled" ? snapshotResult.value : null,
+			);
+			setAgentActivities((current) => {
+				const next = { ...current };
+				if (activityState === "running") {
+					next[locator.agentInstanceId] = { label: "Pi 正在处理", kind: "working", queued: 0 };
+				} else if (activityState === "waiting") {
+					next[locator.agentInstanceId] = { label: "等待 Pi 确认", kind: "waiting", queued: 0 };
+				} else {
+					delete next[locator.agentInstanceId];
+				}
+				return next;
+			});
 			if (pendingRequest) {
 				setPendingExtensionUiRequests((current) => ({
 					...current,
@@ -4852,7 +5202,14 @@ export function App() {
 			showSettingsToast(caught instanceof Error ? caught.message : "切换 Pi Session 失败", "error");
 			return false;
 		} finally {
-			const remaining = Math.max(0, MIN_PI_SESSION_SWITCH_LOADING_MS - (performance.now() - startedAt));
+			if (piSessionSwitchTargets.current.get(locator.agentInstanceId) === targetSessionPath) {
+				piSessionSwitchTargets.current.delete(locator.agentInstanceId);
+			}
+			const remaining = remainingSessionSwitchLoadingMs(
+				switchStartedAt,
+				performance.now(),
+				MIN_PI_SESSION_SWITCH_LOADING_MS,
+			);
 			if (remaining > 0) await new Promise((resolve) => window.setTimeout(resolve, remaining));
 			setPiSessionSwitchingId(null);
 		}
@@ -4875,6 +5232,7 @@ export function App() {
 				piSessionCwdDialog.locator,
 				piSessionCwdDialog.previousSessionId,
 				action,
+				piSessionCwdDialog.projectRoot,
 			);
 			if (switched) setPiSessionCwdDialog(null);
 		} finally {
@@ -4912,26 +5270,28 @@ export function App() {
 	}
 
 	async function renamePiSession(): Promise<void> {
-		if (!project || piSessionBusy || !piSessionRenameTarget || !piSessionRenameTarget.name.trim()) return;
+		if (piSessionBusy || !piSessionRenameTarget || !piSessionRenameTarget.row.name.trim()) return;
+		const target = piSessionRenameTarget;
+		const projectRoot = target.projectRoot;
+		const key = sessionPathKey(projectRoot);
 		setPiSessionBusy(true);
 		try {
 			if (demoMode) {
-				const name = piSessionRenameTarget.name.trim();
-				setPiSessions((current) =>
-					current.map((session) =>
-						session.sessionId === piSessionRenameTarget.sessionId ? { ...session, name } : session,
-					),
-				);
+				const name = target.row.name.trim();
+				const update = (current: PiSessionSummary[]) =>
+					current.map((session) => (session.sessionId === target.row.sessionId ? { ...session, name } : session));
+				setPiSessions(update);
+				setPiSessionsByProject((current) => ({ ...current, [key]: update(current[key] ?? []) }));
 				setPiSessionRenameTarget(null);
 				return;
 			}
-			setPiSessions(
-				await window.codepiddy.renamePiSession({
-					projectRoot: project.rootPath,
-					sessionPath: piSessionRenameTarget.path,
-					name: piSessionRenameTarget.name.trim(),
-				}),
-			);
+			const sessions = await window.codepiddy.renamePiSession({
+				projectRoot,
+				sessionPath: target.row.path,
+				name: target.row.name.trim(),
+			});
+			setPiSessionsByProject((current) => ({ ...current, [key]: sessions }));
+			if (projectRef.current && sessionPathKey(projectRef.current.rootPath) === key) setPiSessions(sessions);
 			setPiSessionRenameTarget(null);
 		} catch (caught) {
 			showSettingsToast(caught instanceof Error ? caught.message : "重命名 Pi Session 失败", "error");
@@ -4941,16 +5301,21 @@ export function App() {
 	}
 
 	async function deletePiSession(): Promise<void> {
-		if (!project || !piSessionDeleteTarget) return;
+		if (!piSessionDeleteTarget) return;
+		const target = piSessionDeleteTarget;
+		const projectRoot = target.projectRoot;
+		const key = sessionPathKey(projectRoot);
 		setPiSessionBusy(true);
 		try {
 			const sessions = await window.codepiddy.deletePiSession({
-				projectRoot: project.rootPath,
-				sessionPath: piSessionDeleteTarget.path,
+				projectRoot,
+				sessionPath: target.row.path,
 			});
-			setPiSessions(sessions);
+			setPiSessionsByProject((current) => ({ ...current, [key]: sessions }));
+			const isCurrentProject = Boolean(projectRef.current && sessionPathKey(projectRef.current.rootPath) === key);
+			if (isCurrentProject) setPiSessions(sessions);
 			setPiSessionDeleteTarget(null);
-			if (selectedPiSessionId === piSessionDeleteTarget.sessionId) {
+			if (isCurrentProject && selectedPiSessionId === target.row.sessionId) {
 				const next = sessions[0] ?? null;
 				if (next)
 					await selectPiSession({
@@ -5037,110 +5402,6 @@ export function App() {
 		void window.codepiddy.openExternalUrl(url).catch((caught: unknown) => {
 			setError(caught instanceof Error ? caught.message : "打开链接失败");
 		});
-	}
-
-	async function importAgentSession(): Promise<void> {
-		if (!sessionPanel) return;
-		if (demoMode) {
-			setSessionPanel((current) =>
-				current
-					? {
-							...current,
-							sessions: [
-								{
-									sessionId: `imported-${current.sessions.length + 1}`,
-									name: "导入的会话",
-									preview: "从 JSONL 文件导入",
-									messageCount: 8,
-									createdAt: new Date().toISOString(),
-									updatedAt: new Date().toISOString(),
-									isCurrent: true,
-								},
-								...current.sessions.map((session) => ({ ...session, isCurrent: false })),
-							],
-						}
-					: current,
-			);
-			setSessionNotice("会话已导入。");
-			return;
-		}
-		if (!("codepiddy" in window)) return;
-		setSessionPanelLoading(true);
-		setError(null);
-		try {
-			const result = await window.codepiddy.importAgentSession({
-				agentInstanceId: sessionPanel.agentInstanceId,
-				projectId: sessionPanel.projectId,
-				workItemId: sessionPanel.workItemId,
-				role: sessionPanel.role,
-			});
-			if (!result) return;
-			setSessionPanel((current) =>
-				current ? { ...current, snapshot: result.snapshot, sessions: result.sessions } : current,
-			);
-			setAgentSessionSnapshots((current) => ({
-				...current,
-				[sessionPanel.agentInstanceId]: result.snapshot,
-			}));
-			setDrafts((current) => ({ ...current, [sessionPanel.agentInstanceId]: "" }));
-			setSessionNotice("会话已导入并切换。");
-		} catch (caught) {
-			setError(caught instanceof Error ? caught.message : "导入会话失败");
-		} finally {
-			setSessionPanelLoading(false);
-		}
-	}
-
-	async function renameAgentSession(): Promise<void> {
-		if (!sessionRenameDialog || sessionPanelLoading) return;
-		const name = sessionRenameDialog.name.trim();
-		if (!name) return;
-		const locator = sessionRenameDialog.locator;
-		setSessionPanelLoading(true);
-		setError(null);
-		try {
-			if (demoMode) {
-				setSessionPanel((current) =>
-					current
-						? {
-								...current,
-								snapshot: { ...current.snapshot, sessionName: name },
-								sessions: current.sessions.map((session) =>
-									session.sessionId === current.snapshot.sessionId ? { ...session, name } : session,
-								),
-							}
-						: current,
-				);
-				setAgentSessionSnapshots((current) => {
-					const snapshot = current[locator.agentInstanceId];
-					return snapshot
-						? { ...current, [locator.agentInstanceId]: { ...snapshot, sessionName: name } }
-						: current;
-				});
-				setSessionRenameDialog(null);
-				setSessionNotice(`Session 已重命名为：${name}`);
-				return;
-			}
-			if (!("codepiddy" in window)) return;
-			await window.codepiddy.invokeAgentBuiltinCommand({ ...locator, name: "name", args: name });
-			const [snapshot, sessions] = await Promise.all([
-				window.codepiddy.getAgentSessionSnapshot(locator),
-				window.codepiddy.listAgentSessions(locator),
-			]);
-			setSessionPanel((current) =>
-				current && current.agentInstanceId === locator.agentInstanceId
-					? { ...current, snapshot, sessions }
-					: current,
-			);
-			setAgentSessionSnapshots((current) => ({ ...current, [locator.agentInstanceId]: snapshot }));
-			setSessionRenameDialog(null);
-			setSessionNotice(`Session 已重命名为：${name}`);
-			await refreshPiSessions();
-		} catch (caught) {
-			setError(caught instanceof Error ? caught.message : "重命名会话失败");
-		} finally {
-			setSessionPanelLoading(false);
-		}
 	}
 
 	function closeAuthDialog(): void {
@@ -5249,6 +5510,39 @@ export function App() {
 		}
 	}
 
+	async function importAgentSession(): Promise<void> {
+		if (!sessionPanel || !project) return;
+		const locator = {
+			agentInstanceId: sessionPanel.agentInstanceId,
+			projectId: sessionPanel.projectId,
+			workItemId: sessionPanel.workItemId,
+			role: sessionPanel.role,
+		};
+		if (demoMode) {
+			setSessionNotice("演示模式：会话已导入。");
+			return;
+		}
+		setSessionPanelLoading(true);
+		setError(null);
+		try {
+			const result = await window.codepiddy.importAgentSession(locator);
+			if (!result) return;
+			setAgentSessionSnapshots((current) => ({
+				...current,
+				[locator.agentInstanceId]: result.snapshot,
+			}));
+			setDrafts((current) => ({ ...current, [locator.agentInstanceId]: "" }));
+			await refreshPiSessions();
+			setSelectedPiSessionId(result.snapshot.sessionId || null);
+			setSessionPanel(null);
+			setSessionNotice("会话已导入并切换。");
+		} catch (caught) {
+			setError(caught instanceof Error ? caught.message : "导入会话失败");
+		} finally {
+			setSessionPanelLoading(false);
+		}
+	}
+
 	async function forkAgentSession(entryId: string, target?: AgentInstanceLocator): Promise<void> {
 		const locator =
 			target ??
@@ -5272,16 +5566,14 @@ export function App() {
 			}
 			const result = await window.codepiddy.forkAgentSession({ ...locator, entryId });
 			if (result.cancelled) return;
-			const sessions = await window.codepiddy.listAgentSessions(locator);
-			setSessionPanel((current) =>
-				current && current.agentInstanceId === locator.agentInstanceId
-					? { ...current, snapshot: result.snapshot, sessions }
-					: current,
-			);
 			setAgentSessionSnapshots((current) => ({ ...current, [locator.agentInstanceId]: result.snapshot }));
 			setDrafts((current) => ({ ...current, [locator.agentInstanceId]: result.selectedText }));
-			const modelSelection = await window.codepiddy.getAgentModelSelection(locator);
-			setModelSelections((current) => ({ ...current, [locator.agentInstanceId]: modelSelection }));
+			const modelSelection = await window.codepiddy.getAgentModelSelection(locator).catch(() => null);
+			if (modelSelection) {
+				setModelSelections((current) => ({ ...current, [locator.agentInstanceId]: modelSelection }));
+			}
+			await refreshPiSessions();
+			setSelectedPiSessionId(result.snapshot.sessionId || null);
 			setSessionPanel(null);
 			setSessionNotice("已从该节点创建分支，原消息已填回输入框");
 			window.requestAnimationFrame(() => composerInputRef.current?.focus());
@@ -5290,256 +5582,6 @@ export function App() {
 		} finally {
 			setSessionPanelLoading(false);
 			setForkingEntryId(null);
-		}
-	}
-
-	async function openAgentSessionCreate(): Promise<void> {
-		if (!sessionPanel) return;
-		const agentInstanceId = sessionPanel.agentInstanceId;
-		const locator = {
-			agentInstanceId,
-			projectId: sessionPanel.projectId,
-			workItemId: sessionPanel.workItemId,
-			role: sessionPanel.role,
-		};
-		let selection = modelSelections[agentInstanceId];
-		setSessionCreateError(null);
-		if (!selection && !demoMode && "codepiddy" in window) {
-			setSessionPanelLoading(true);
-			try {
-				selection = await window.codepiddy.getAgentModelSelection(locator);
-				setModelSelections((current) => ({ ...current, [agentInstanceId]: selection }));
-			} catch (caught) {
-				setSessionCreateError(clientErrorMessage(caught, "读取模型失败"));
-			} finally {
-				setSessionPanelLoading(false);
-			}
-		}
-		const models = selection?.availableModels ?? [];
-		const modelIndex = Math.max(
-			0,
-			models.findIndex((model) => model.provider === selection?.model.provider && model.id === selection?.model.id),
-		);
-		setSessionCreateDraft({ name: "", modelIndex });
-	}
-
-	function closeAgentSessionCreate(): void {
-		setSessionCreateDraft(null);
-		setSessionCreateError(null);
-	}
-
-	async function createAgentSession(): Promise<void> {
-		if (!sessionPanel || !sessionCreateDraft) return;
-		const agentInstanceId = sessionPanel.agentInstanceId;
-		const locator = {
-			agentInstanceId,
-			projectId: sessionPanel.projectId,
-			workItemId: sessionPanel.workItemId,
-			role: sessionPanel.role,
-		};
-		const selection = modelSelections[agentInstanceId];
-		const model = selection?.availableModels[sessionCreateDraft.modelIndex];
-		if (!model) {
-			setSessionCreateError("请选择模型");
-			return;
-		}
-		const name = sessionCreateDraft.name.trim();
-		setSessionCreateError(null);
-		if (demoMode) {
-			setSessionPanel((current) => {
-				if (!current) return current;
-				const sessionId = `demo-session-${current.sessions.length + 1}`;
-				return {
-					...current,
-					snapshot: {
-						...current.snapshot,
-						sessionId,
-						sessionName: name || undefined,
-						messageCount: 0,
-						pendingMessageCount: 0,
-						isStreaming: false,
-						isCompacting: false,
-						leafId: null,
-						nodes: [],
-					},
-					sessions: [
-						{
-							sessionId,
-							name: name || null,
-							preview: "新会话",
-							messageCount: 0,
-							createdAt: new Date().toISOString(),
-							updatedAt: new Date().toISOString(),
-							isCurrent: true,
-						},
-						...current.sessions.map((session) => ({ ...session, isCurrent: false })),
-					],
-				};
-			});
-			if (selection) {
-				setModelSelections((current) => ({ ...current, [agentInstanceId]: { ...selection, model } }));
-			}
-			setDrafts((current) => ({ ...current, [agentInstanceId]: "" }));
-			setSessionCreateDraft(null);
-			setSessionPanel(null);
-			setSessionNotice(name ? `已创建会话：${name}` : "已创建新会话");
-			window.requestAnimationFrame(() => composerInputRef.current?.focus());
-			return;
-		}
-		if (!("codepiddy" in window)) return;
-		setSessionPanelLoading(true);
-		try {
-			await window.codepiddy.newAgentSession(locator);
-			const setupErrors: string[] = [];
-			if (!selection || selection.model.provider !== model.provider || selection.model.id !== model.id) {
-				try {
-					const nextSelection = await window.codepiddy.setAgentModel({
-						...locator,
-						provider: model.provider,
-						modelId: model.id,
-					});
-					setModelSelections((current) => ({ ...current, [agentInstanceId]: nextSelection }));
-				} catch (caught) {
-					setupErrors.push(`模型设置失败：${clientErrorMessage(caught, "未知错误")}`);
-				}
-			}
-			if (name) {
-				try {
-					await window.codepiddy.invokeAgentBuiltinCommand({ ...locator, name: "name", args: name });
-				} catch (caught) {
-					setupErrors.push(`会话命名失败：${clientErrorMessage(caught, "未知错误")}`);
-				}
-			}
-			const [snapshotResult, sessionsResult, selectionResult] = await Promise.allSettled([
-				window.codepiddy.getAgentSessionSnapshot(locator),
-				window.codepiddy.listAgentSessions(locator),
-				window.codepiddy.getAgentModelSelection(locator),
-			]);
-			const snapshot = snapshotResult.status === "fulfilled" ? snapshotResult.value : null;
-			const sessions = sessionsResult.status === "fulfilled" ? sessionsResult.value : null;
-			setSessionPanel((current) =>
-				current && current.agentInstanceId === agentInstanceId
-					? {
-							...current,
-							...(snapshot ? { snapshot } : {}),
-							...(sessions ? { sessions } : {}),
-						}
-					: current,
-			);
-			if (snapshot) {
-				setAgentSessionSnapshots((current) => ({ ...current, [agentInstanceId]: snapshot }));
-			}
-			if (selectionResult.status === "fulfilled") {
-				setModelSelections((current) => ({
-					...current,
-					[agentInstanceId]: selectionResult.value,
-				}));
-			}
-			setDrafts((current) => ({ ...current, [agentInstanceId]: "" }));
-			setSessionCreateDraft(null);
-			setSessionPanel(null);
-			await refreshPiSessions();
-			if (setupErrors.length > 0) {
-				setError(`新会话已创建，但${setupErrors.join("；")}`);
-			} else {
-				setSessionNotice(name ? `已创建会话：${name}` : "已创建新会话");
-			}
-			window.requestAnimationFrame(() => composerInputRef.current?.focus());
-		} catch (caught) {
-			setSessionCreateError(clientErrorMessage(caught, "新建会话失败"));
-		} finally {
-			setSessionPanelLoading(false);
-		}
-	}
-
-	async function switchAgentSession(sessionId: string): Promise<void> {
-		if (!sessionPanel || sessionPanel.snapshot.sessionId === sessionId) return;
-		if (demoMode) {
-			setSessionPanel((current) =>
-				current
-					? {
-							...current,
-							sessions: current.sessions.map((session) => ({
-								...session,
-								isCurrent: session.sessionId === sessionId,
-							})),
-						}
-					: current,
-			);
-			return;
-		}
-		setSessionPanelLoading(true);
-		setError(null);
-		try {
-			const result = await window.codepiddy.switchAgentSession({
-				agentInstanceId: sessionPanel.agentInstanceId,
-				projectId: sessionPanel.projectId,
-				workItemId: sessionPanel.workItemId,
-				role: sessionPanel.role,
-				sessionId,
-			});
-			setSessionPanel((current) =>
-				current ? { ...current, snapshot: result.snapshot, sessions: result.sessions } : current,
-			);
-			setDrafts((current) => ({ ...current, [sessionPanel.agentInstanceId]: "" }));
-			await refreshPiSessions();
-		} catch (caught) {
-			setError(caught instanceof Error ? caught.message : "切换会话失败");
-		} finally {
-			setSessionPanelLoading(false);
-		}
-	}
-
-	async function deleteAgentSession(): Promise<void> {
-		const dialog = sessionDeleteDialog;
-		if (!dialog) return;
-		if (demoMode) {
-			setSessionPanel((current) =>
-				current
-					? {
-							...current,
-							sessions: current.sessions.filter((session) => session.sessionId !== dialog.sessionId),
-						}
-					: current,
-			);
-			setSessionDeleteDialog(null);
-			return;
-		}
-		setSessionPanelLoading(true);
-		setError(null);
-		try {
-			const sessions = await window.codepiddy.deleteAgentSession({
-				...dialog.locator,
-				sessionId: dialog.sessionId,
-			});
-			setSessionPanel((current) =>
-				current && current.agentInstanceId === dialog.locator.agentInstanceId ? { ...current, sessions } : current,
-			);
-			setSessionDeleteDialog(null);
-			await refreshPiSessions();
-		} catch (caught) {
-			setError(caught instanceof Error ? caught.message : "删除会话失败");
-		} finally {
-			setSessionPanelLoading(false);
-		}
-	}
-
-	async function cloneAgentSession(slot: AgentSlotSummary): Promise<void> {
-		if (!project || !selectedWorkItem || !slot.currentInstanceId) return;
-		setBusy(true);
-		setError(null);
-		setAgentActionsOpen(null);
-		try {
-			await window.codepiddy.cloneAgentSession({
-				agentInstanceId: slot.currentInstanceId,
-				projectId: project.id,
-				workItemId: selectedWorkItem.id,
-				role: slot.role,
-			});
-		} catch (caught) {
-			setError(caught instanceof Error ? caught.message : "克隆会话失败");
-		} finally {
-			setBusy(false);
 		}
 	}
 
@@ -5752,8 +5794,6 @@ export function App() {
 				setPiSessionRenameTarget(null);
 			} else if (piSessionDeleteTarget) {
 				setPiSessionDeleteTarget(null);
-			} else if (sessionRenameDialog) {
-				setSessionRenameDialog(null);
 			} else if (sessionStatsDialog) {
 				setSessionStatsDialog(null);
 			} else if (sessionShareDialog) {
@@ -5765,8 +5805,7 @@ export function App() {
 			} else if (modelPickerAgentId) {
 				setModelPickerAgentId(null);
 				setModelSearch("");
-			} else if (sessionDeleteDialog) setSessionDeleteDialog(null);
-			else if (sessionPanel) setSessionPanel(null);
+			} else if (sessionPanel) setSessionPanel(null);
 			else if (shellRestartDialog) setShellRestartDialog(false);
 			else if (resetAgentDialog) setResetAgentDialog(null);
 			else if (writeLeaseDialog) setWriteLeaseDialog(null);
@@ -5798,8 +5837,6 @@ export function App() {
 		selectedWorkItem,
 		selection,
 		sessionPanel,
-		sessionDeleteDialog,
-		sessionRenameDialog,
 		sessionStatsDialog,
 		sessionShareDialog,
 		sessionShareBusy,
@@ -6349,6 +6386,13 @@ export function App() {
 			);
 		}
 
+		if (piSessionSwitchingId && selection.type !== "settings") {
+			return (
+				<div className="agent-pane session-switch-screen" aria-busy="true">
+					<SessionSwitchLoading />
+				</div>
+			);
+		}
 		if (!project || selection.type === "welcome" || selection.type === "project") {
 			return (
 				<PiReadyScreen
@@ -6378,12 +6422,7 @@ export function App() {
 					.map((entry) => entry.item)
 					.filter((item): item is Extract<TranscriptItem, { type: "tool" }> => item.type === "tool") ?? [];
 			return (
-				<div className="agent-pane" aria-busy={Boolean(piSessionSwitchingId)}>
-					{piSessionSwitchingId ? (
-						<output className="agent-session-loading" aria-label="正在切换 Session">
-							<PiFlipLoader className="agent-session-loading-loader" />
-						</output>
-					) : null}
+				<div className="agent-pane">
 					<header className="content-header">
 						<div>
 							<strong>{selectedPiSession ? sessionDisplayName(selectedPiSession.name) : "Pi Session"}</strong>
@@ -6436,17 +6475,6 @@ export function App() {
 												disabled={sessionPanelLoading}
 											>
 												会话树与 Fork
-											</button>
-											<button
-												role="menuitem"
-												type="button"
-												onClick={() => {
-													setAgentActionsOpen(null);
-													void cloneAgentSession(slot);
-												}}
-												disabled={busy}
-											>
-												克隆当前会话
 											</button>
 											<button
 												type="button"
@@ -6539,10 +6567,6 @@ export function App() {
 												running={Boolean(paneActivity)}
 												visible={paneAgentId === agentId}
 												resetKey={paneSnapshot?.sessionId ?? "pending"}
-												collapsedRounds={collapsedRounds}
-												onToggleRound={(id, collapsed) =>
-													setCollapsedRounds((current) => ({ ...current, [id]: collapsed }))
-												}
 												forkEntryIds={buildTurnForkEntryMap(transcripts[paneAgentId] ?? [], paneSnapshot)}
 												forkingEntryId={forkingEntryId}
 												onFork={(entryId) => {
@@ -6971,11 +6995,50 @@ export function App() {
 		);
 	}
 
+	const sidebarCatalog = useMemo(
+		() =>
+			buildSidebarCatalog({
+				currentProject: project,
+				recentProjects,
+				sessionsByProject: piSessionsByProject,
+				selectedSessionId: selection.type === "agent" ? selectedPiSessionId : null,
+				query: searchQuery,
+			}),
+		[piSessionsByProject, project, recentProjects, searchQuery, selectedPiSessionId, selection.type],
+	);
+	const recentProjectForRoot = (projectRoot: string): RecentProject | null =>
+		recentProjects.find((recent) => sessionPathKey(recent.rootPath) === sessionPathKey(projectRoot)) ?? null;
+	const toggleSidebarProject = (group: SidebarProjectGroup): void => {
+		const key = sidebarProjectKey(group.rootPath);
+		const opening = !expandedSidebarProjectKeys.has(key);
+		setExpandedSidebarProjectKeys((current) => {
+			const next = new Set(current);
+			if (opening) next.add(key);
+			else next.delete(key);
+			return next;
+		});
+		if (opening && !group.current && group.available) void loadProjectPiSessions(group.rootPath);
+	};
+	const selectSidebarSession = (projectRoot: string, row: PiSessionRow): void => {
+		const currentKey = sessionPathKey(project?.rootPath ?? "");
+		if (sessionPathKey(projectRoot) === currentKey) {
+			void selectPiSession(row);
+			return;
+		}
+		const recent = recentProjectForRoot(projectRoot);
+		if (recent) void switchProject(recent, row);
+	};
+	const renameSidebarSession = (projectRoot: string, row: PiSessionRow): void => {
+		setPiSessionRenameTarget({ projectRoot, row });
+	};
+	const deleteSidebarSession = (projectRoot: string, row: PiSessionRow): void => {
+		setPiSessionDeleteTarget({ projectRoot, row });
+	};
 	const useWindowOverlay = "codepiddy" in window && window.codepiddy.platform === "win32";
 	const selectedAuthProvider = authProviders.find((provider) => provider.id === authProviderId) ?? null;
 	return (
 		<div
-			className={`app-shell${useWindowOverlay ? " windows-overlay" : ""}`}
+			className={`app-shell${useWindowOverlay ? " windows-overlay" : ""}${sidebarVisible ? "" : " sidebar-collapsed"}`}
 			style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}
 		>
 			{useWindowOverlay ? (
@@ -6984,9 +7047,16 @@ export function App() {
 					<span>CodePIddy</span>
 				</header>
 			) : null}
-			<aside className="sidebar">
+			<aside
+				className="sidebar"
+				aria-hidden={sidebarVisible ? undefined : true}
+				inert={sidebarVisible ? undefined : true}
+			>
 				<div className="brand-row">
 					<div className="brand-title">CodePIddy</div>
+					<IconButton label="收起项目与会话" onClick={() => setSidebarVisible(false)}>
+						<AppIcon name="sidebar" />
+					</IconButton>
 					<IconButton
 						buttonRef={searchTriggerRef}
 						label={searchOpen ? "关闭搜索" : "搜索"}
@@ -7025,95 +7095,50 @@ export function App() {
 					<AppIcon name="plus" />
 					{project ? "打开其他项目" : "打开项目"}
 				</button>
-				<div className="sidebar-section-label">项目</div>
-				<div className="recent-project-list">
-					{project ? (
-						<div className="project-tree">
-							<div className={`tree-row project-row ${selection.type === "project" ? "selected" : ""}`}>
-								<button
-									className="chevron-button"
-									type="button"
-									onClick={() => toggle(`project:${project.id}`)}
-									aria-expanded={expanded.has(`project:${project.id}`)}
-									aria-label={expanded.has(`project:${project.id}`) ? "收起会话列表" : "展开会话列表"}
-								>
-									<Chevron expanded={expanded.has(`project:${project.id}`)} />
-								</button>
-								<button className="tree-label" type="button" onClick={() => setSelection({ type: "project" })}>
-									<AppIcon name="folder" className="folder-glyph" />
-									<span className="truncate">{project.name}</span>
-								</button>
-								<IconButton label="关闭项目" onClick={() => void closeCurrentProject()}>
-									<AppIcon name="close" />
-								</IconButton>
-							</div>
-						</div>
-					) : null}
-					{recentProjects
-						.filter((recent) => recent.rootPath.toLowerCase() !== project?.rootPath.toLowerCase())
-						.filter((recent) => {
-							const query = searchQuery.trim().toLowerCase();
-							return (
-								!query ||
-								recent.name.toLowerCase().includes(query) ||
-								recent.rootPath.toLowerCase().includes(query)
-							);
-						})
-						.map((recent) => (
-							<div
-								className={`recent-project-row ${recent.available ? "" : "unavailable"}`}
-								key={recent.rootPath}
-							>
-								<button
-									className="recent-project-open"
-									type="button"
-									disabled={!recent.available || busy}
-									onClick={() => void switchProject(recent)}
-									title={recent.available ? recent.rootPath : `路径不可用：${recent.rootPath}`}
-								>
-									{recent.available ? (
-										<AppIcon name="folder" className="folder-glyph" />
-									) : (
-										<AppIcon name="warning" className="folder-glyph" />
-									)}
-									<span className="recent-project-copy">
-										<span className="truncate">{recent.name}</span>
-										<small>{recent.available ? recent.rootPath : "项目路径不可用"}</small>
-									</span>
-								</button>
-								<IconButton label="从最近项目移除" onClick={() => void forgetRecentProject(recent)}>
-									<AppIcon name="close" />
-								</IconButton>
-							</div>
-						))}
-					{project && expanded.has(`project:${project.id}`) ? (
-						<ProjectSessionSidebar
-							sessions={piSessions}
-							selectedSessionId={selection.type === "agent" ? selectedPiSessionId : null}
-							searchQuery={searchQuery}
-							onSelect={(row) => void selectPiSession(row)}
-							onNewSession={() => void createPiSession()}
-							onRename={(row) => setPiSessionRenameTarget(row)}
-							onDelete={(row) => setPiSessionDeleteTarget(row)}
-						/>
-					) : null}
-					{!project && recentProjects.length === 0 ? <div className="sidebar-hint">尚未打开项目</div> : null}
-				</div>
+				<SessionExplorer
+					recentSessions={sidebarCatalog.recentSessions}
+					projectGroups={sidebarCatalog.projectGroups}
+					expandedProjectKeys={expandedSidebarProjectKeys}
+					busy={busy || piSessionBusy}
+					onToggleProject={toggleSidebarProject}
+					onSelectSession={selectSidebarSession}
+					onNewSession={() => void createPiSession()}
+					onRenameSession={renameSidebarSession}
+					onDeleteSession={deleteSidebarSession}
+					onForgetProject={(group) => {
+						const recent = recentProjectForRoot(group.rootPath);
+						if (recent) void forgetRecentProject(recent);
+					}}
+					onCloseProject={() => void closeCurrentProject()}
+				/>
 				<div className="sidebar-footer">
 					<button type="button" onClick={() => void openSettings()}>
 						<AppIcon name="settings" /> <span>设置</span>
 					</button>
 				</div>
 			</aside>
-			<PanelResizeHandle
-				label="调整项目栏宽度"
-				className="sidebar-resize"
-				onResizeStart={startSidebarResize}
-				onResize={resizeSidebar}
-				onResizeEnd={finishSidebarResize}
-				onReset={resetSidebarWidth}
-			/>
+			{sidebarVisible ? (
+				<PanelResizeHandle
+					label="调整项目栏宽度"
+					className="sidebar-resize"
+					onResizeStart={startSidebarResize}
+					onResize={resizeSidebar}
+					onResizeEnd={finishSidebarResize}
+					onReset={resetSidebarWidth}
+				/>
+			) : null}
 			<main className="main-pane">
+				{!sidebarVisible ? (
+					<button
+						type="button"
+						className="sidebar-reveal"
+						aria-label="显示项目与会话"
+						title="显示项目与会话"
+						onClick={() => setSidebarVisible(true)}
+					>
+						<AppIcon name="sidebar" size={15} />
+					</button>
+				) : null}
 				{error ? (
 					<StateBlock
 						className="app-error-state"
@@ -7134,7 +7159,7 @@ export function App() {
 			{piSessionDeleteTarget ? (
 				<ModalShell
 					title="删除这个 Session？"
-					description={`将永久删除“${piSessionDeleteTarget.name}”。此操作不可撤销。`}
+					description={`将永久删除“${piSessionDeleteTarget.row.name}”。此操作不可撤销。`}
 					onClose={() => setPiSessionDeleteTarget(null)}
 					closeDisabled={piSessionBusy}
 					width="sm"
@@ -7172,7 +7197,7 @@ export function App() {
 								className="primary-button"
 								type="submit"
 								form="pi-session-rename-form"
-								disabled={!piSessionRenameTarget.name.trim() || piSessionBusy}
+								disabled={!piSessionRenameTarget.row.name.trim() || piSessionBusy}
 							>
 								{piSessionBusy ? "保存中…" : "保存"}
 							</button>
@@ -7190,12 +7215,15 @@ export function App() {
 							<span>会话名称</span>
 							<input
 								autoComplete="off"
-								value={piSessionRenameTarget.name}
+								value={piSessionRenameTarget.row.name}
 								disabled={piSessionBusy}
 								maxLength={200}
 								onFocus={(event) => event.currentTarget.select()}
 								onChange={(event) =>
-									setPiSessionRenameTarget({ ...piSessionRenameTarget, name: event.target.value })
+									setPiSessionRenameTarget({
+										...piSessionRenameTarget,
+										row: { ...piSessionRenameTarget.row, name: event.target.value },
+									})
 								}
 							/>
 						</label>
@@ -7211,147 +7239,54 @@ export function App() {
 					width="xl"
 					className="session-tree-modal"
 				>
-					<div className="session-picker">
-						<div className="session-picker-heading">
-							<strong>会话</strong>
-							<div className="session-picker-actions">
-								<button
-									className="secondary-button"
-									type="button"
-									disabled={sessionPanelLoading || Boolean(sessionCreateDraft)}
-									onClick={() =>
-										void openSessionShare(
-											{
-												agentInstanceId: sessionPanel.agentInstanceId,
-												projectId: sessionPanel.projectId,
-												workItemId: sessionPanel.workItemId,
-												role: sessionPanel.role,
-											},
-											sessionPanel.displayName,
-											sessionPanel.snapshot.sessionName ?? null,
-										)
-									}
-								>
-									<AppIcon name="share" size={13} /> 分享
-								</button>
-								<button
-									className="secondary-button"
-									type="button"
-									disabled={sessionPanelLoading || Boolean(sessionCreateDraft)}
-									onClick={() =>
-										setSessionRenameDialog({
-											locator: {
-												agentInstanceId: sessionPanel.agentInstanceId,
-												projectId: sessionPanel.projectId,
-												workItemId: sessionPanel.workItemId,
-												role: sessionPanel.role,
-											},
-											displayName: sessionPanel.displayName,
-											name: sessionPanel.snapshot.sessionName ?? "",
-										})
-									}
-								>
-									<AppIcon name="edit" size={13} /> 重命名
-								</button>
-								<button
-									className="secondary-button"
-									type="button"
-									disabled={sessionPanelLoading || Boolean(sessionCreateDraft)}
-									onClick={() =>
-										void openSessionStats(
-											{
-												agentInstanceId: sessionPanel.agentInstanceId,
-												projectId: sessionPanel.projectId,
-												workItemId: sessionPanel.workItemId,
-												role: sessionPanel.role,
-											},
-											sessionPanel.displayName,
-										)
-									}
-								>
-									<AppIcon name="checklist" size={13} /> 会话统计
-								</button>
-								<button
-									className="secondary-button"
-									type="button"
-									disabled={sessionPanelLoading || Boolean(sessionCreateDraft)}
-									onClick={() => void importAgentSession()}
-								>
-									<AppIcon name="restore" size={13} /> 导入会话
-								</button>
-								<button
-									className={sessionCreateDraft ? "secondary-button" : "primary-button"}
-									type="button"
-									disabled={sessionPanelLoading}
-									onClick={() =>
-										sessionCreateDraft ? closeAgentSessionCreate() : void openAgentSessionCreate()
-									}
-								>
-									<AppIcon name={sessionCreateDraft ? "close" : "plus"} size={13} />
-									{sessionCreateDraft ? "取消新建" : "新建会话"}
-								</button>
-							</div>
-						</div>
-						{sessionCreateDraft ? (
-							<SessionCreateForm
-								draft={sessionCreateDraft}
-								models={modelSelections[sessionPanel.agentInstanceId]?.availableModels ?? []}
-								busy={sessionPanelLoading}
-								error={sessionCreateError}
-								onChange={(draft) => {
-									setSessionCreateDraft(draft);
-									setSessionCreateError(null);
-								}}
-								onCancel={closeAgentSessionCreate}
-								onSubmit={() => void createAgentSession()}
-							/>
-						) : null}
-						<div className="session-picker-list">
-							{sessionPanel.sessions.map((session) => (
-								<div
-									key={session.sessionId}
-									className={`session-picker-item${session.isCurrent ? " active" : ""}`}
-								>
-									<button
-										type="button"
-										className="session-picker-main"
-										disabled={sessionPanelLoading || Boolean(sessionCreateDraft)}
-										onClick={() => void switchAgentSession(session.sessionId)}
-									>
-										<span className="session-picker-copy">
-											<strong>{session.name || "未命名会话"}</strong>
-											<small>
-												{session.messageCount} 条消息 ·{" "}
-												{session.updatedAt ? new Date(session.updatedAt).toLocaleString() : "—"}
-											</small>
-										</span>
-										{session.isCurrent ? <em>当前</em> : null}
-									</button>
-									{session.isCurrent ? null : (
-										<button
-											type="button"
-											className="work-panel-icon-button"
-											aria-label="删除会话"
-											title="删除会话"
-											disabled={sessionPanelLoading || Boolean(sessionCreateDraft)}
-											onClick={() =>
-												setSessionDeleteDialog({
-													locator: {
-														agentInstanceId: sessionPanel.agentInstanceId,
-														projectId: sessionPanel.projectId,
-														workItemId: sessionPanel.workItemId,
-														role: sessionPanel.role,
-													},
-													sessionId: session.sessionId,
-													name: session.name || "未命名会话",
-												})
-											}
-										>
-											<Trash2 size={13} strokeWidth={2} />
-										</button>
-									)}
-								</div>
-							))}
+					<div className="session-picker-heading">
+						<strong>当前会话</strong>
+						<div className="session-picker-actions">
+							<button
+								className="secondary-button"
+								type="button"
+								disabled={sessionPanelLoading}
+								onClick={() =>
+									void openSessionShare(
+										{
+											agentInstanceId: sessionPanel.agentInstanceId,
+											projectId: sessionPanel.projectId,
+											workItemId: sessionPanel.workItemId,
+											role: sessionPanel.role,
+										},
+										sessionPanel.displayName,
+										sessionPanel.snapshot.sessionName ?? null,
+									)
+								}
+							>
+								<AppIcon name="share" size={13} /> 分享
+							</button>
+							<button
+								className="secondary-button"
+								type="button"
+								disabled={sessionPanelLoading}
+								onClick={() =>
+									void openSessionStats(
+										{
+											agentInstanceId: sessionPanel.agentInstanceId,
+											projectId: sessionPanel.projectId,
+											workItemId: sessionPanel.workItemId,
+											role: sessionPanel.role,
+										},
+										sessionPanel.displayName,
+									)
+								}
+							>
+								<AppIcon name="checklist" size={13} /> 会话统计
+							</button>
+							<button
+								className="secondary-button"
+								type="button"
+								disabled={sessionPanelLoading}
+								onClick={() => void importAgentSession()}
+							>
+								<AppIcon name="restore" size={13} /> 导入会话
+							</button>
 						</div>
 					</div>
 					<div className="session-summary">
@@ -7411,7 +7346,7 @@ export function App() {
 											<button
 												className="session-fork-button"
 												type="button"
-												disabled={sessionPanelLoading || Boolean(sessionCreateDraft)}
+												disabled={sessionPanelLoading}
 												aria-label={`从${nodeLabel}节点创建分支`}
 												title="从此节点创建分支"
 												onClick={() => void forkAgentSession(node.entryId)}
@@ -7430,81 +7365,6 @@ export function App() {
 							关闭
 						</button>
 					</div>
-				</ModalShell>
-			) : null}
-			{sessionDeleteDialog ? (
-				<ModalShell
-					title="删除这个会话？"
-					description={`将永久删除“${sessionDeleteDialog.name}”。此操作不可撤销。`}
-					onClose={() => setSessionDeleteDialog(null)}
-					closeDisabled={sessionPanelLoading}
-					width="sm"
-					className="danger-modal"
-					footer={
-						<>
-							<button type="button" onClick={() => setSessionDeleteDialog(null)}>
-								取消
-							</button>
-							<button
-								className="danger-button"
-								type="button"
-								disabled={sessionPanelLoading}
-								onClick={() => void deleteAgentSession()}
-							>
-								{sessionPanelLoading ? "删除中…" : "删除会话"}
-							</button>
-						</>
-					}
-				/>
-			) : null}
-			{sessionRenameDialog ? (
-				<ModalShell
-					title="重命名会话"
-					description={`为 ${sessionRenameDialog.displayName} 的当前会话设置一个便于识别的名称。留空不会清除名称。`}
-					onClose={() => setSessionRenameDialog(null)}
-					closeDisabled={sessionPanelLoading}
-					width="sm"
-					className="session-rename-modal"
-					footer={
-						<>
-							<button type="button" onClick={() => setSessionRenameDialog(null)}>
-								取消
-							</button>
-							<button
-								className="primary-button"
-								type="submit"
-								form="agent-session-rename-form"
-								disabled={!sessionRenameDialog.name.trim() || sessionPanelLoading}
-							>
-								{sessionPanelLoading ? "保存中…" : "保存"}
-							</button>
-						</>
-					}
-				>
-					<form
-						id="agent-session-rename-form"
-						onSubmit={(event) => {
-							event.preventDefault();
-							void renameAgentSession();
-						}}
-					>
-						<label>
-							会话名称
-							<input
-								autoComplete="off"
-								maxLength={200}
-								placeholder="未命名会话"
-								value={sessionRenameDialog.name}
-								onFocus={(event) => event.currentTarget.select()}
-								onChange={(event) =>
-									setSessionRenameDialog({
-										...sessionRenameDialog,
-										name: event.target.value,
-									})
-								}
-							/>
-						</label>
-					</form>
 				</ModalShell>
 			) : null}
 			{sessionStatsDialog ? (
