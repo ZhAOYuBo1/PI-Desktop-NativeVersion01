@@ -10,6 +10,7 @@ T6-T14 和 T16 已提交 `5097f0666`；T15 先搁置。
 项目内绝对路径解析、会话树和 Fork 统一到当前 Pi Session，并移除重复的会话管理入口。
 批次 81 已补 Codemode image content 内联展示、Provider 实付 / 目录估算成本区分和
 `responseModel` 实际路由展示；图片仍属于工具结果，不新增独立生成图片卡。
+批次 82 已补 shell 截断时 Pi `fullOutputError` 的持久警告展示。
 
 ## 目标与边界
 

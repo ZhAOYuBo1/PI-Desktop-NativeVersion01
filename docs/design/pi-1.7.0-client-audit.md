@@ -34,14 +34,14 @@
 
 | 版本 | 客户端相关变化 | CodePIddy 处理 |
 | --- | --- | --- |
-| 1.2.0 | OpenRouter per-key 模型目录；公开配置 schema；Codemode 耗时 / 参数约束；`before_agent_start` 类型与忙碌时机变化；MCP list resources 改为布尔值；移除 experimental server/client/plugin | Provider 登录后目录刷新归批次 82；Codemode 耗时现有解析已兼容；MCP 客户端不读取 resources 数量，无需改；extension 事件类型变化归批次 79；移除项不影响当前客户端 |
+| 1.2.0 | OpenRouter per-key 模型目录；公开配置 schema；Codemode 耗时 / 参数约束；`before_agent_start` 类型与忙碌时机变化；MCP list resources 改为布尔值；移除 experimental server/client/plugin | Provider 登录后目录刷新已完成于批次 82；Codemode 耗时现有解析已兼容；MCP 客户端不读取 resources 数量，无需改；extension 事件类型变化归批次 79；移除项不影响当前客户端 |
 | 1.3.0 | `sessionShareDestination`；保持 prompt cache 的 thinking 切换；恢复 Session 的 active tools；干净模型切换 | 分享目标归批次 80；取消 Session 主动 tools 覆盖、模型切换行为由 core 自动生效；thinking cache 由 core 自动生效 |
 | 1.4.0 | classifier 图片输入；models schema 参考；Codemode worker 排队；summary 输出上限；Rex terminal | classifier / image 展示归批次 81；models 新字段归批次 80；worker / summary 由 core 自动生效；Rex 不适用 Electron |
-| 1.5.0 | Package changelog；流式性能；自定义 self-update；pi-schema 工具参数校验；`cost.totalFromProvider`；`responseModel`；device-code 登录交互 | Package changelog 归批次 82；actual cost / responseModel 归批次 81；self-update 是开发者管理 runtime，不在 GUI 暴露；其余 core 自动生效或由现有 auth helper 复用 SDK |
-| 1.5.1 | 无会话 `pi auth login/logout`；idle cache warming；Anthropic message threads；Copilot classifier；Package update result summaries | 现有 GUI 已走 SDK auth helper，保留；cache warming 已有 idle 模式；threads 由 core 自动生效；classifier 展示归批次 81；Package update result 归批次 82 |
+| 1.5.0 | Package changelog；流式性能；自定义 self-update；pi-schema 工具参数校验；`cost.totalFromProvider`；`responseModel`；device-code 登录交互 | Package changelog 已完成于批次 82；actual cost / responseModel 归批次 81；self-update 是开发者管理 runtime，不在 GUI 暴露；其余 core 自动生效或由现有 auth helper 复用 SDK |
+| 1.5.1 | 无会话 `pi auth login/logout`；idle cache warming；Anthropic message threads；Copilot classifier；Package update result summaries | 现有 GUI 已走 SDK auth helper，保留；cache warming 已有 idle 模式；threads 由 core 自动生效；classifier 展示归批次 81；Package update result 已完成于批次 82 |
 | 1.5.2 | 原工作目录丢失时 Fork Session；import 重复文件修复 | Continue / Fork / Cancel 归批次 80；文件去重由 core 自动生效 |
-| 1.6.0 | GPT-6.2；extension render 返回只读数组；reasoning drop notice；find 路径语义；llama.cpp 默认端口改为 9931；默认模型更新 | 模型目录由 runtime 自动更新；现有四个 extension 不使用自定义 render，暂无破坏；reasoning notice 随批次 79；find 语义 core 自动生效；客户端 llama.cpp 默认 URL 仍为 8080，归批次 82；默认模型随 core |
-| 1.6.1 | Decision model / codemode classify；notices 拆成四项；`blockedKind`；`fullOutputError`；Windows Git Bash 探测 | classify / decision 归批次 81；notices 归批次 79；`blockedKind` 是 terminal program status，不适用 GUI；`fullOutputError` 归批次 82；Git Bash 探测由 core 自动生效 |
+| 1.6.0 | GPT-6.2；extension render 返回只读数组；reasoning drop notice；find 路径语义；llama.cpp 默认端口改为 9931；默认模型更新 | 模型目录由 runtime 自动更新；现有四个 extension 不使用自定义 render，暂无破坏；reasoning notice 随批次 79；find 语义 core 自动生效；客户端 llama.cpp 默认 URL 已完成于批次 82；默认模型随 core |
+| 1.6.1 | Decision model / codemode classify；notices 拆成四项；`blockedKind`；`fullOutputError`；Windows Git Bash 探测 | classify / decision 归批次 81；notices 归批次 79；`blockedKind` 是 terminal program status，不适用 GUI；`fullOutputError` 已完成于批次 82；Git Bash 探测由 core 自动生效 |
 | 1.7.0 | terminal resume；Codemode 生图；Copilot cache；删除 Telemetry；`--agent-dir`；Radius / image catalog；非法 models.json diagnostics | terminal resume 不适用 GUI；生图归批次 81；cache 由 core；Telemetry 删除归批次 79；客户端继续使用 `PI_CODING_AGENT_DIR`，不改 GUI runtime 目录；模型目录归批次 81 / 82；diagnostics 归批次 80 |
 
 覆盖结论：
@@ -213,6 +213,10 @@ Pi 1.5 起 `PackageManager.update()` 通过 `result` progress event 返回每个
 - 区分 unchanged / skipped / warning。
 - 展示或折叠更新后的 package changelog，不复制 core 的解析逻辑。
 
+状态：已完成（批次 82，代码提交 `efc0b482e`）。`PiPackageManager.update()` 保留 Pi 的 `result`
+progress event，返回 updated / unchanged / skipped / warning；changelog 由 runtime 的
+`parseChangelog` / `getNewEntries` 解析并遵循 `pi.changelogPath` 与 `collapseChangelog`。
+
 ### 11. 全量模型目录状态刷新
 
 批次 72 已能读取 chat / virtual / classifier / image。1.7 的 provider 登录、OpenRouter per-key 目录和 Radius 目录会动态变化。
@@ -223,6 +227,10 @@ Pi 1.5 起 `PackageManager.update()` 通过 `result` progress event 返回每个
 - 在目录页显示最后刷新时间和错误。
 - 不把 classifier / image 塞进普通 chat 模型选择器。
 
+状态：已完成（批次 82，代码提交 `efc0b482e`）。凭据登录、退出和 Provider 保存会递增目录刷新 token；
+`listPiResources({ refreshCatalog: true })` 调用 Pi `ModelRuntime.refresh({ allowNetwork: true,
+force: true })`，并重新计算 chat / classifier / image 可用性。
+
 ### 12. Bash 截断错误与图片路径
 
 Pi 1.6.1 在 bash details 中增加 `fullOutputError`。客户端已有完整输出路径展示，但截断文件保存失败时需要明确原因。
@@ -232,9 +240,12 @@ Pi 1.6.1 在 bash details 中增加 `fullOutputError`。客户端已有完整输
 - Tool Card 检测 `fullOutputError`。
 - 仍展示截断后的输出，不把诊断塞进模型正文。
 
+状态：已完成（批次 82，代码提交 `efc0b482e`）。shell Tool Card 读取 details.fullOutputError，并用紧凑
+`StateBlock tone="warning"` 说明完整输出为什么未能保存。
+
 ### 13. llama.cpp 默认端口对齐
 
-Pi 1.6.0 把内置 llama.cpp 默认连接从 `http://127.0.0.1:8080` 改为 `http://127.0.0.1:9931`。客户端编辑器和主进程 manager 仍写 8080，这会让默认启动路径与 Pi 原生不一致。
+Pi 1.6.0 把内置 llama.cpp 默认连接从 `http://127.0.0.1:8080` 改为 `http://127.0.0.1:9931`。客户端编辑器和主进程 manager 原本仍写 8080，会让默认启动路径与 Pi 原生不一致；批次 82 已统一。
 
 处理：
 
@@ -245,6 +256,9 @@ Pi 1.6.0 把内置 llama.cpp 默认连接从 `http://127.0.0.1:8080` 改为 `htt
 
 - 新安装 / 未配置时显示并请求 `9931`。
 - 自定义 URL 仍原样保存。
+
+状态：已完成（批次 82，代码提交 `efc0b482e`）。主进程和 renderer 共用 desktop 内的默认常量
+`http://127.0.0.1:9931`；已保存的自定义 URL 不迁移、不回写。
 
 ## 明确不做
 
@@ -272,7 +286,7 @@ Pi 1.6.0 把内置 llama.cpp 默认连接从 `http://127.0.0.1:8080` 改为 `htt
 | 79 | P0 Telemetry 删除、Cache notices 四项、扩展类型基线 | 已验收，代码提交 `f9ade1426` |
 | 80 | Session 缺失目录 Fork、分享目标、模型诊断 | 已验收，代码提交 `dd9007691` |
 | 81 | Codemode 图片、usage 实际成本、responseModel | 已验收，代码提交 `aa25306` |
-| 82 | Pi Package 更新摘要 / changelog、模型目录刷新、Bash 截断错误、llama.cpp 默认端口 | 批次 81 |
+| 82 | Pi Package 更新摘要 / changelog、模型目录刷新、Bash 截断错误、llama.cpp 默认端口 | 已验收，代码提交 `efc0b482e` |
 | 83 | 真实 Electron 全量回归、README / PRODUCT / DESIGN / audit 收口、版本发布 | 批次 79-82 |
 
 批次 79 完成前，不再叠加新的自研编排、权限、搜索或 runtime 更新入口。
