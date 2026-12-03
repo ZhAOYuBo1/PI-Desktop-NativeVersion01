@@ -8,6 +8,8 @@ T6-T14 和 T16 已提交 `5097f0666`；T15 先搁置。
 后续交互批次已完成：侧栏切换动画与展开态稳定、后台 Session 活动回收、thinking-only 历史恢复、
 过程组实时计时和完成后用量页脚、最终回答操作语义、flat 工具行 / Pi 图标 / 蓝色 Canvas 花火、
 项目内绝对路径解析、会话树和 Fork 统一到当前 Pi Session，并移除重复的会话管理入口。
+批次 81 已补 Codemode image content 内联展示、Provider 实付 / 目录估算成本区分和
+`responseModel` 实际路由展示；图片仍属于工具结果，不新增独立生成图片卡。
 
 ## 目标与边界
 
@@ -49,7 +51,7 @@ T6-T14 和 T16 已提交 `5097f0666`；T15 先搁置。
 
 ## 不做
 
-权限审批内联、web search 卡、subagent / bg_wait / contact_supervisor 卡、生成图片卡、
+权限审批内联、web search 卡、subagent / bg_wait / contact_supervisor 卡、独立生成图片卡、
 插件 tool slot、用户消息原地编辑 / 删除 / 修订翻页。
 
 ## 禁止破坏

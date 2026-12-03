@@ -308,7 +308,7 @@ UI 改完 build 通过后自动重启 Electron，不用询问用户。
 - **不改 Pi core（`packages/coding-agent`）**。Pi 可以更新，所有增强必须走它提供的扩展点（`tool_call` / `tool_result` / `tool_execution_*` 等）。
 - 不引入 Tailwind 或第二套框架，沿用现有 Vite + React + 单个 `styles.css` 的组织方式，必要时拆成多个 CSS 分片。
 
-## 当前状态（2026-12-02 内置 Pi 1.7.0，批次 80 已验收）
+## 当前状态（2026-12-03 内置 Pi 1.7.0，批次 81 已验收）
 
 ### 主线顺序（2026-12-01 更新）
 
@@ -322,8 +322,10 @@ UI 改完 build 通过后自动重启 Electron，不用询问用户。
 5. 批次 78 已实现页面切换淡入、π 翻牌加载、OPPO Sans 4.0 和完整 Skill 资源发现，等待视觉验收。
 6. 批次 79 已验收：删除 Telemetry、迁移 notices、对齐扩展类型。
 7. 批次 80 已验收：Session 缺失目录 Continue / Fork / Cancel、原生分享目标、模型配置诊断，
-   以及空 Session 切换重复写入和假加载态修复；下一批进入批次 81。
-8. 阶段 5 回归与收尾放到批次 83，不再提前宣称完成。
+   以及空 Session 切换重复写入和假加载态修复。
+8. 批次 81 已验收：Codemode image content 内联展示、Provider 实付 / 估算成本、
+   `responseModel` 实际路由；下一批进入批次 82。
+9. 阶段 5 回归与收尾放到批次 83，不再提前宣称完成。
 
 T15 长会话窗口化 + minimap 继续搁置，不算主线。阶段 5 不得提前回填到 runtime 更新之前。
 
@@ -1958,6 +1960,18 @@ T15 长会话窗口化 + minimap 继续搁置，不算主线。阶段 5 不得�
 - 验证通过：`npm run check`、desktop typecheck、`npm run build:codepiddy`；新增及定向测试
   12 项；1600 / 900 分享截图和缺失目录弹层截图；真实 Electron 已重启。代码提交 `dd9007691`。
 
+### 2026-12-03 批次 81：Codemode 图片与 usage 真值（已验收）
+
+- Codemode tool result 的 Pi 原生 image content 在实时执行和历史恢复中都进入工具卡；
+  图片以内联图展示，并保留 Pi 写出的临时文件 basename。没有新增生图工作流或独立图片卡。
+- 逐轮 usage 合并 assistant message 与 Codemode nested tool usage，并按 Pi
+  `cost.totalFromProvider` 区分“实付 / 估算 / 混合”；旧会话缺字段时按目录估算处理。
+- AssistantMessage 的 `responseModel` 与请求模型不同时显示 `请求模型 → 实际模型`，
+  客户端不自行推断虚拟模型路由。
+- 验证通过：4 个定向测试文件共 15 项；`npm run verify:transcript` 模拟 image content、
+  provider 实付和 `responseModel`，并检查图片像素实际解码；`npm run check`、desktop typecheck、
+  `npm run build:codepiddy` 均通过。代码提交 `aa25306`。
+
 ## 待办清单（按优先级，下一批从这里挑）
 
 1. [x] **会话树弹窗**：批次 18 已验收，随 `4473a98` 提交。
@@ -2025,7 +2039,7 @@ T15 长会话窗口化 + minimap 继续搁置，不算主线。阶段 5 不得�
 
 59. [x] **批次 80：Session / 分享 / 模型诊断（已验收）**：Session 缺失目录 Continue / Fork / Cancel；原生 `sessionShareDestination`；非法 `models.json` diagnostics；空 Session 切换与空态修复。代码提交 `dd9007691`。
 
-60. [ ] **批次 81：Codemode 图片与 usage 真值**：展示 codemode 生成图片；区分 provider 实际账单和目录估算；显示 `responseModel`。
+60. [x] **批次 81：Codemode 图片与 usage 真值（已验收）**：展示 codemode 生成图片；区分 provider 实际账单、目录估算和混合成本；显示 `responseModel` 实际路由。代码提交 `aa25306`。
 
 61. [ ] **批次 82：Package / Catalog / Tool 细节**：展示 Package update result 和 changelog；凭据变化后刷新全量模型目录；展示 `fullOutputError`；llama.cpp 默认端口从 8080 对齐 Pi 1.6 的 9931。
 
@@ -2134,7 +2148,8 @@ subagent / codemode 的宿主解析。
 ## 待用户确认
 
 - Pi 1.7.0 runtime 已升级并提交 `a2cc80a8b`；批次 79 代码提交 `f9ade1426`；
-  批次 80 已验收，代码提交 `dd9007691`。下一批按 `pi-1.7.0-client-audit.md` 的批次 81 开始。
+  批次 80 已验收，代码提交 `dd9007691`；批次 81 已验收，代码提交 `aa25306`。
+  下一批按 `pi-1.7.0-client-audit.md` 的批次 82 开始。
 
 - Pi 1.1.0 runtime、客户端 durationMs / 高级 defaultTools 适配和 README 已提交并推送；`origin/main` 为 `ac8ad3a9d`。
 - 支线 74 工作区文档预览已推送 `48247a85a`；用户已确认 docx/xlsx/pptx/pdf 预览、去阴影、窄面板适配和激活标签持久化可用。

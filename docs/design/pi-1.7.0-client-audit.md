@@ -177,7 +177,9 @@ Pi 1.7 支持：
 - Radius 图像生成。
 - 生成的图片通过 codemode `image()` 输出，并写入临时文件。
 
-客户端当前 Codemode 卡只解析 calls、耗时、成本、输出路径，不展示生成图片本身。
+状态：已完成（批次 81，代码提交 `aa25306`）。Codemode tool result 的 image content 会进入转录项，
+在工具卡内按原顺序展示，并保留 Pi 写出的临时文件 basename；历史恢复和实时
+`tool_execution_update / end` 共用同一解析。
 
 处理：
 
@@ -187,7 +189,11 @@ Pi 1.7 支持：
 
 ### 9. Usage 成本来源与实际模型
 
-Pi 1.5 起 usage 增加 `cost.totalFromProvider`，Radius 等 pi-messages provider 的 assistant message 可带 `responseModel`。客户端当前只显示估算/总成本，也不知道虚拟模型最终路由到哪个物理模型。
+Pi 1.5 起 usage 增加 `cost.totalFromProvider`，Radius 等 pi-messages provider 的 assistant message 可带 `responseModel`。
+
+状态：已完成（批次 81，代码提交 `aa25306`）。逐轮页脚区分 `实付 / 估算 / 混合`，并把 assistant
+message 和 Codemode nested tool usage 合并统计；`responseModel` 与请求模型不同时显示
+`请求模型 → 实际模型`。缺失 `totalFromProvider` 的旧会话继续按目录估算处理。
 
 处理：
 
@@ -265,7 +271,7 @@ Pi 1.6.0 把内置 llama.cpp 默认连接从 `http://127.0.0.1:8080` 改为 `htt
 | --- | --- | --- |
 | 79 | P0 Telemetry 删除、Cache notices 四项、扩展类型基线 | 已验收，代码提交 `f9ade1426` |
 | 80 | Session 缺失目录 Fork、分享目标、模型诊断 | 已验收，代码提交 `dd9007691` |
-| 81 | Codemode 图片、usage 实际成本、responseModel | 批次 80 |
+| 81 | Codemode 图片、usage 实际成本、responseModel | 已验收，代码提交 `aa25306` |
 | 82 | Pi Package 更新摘要 / changelog、模型目录刷新、Bash 截断错误、llama.cpp 默认端口 | 批次 81 |
 | 83 | 真实 Electron 全量回归、README / PRODUCT / DESIGN / audit 收口、版本发布 | 批次 79-82 |
 
