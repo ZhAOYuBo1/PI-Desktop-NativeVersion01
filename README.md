@@ -31,7 +31,7 @@ CodePIddy 不是一个重新实现 Agent loop 的客户端，也不是 Pi TUI �
 - Session 与配置继续使用 Pi 原生目录和格式，和直接运行 Pi 是同一套文件。
 - 内置 Pi runtime 由 CodePIddy 开发者更新、验证并随客户端发布；客户端不提供用户替换内核的入口。
 
-当前 Release：**v0.3.0**。内置 Pi Runtime：**1.7.0**。
+当前 Release：**v0.3.1**。内置 Pi Runtime：**1.7.0**。
 
 ## 界面导览
 
@@ -108,8 +108,8 @@ CodePIddy 不是一个重新实现 Agent loop 的客户端，也不是 Pi TUI �
 
 从 [GitHub Releases](https://github.com/ZhAOYuBo1/PI-Desktop-NativeVersion01/releases/latest) 下载：
 
-- `CodePIddy-0.3.0-x64.exe`：Windows 安装版。
-- `CodePIddy-0.3.0-portable-x64.exe`：免安装便携版。
+- `CodePIddy-0.3.1-x64.exe`：Windows 安装版。
+- `CodePIddy-0.3.1-portable-x64.exe`：免安装便携版。
 
 支持 Windows 10 / 11 x64。当前构建没有商业代码签名，Windows 可能显示“未知发布者”；请只从本仓库 Release 下载。
 
@@ -169,8 +169,8 @@ npm run package:installer --workspace=@codepiddy/desktop
 
 产物位于 `.artifacts/release`：
 
-- `CodePIddy-0.3.0-portable-x64.exe`
-- `CodePIddy-0.3.0-x64.exe`
+- `CodePIddy-0.3.1-portable-x64.exe`
+- `CodePIddy-0.3.1-x64.exe`
 
 ## 更新内置 Pi Runtime
 

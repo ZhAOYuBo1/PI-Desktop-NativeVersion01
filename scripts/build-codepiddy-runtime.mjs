@@ -1,4 +1,4 @@
-import { cp, mkdir, rm } from "node:fs/promises";
+import { cp, mkdir, readdir, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,10 +8,26 @@ const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = path.resolve(scriptDirectory, "..");
 const outputRoot = path.join(repositoryRoot, ".artifacts", "codepiddy-runtime");
 const runtimeRoot = path.join(repositoryRoot, "packages", "coding-agent-runtime");
+const desktopScriptsRoot = path.join(repositoryRoot, "packages", "codepiddy-desktop", "scripts");
 if (!existsSync(path.join(runtimeRoot, "node_modules"))) {
 	throw new Error(
 		"coding-agent-runtime is not hydrated. Run: npm install --prefix packages/coding-agent-runtime --ignore-scripts --omit=dev",
 	);
+}
+
+const runtimeHelperNames = (await readdir(desktopScriptsRoot, { withFileTypes: true }))
+	.filter((entry) => entry.isFile() && /^pi-.+-helper\.mjs$/.test(entry.name))
+	.map((entry) => entry.name);
+for (const requiredHelper of [
+	"pi-auth-helper.mjs",
+	"pi-package-helper.mjs",
+	"pi-resource-helper.mjs",
+	"pi-session-helper.mjs",
+	"pi-session-rpc-helper.mjs",
+	"pi-share-helper.mjs",
+	"pi-trust-helper.mjs",
+]) {
+	if (!runtimeHelperNames.includes(requiredHelper)) throw new Error(`Missing packaged runtime helper: ${requiredHelper}`);
 }
 
 await rm(outputRoot, { force: true, recursive: true });
@@ -55,21 +71,8 @@ await Promise.all([
 ]);
 
 await Promise.all([
-	cp(
-		path.join(repositoryRoot, "packages", "codepiddy-desktop", "scripts", "pi-auth-helper.mjs"),
-		path.join(outputRoot, "extensions", "pi-auth-helper.mjs"),
-	),
-	cp(
-		path.join(repositoryRoot, "packages", "codepiddy-desktop", "scripts", "pi-trust-helper.mjs"),
-		path.join(outputRoot, "extensions", "pi-trust-helper.mjs"),
-	),
-	cp(
-		path.join(repositoryRoot, "packages", "codepiddy-desktop", "scripts", "pi-share-helper.mjs"),
-		path.join(outputRoot, "extensions", "pi-share-helper.mjs"),
-	),
-	cp(
-		path.join(repositoryRoot, "packages", "codepiddy-desktop", "scripts", "pi-package-helper.mjs"),
-		path.join(outputRoot, "extensions", "pi-package-helper.mjs"),
+	...runtimeHelperNames.map((helperName) =>
+		cp(path.join(desktopScriptsRoot, helperName), path.join(outputRoot, "extensions", helperName)),
 	),
 	cp(
 		path.join(runtimeRoot, "dist"),

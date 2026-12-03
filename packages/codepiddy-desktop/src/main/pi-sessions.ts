@@ -111,6 +111,8 @@ export class PiSessionManager {
 			...sourceDirectories.flatMap((directory) => ["--source-dir", directory]),
 		];
 		let stdout: string;
+		let stderr: string;
+		let executionFailure: string;
 		try {
 			const result = await execFileAsync(this.options.nodeExecutable, args, {
 				env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
@@ -119,8 +121,15 @@ export class PiSessionManager {
 				timeout: 30_000,
 			});
 			stdout = result.stdout;
+			stderr = result.stderr;
+			executionFailure = "";
 		} catch (error) {
-			stdout = (error as { stdout?: string }).stdout ?? "";
+			const failure = error as { stdout?: string; stderr?: string; message?: string; code?: string | number };
+			stdout = failure.stdout ?? "";
+			stderr = failure.stderr ?? "";
+			executionFailure = [failure.message, failure.code === undefined ? undefined : `exit code: ${failure.code}`]
+				.filter(Boolean)
+				.join("\n");
 		}
 		const result = stdout
 			.split("\n")
@@ -136,7 +145,10 @@ export class PiSessionManager {
 			.find((entry) =>
 				["sessions", "created", "forked", "renamed", "deleted", "migrated", "error"].includes(entry.type),
 			);
-		if (!result) throw new Error("Pi Session helper returned no JSON");
+		if (!result) {
+			const diagnostic = [stderr.trim(), executionFailure, stdout.trim()].filter(Boolean).join("\n");
+			throw new Error(`Pi Session helper returned no JSON${diagnostic ? `:\n${diagnostic}` : ""}`);
+		}
 		if (result.type === "error") throw new Error(result.error ?? "Pi Session helper failed");
 		return result;
 	}
