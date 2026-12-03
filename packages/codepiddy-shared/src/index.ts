@@ -135,6 +135,13 @@ export interface AgentBuiltinCommandResult {
 	commandsChanged?: boolean;
 }
 
+export const COMPACTION_CANCELLED_MESSAGE = "上下文压缩已取消。";
+
+export function isCompactionCancellationError(error: unknown): boolean {
+	const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+	return /(?:^|:\s*)compaction cancelled\s*$/i.test(message.trim());
+}
+
 export const AGENT_IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
 export type AgentImageMimeType = (typeof AGENT_IMAGE_MIME_TYPES)[number];
 

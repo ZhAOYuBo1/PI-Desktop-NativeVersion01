@@ -31,6 +31,7 @@ import type {
 	ShareAgentSessionResult,
 	WorkItemSummary,
 } from "@codepiddy/shared";
+import { COMPACTION_CANCELLED_MESSAGE, isCompactionCancellationError } from "@codepiddy/shared";
 import {
 	type ButtonHTMLAttributes,
 	type CSSProperties,
@@ -1717,6 +1718,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 			break;
 		}
 	}
+	const keepsActivityWithLatestTurn = activity?.kind !== "compaction";
 	const replayTextByIndex = new Map<number, string>();
 	for (const row of turnRows) {
 		const userText = row.turn.entries.find((entry) => entry.item.type === "user")?.item.text;
@@ -1809,9 +1811,12 @@ const TranscriptTurns = memo(function TranscriptTurns({
 			</div>
 		);
 	};
-	const activeBlockId = findActiveTranscriptProcessBlockId(blocks, latestTurnStartIndex, running);
+	const activeBlockId = keepsActivityWithLatestTurn
+		? findActiveTranscriptProcessBlockId(blocks, latestTurnStartIndex, running)
+		: null;
 	const hasActiveFinalAssistant = Boolean(
-		running &&
+		keepsActivityWithLatestTurn &&
+			running &&
 			turnRows
 				.at(-1)
 				?.turn.entries.some(
@@ -1827,6 +1832,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 				if (block.kind === "entry") {
 					const turn = footerTurnByIndex.get(block.entry.index);
 					const activeFinalAssistant =
+						keepsActivityWithLatestTurn &&
 						running &&
 						block.entry.index >= latestTurnStartIndex &&
 						block.entry.item.type === "assistant" &&
@@ -5056,7 +5062,22 @@ export function App() {
 					}
 					void refreshAgentSessionSnapshot(locator);
 				} catch (caught) {
-					setError(caught instanceof Error ? caught.message : `执行 /${name} 失败`);
+					const message = clientErrorMessage(caught, `执行 /${name} 失败`);
+					if (name === "compact" && isCompactionCancellationError(message)) {
+						setDrafts((current) => ({ ...current, [agentId]: "" }));
+						updateTranscript(agentId, (items) => [
+							...items,
+							{
+								id: crypto.randomUUID(),
+								type: "system",
+								text: COMPACTION_CANCELLED_MESSAGE,
+								createdAt: new Date().toISOString(),
+							},
+						]);
+						void refreshAgentSessionSnapshot(locator);
+					} else {
+						setError(message);
+					}
 				} finally {
 					setBusy(false);
 				}

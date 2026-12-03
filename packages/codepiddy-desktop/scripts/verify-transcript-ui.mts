@@ -536,6 +536,16 @@ async function verifyTranscriptUi(page) {
   const historyThinkingEventBox = await historyThinkingEvent.boundingBox();
   const historyContextEventBox = await historyContextEvent.boundingBox();
   assert(historyUsageBox !== null && historyModelEventBox !== null && historyThinkingEventBox !== null && historyContextEventBox !== null && historyUsageBox.y + historyUsageBox.height < historyModelEventBox.y && historyModelEventBox.y < historyThinkingEventBox.y && historyThinkingEventBox.y < historyContextEventBox.y, "\u987A\u5E8F\u5E94\u4E3A\u56DE\u7B54\u3001\u7528\u91CF\u9875\u811A\u3001\u6A21\u578B\u5207\u6362\u3001\u601D\u8003\u5207\u6362\u3001\u540E\u7EED\u65F6\u95F4\u7EBF\u4E8B\u4EF6");
+  await page.evaluate(() => window.__emitAgentEvent({ type: "compaction_start", reason: "manual" }));
+  const compactionStatus = page.locator(".inline-status", { hasText: "\u6B63\u5728\u538B\u7F29\u4E0A\u4E0B\u6587" }).first();
+  await compactionStatus.waitFor({ state: "visible", timeout: 6000 });
+  const compactionStatusBox = await compactionStatus.boundingBox();
+  assert(
+    compactionStatusBox !== null && finalTextBox !== null && compactionStatusBox.y > finalTextBox.y + finalTextBox.height,
+    "\u624B\u52A8\u538B\u7F29\u72B6\u6001\u5E94\u4F5C\u4E3A\u65B0\u7684\u5E95\u90E8\u6D3B\u52A8\u663E\u793A\uFF0C\u4E0D\u80FD\u63D2\u5230\u5DF2\u5B8C\u6210\u56DE\u7B54\u7684\u5F00\u5934",
+  );
+  await page.evaluate(() => window.__emitAgentEvent({ type: "compaction_end", aborted: true, reason: "manual" }));
+  await compactionStatus.waitFor({ state: "hidden", timeout: 6000 });
   await page.evaluate(() => localStorage.setItem("codepiddy.transcript.thinkingDisplayMode", "detailed"));
   await page.goto(`${DEV_SERVER_URL}/?demo=1`, { waitUntil: "networkidle" });
   await page.waitForTimeout(500);

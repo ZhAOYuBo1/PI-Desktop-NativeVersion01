@@ -3,7 +3,12 @@ import { access } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import type { AgentCommandOption } from "@codepiddy/shared";
+import {
+	type AgentBuiltinCommandResult,
+	type AgentCommandOption,
+	COMPACTION_CANCELLED_MESSAGE,
+	isCompactionCancellationError,
+} from "@codepiddy/shared";
 
 const execFileAsync = promisify(execFile);
 // GUI 已有等价入口的命令不再进入聊天斜杠菜单。
@@ -60,4 +65,17 @@ export function mergePiCommands(remote: AgentCommandOption[], builtins: AgentCom
 	for (const command of builtins) merged.set(command.name, remoteByName.get(command.name) ?? command);
 	for (const [name, command] of remoteByName) if (!merged.has(name)) merged.set(name, command);
 	return [...merged.values()];
+}
+
+export async function compactSessionCommand(
+	compact: (customInstructions?: string) => Promise<void>,
+	customInstructions?: string,
+): Promise<AgentBuiltinCommandResult> {
+	try {
+		await compact(customInstructions);
+		return { message: "会话上下文压缩完成。" };
+	} catch (error) {
+		if (isCompactionCancellationError(error)) return { message: COMPACTION_CANCELLED_MESSAGE };
+		throw error;
+	}
 }

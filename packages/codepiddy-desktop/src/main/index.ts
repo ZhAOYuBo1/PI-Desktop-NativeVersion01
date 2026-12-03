@@ -83,6 +83,7 @@ import type {
 	TerminalClientEvent,
 	TerminalSessionInfo,
 } from "@codepiddy/shared";
+import { isCompactionCancellationError } from "@codepiddy/shared";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, shell, webContents } from "electron";
 
 nativeTheme.themeSource = "light";
@@ -153,7 +154,7 @@ import {
 } from "./ipc-validation.ts";
 import { LlamaCppManager } from "./llama-cpp-manager.ts";
 import { PiAuthManager } from "./pi-auth.ts";
-import { loadPiBuiltinCommands, mergePiCommands } from "./pi-builtin-commands.ts";
+import { compactSessionCommand, loadPiBuiltinCommands, mergePiCommands } from "./pi-builtin-commands.ts";
 import { PiPackageManager } from "./pi-packages.ts";
 import { PiResourceManager } from "./pi-resources.ts";
 import { PiSessionManager } from "./pi-sessions.ts";
@@ -1924,7 +1925,11 @@ class AgentManager {
 	}
 
 	async compact(input: AgentInstanceLocator): Promise<void> {
-		await (await this.ensureProcess(await this.resolve(input))).compact();
+		try {
+			await (await this.ensureProcess(await this.resolve(input))).compact();
+		} catch (error) {
+			if (!isCompactionCancellationError(error)) throw error;
+		}
 	}
 
 	async invokeBuiltinCommand(input: InvokeAgentBuiltinCommandInput): Promise<AgentBuiltinCommandResult> {
@@ -1941,8 +1946,7 @@ class AgentManager {
 			});
 		};
 		if (input.name === "compact") {
-			await process.compact(args || undefined);
-			return { message: "会话上下文压缩完成。" };
+			return compactSessionCommand((customInstructions) => process.compact(customInstructions), args || undefined);
 		}
 		if (input.name === "clone") {
 			await process.cloneCurrentSession();
