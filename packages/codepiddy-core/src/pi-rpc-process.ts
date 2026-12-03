@@ -13,12 +13,13 @@ const ANSI_ESCAPE_PATTERN = /\u001b\[[0-?]*[ -/]*[@-~]/gu;
 
 export function parsePiRuntimeDiagnosticLine(line: string): Omit<AgentRuntimeDiagnostic, "createdAt"> | null {
 	const clean = line.replace(ANSI_ESCAPE_PATTERN, "").trim();
-	const match = /^(Warning|Error):\s+(models\.json error:\s+.+)$/u.exec(clean);
+	const match = /^(Warning|Error):\s+(.+)$/u.exec(clean);
 	if (!match?.[2]) return null;
+	const message = match[2].trim();
 	return {
-		source: "models",
+		source: message.startsWith("models.json error:") ? "models" : "runtime",
 		level: match[1] === "Error" ? "error" : "warning",
-		message: match[2].trim(),
+		message,
 	};
 }
 

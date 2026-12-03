@@ -49,6 +49,11 @@ import {
 	useState,
 } from "react";
 import { createPortal } from "react-dom";
+import {
+	appendPendingExtensionRequest,
+	firstPendingExtensionRequest,
+	removePendingExtensionRequest,
+} from "../pending-extension-ui.ts";
 import { ActivitySpark } from "./components/activity-spark.tsx";
 import {
 	activeToolActivityLabel,
@@ -3107,7 +3112,7 @@ export function App() {
 		demoMode ? { "CODE-001": { label: "Pi 正在处理", kind: "working", queued: 0 } } : {},
 	);
 	const [pendingExtensionUiRequests, setPendingExtensionUiRequests] = useState<
-		Record<string, PendingExtensionUiRequest>
+		Record<string, PendingExtensionUiRequest[]>
 	>({});
 	const [deferredExtensionUiAgentId, setDeferredExtensionUiAgentId] = useState<string | null>(null);
 	const [toolRecoveryOffers, setToolRecoveryOffers] = useState<Record<string, ToolRecoveryOffer>>({});
@@ -3857,7 +3862,7 @@ export function App() {
 						: null;
 				const message = typeof diagnostic.message === "string" ? diagnostic.message : null;
 				const createdAt = typeof diagnostic.createdAt === "string" ? diagnostic.createdAt : null;
-				if (diagnostic.source === "models" && level && message && createdAt) {
+				if ((diagnostic.source === "models" || diagnostic.source === "runtime") && level && message && createdAt) {
 					setAgentRuntimeDiagnostics((current) => {
 						const existing = current[agentInstanceId] ?? [];
 						if (
@@ -3980,9 +3985,16 @@ export function App() {
 						prefill: typeof event.prefill === "string" ? event.prefill : "",
 						createdAt: new Date().toISOString(),
 					};
-					setPendingExtensionUiRequests((current) => ({ ...current, [agentInstanceId]: request }));
+					setPendingExtensionUiRequests((current) => ({
+						...current,
+						[agentInstanceId]: appendPendingExtensionRequest(current[agentInstanceId], request),
+					}));
 					setDeferredExtensionUiAgentId((current) => (current === agentInstanceId ? null : current));
-					if (activeAgentId === agentInstanceId) setExtensionDialog(extensionDialogFromRequest(request));
+					if (activeAgentId === agentInstanceId) {
+						setExtensionDialog((current) =>
+							current?.agentInstanceId === agentInstanceId ? current : extensionDialogFromRequest(request),
+						);
+					}
 					markAgentUnread(agentInstanceId);
 					updateAgentStatus(clientEvent, "waiting");
 					updateAgentActivity(agentInstanceId, { label: "等待扩展确认", kind: "waiting", queued: 0 });
@@ -4560,7 +4572,7 @@ export function App() {
 				if (request) {
 					setPendingExtensionUiRequests((current) => ({
 						...current,
-						[slot.currentInstanceId!]: request,
+						[slot.currentInstanceId!]: [request],
 					}));
 					setExtensionDialog(extensionDialogFromRequest(request));
 				}
@@ -4614,7 +4626,7 @@ export function App() {
 			setExtensionDialog(null);
 			return;
 		}
-		const pending = pendingExtensionUiRequests[activeAgentId];
+		const pending = firstPendingExtensionRequest(pendingExtensionUiRequests[activeAgentId]);
 		setExtensionDialog((current) => {
 			if (current?.agentInstanceId === activeAgentId) return current;
 			return pending ? extensionDialogFromRequest(pending) : null;
@@ -5446,7 +5458,7 @@ export function App() {
 			if (pendingRequest) {
 				setPendingExtensionUiRequests((current) => ({
 					...current,
-					[locator.agentInstanceId]: pendingRequest,
+					[locator.agentInstanceId]: [pendingRequest],
 				}));
 				setExtensionDialog(extensionDialogFromRequest(pendingRequest));
 			} else {
@@ -5924,29 +5936,37 @@ export function App() {
 		extensionUiResponsesInFlight.current.add(current.requestId);
 		setExtensionDialog(null);
 		try {
-			await window.codepiddy.respondToExtensionUi({
+			const locator = {
 				agentInstanceId: current.agentInstanceId,
 				projectId: current.projectId,
 				workItemId: current.workItemId,
 				role: current.role,
+			};
+			await window.codepiddy.respondToExtensionUi({
+				...locator,
 				requestId: current.requestId,
 				...response,
 			});
+			let nextRequest: PendingExtensionUiRequest | null = null;
+			try {
+				nextRequest = await window.codepiddy.getPendingExtensionUiRequest(locator);
+			} catch {}
 			setPendingExtensionUiRequests((requests) => {
 				const next = { ...requests };
-				delete next[current.agentInstanceId];
+				const remaining = removePendingExtensionRequest(next[current.agentInstanceId], current.requestId);
+				if (nextRequest) next[current.agentInstanceId] = appendPendingExtensionRequest(remaining, nextRequest);
+				else if (remaining.length > 0) next[current.agentInstanceId] = remaining;
+				else delete next[current.agentInstanceId];
 				return next;
 			});
 			setDeferredExtensionUiAgentId((agentId) => (agentId === current.agentInstanceId ? null : agentId));
+			if (nextRequest) setExtensionDialog(extensionDialogFromRequest(nextRequest));
 			updateAgentStatus(
 				{
-					agentInstanceId: current.agentInstanceId,
-					projectId: current.projectId,
-					workItemId: current.workItemId,
-					role: current.role,
+					...locator,
 					event: {},
 				},
-				"running",
+				nextRequest ? "waiting" : "running",
 			);
 		} catch (caught) {
 			const message = caught instanceof Error ? caught.message : String(caught);

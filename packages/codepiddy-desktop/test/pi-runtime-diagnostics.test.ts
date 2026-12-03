@@ -14,8 +14,20 @@ describe("Pi runtime diagnostics", () => {
 		});
 	});
 
+	it("extracts general Pi runtime diagnostics from stderr", () => {
+		expect(parsePiRuntimeDiagnosticLine("Warning: skill description is empty")).toEqual({
+			source: "runtime",
+			level: "warning",
+			message: "skill description is empty",
+		});
+		expect(parsePiRuntimeDiagnosticLine("\u001b[31mError: project extension failed to load\u001b[39m")).toEqual({
+			source: "runtime",
+			level: "error",
+			message: "project extension failed to load",
+		});
+	});
+
 	it("ignores unrelated stderr", () => {
-		expect(parsePiRuntimeDiagnosticLine("Warning: skill description is empty")).toBeNull();
 		expect(parsePiRuntimeDiagnosticLine("Extension loaded")).toBeNull();
 	});
 });

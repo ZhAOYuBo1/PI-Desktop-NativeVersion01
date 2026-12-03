@@ -42,6 +42,7 @@ async function verifyTranscriptUi(page) {
 		let agentEventListener = null;
 		window.__copiedText = "";
 		window.__copiedImageCount = 0;
+		window.__pendingExtensionRequests = [];
 		Object.defineProperty(navigator, "clipboard", {
 			configurable: true,
 			value: {
@@ -95,6 +96,12 @@ async function verifyTranscriptUi(page) {
 					error: null,
 				},
 			}),
+			getPendingExtensionUiRequest: async () => window.__pendingExtensionRequests[0] ?? null,
+			respondToExtensionUi: async (input) => {
+				window.__pendingExtensionRequests = window.__pendingExtensionRequests.filter(
+					(request) => request.requestId !== input.requestId,
+				);
+			},
 			listWorkspaceDir: async () => [],
 			readWorkspaceFile: async () => ({ kind: "text", size: 0, content: "" }),
 			statWorkspaceFile: async (_root, filePath) => {
@@ -113,7 +120,27 @@ async function verifyTranscriptUi(page) {
 				return async () => null;
 			},
 		});
-		window.__emitAgentEvent = (event) =>
+		window.__emitAgentEvent = (event) => {
+			if (
+				event?.type === "extension_ui_request" &&
+				typeof event.id === "string" &&
+				(event.method === "select" || event.method === "confirm" || event.method === "input" || event.method === "editor")
+			) {
+				window.__pendingExtensionRequests.push({
+					agentInstanceId: "CODE-001",
+					projectId: "demo-project",
+					workItemId: "pi-session",
+					role: "coding",
+					requestId: event.id,
+					method: event.method,
+					title: event.title ?? "Extension request",
+					message: event.message ?? "",
+					options: event.options ?? [],
+					placeholder: event.placeholder ?? "",
+					prefill: event.prefill ?? "",
+					createdAt: new Date().toISOString(),
+				});
+			}
 			agentEventListener?.({
 				agentInstanceId: "CODE-001",
 				projectId: "demo-project",
@@ -121,6 +148,7 @@ async function verifyTranscriptUi(page) {
 				role: "coding",
 				event,
 			});
+		};
 	})()`);
   await page.goto(`${DEV_SERVER_URL}/?demo=1`, { waitUntil: "networkidle" });
   await page.waitForTimeout(700);
@@ -559,6 +587,18 @@ async function verifyTranscriptUi(page) {
   assert(await page.locator(".message-assistant .assistant-thinking-part").first().getAttribute("open") !== null, "T12 \u8BE6\u7EC6\u6A21\u5F0F\u5E94\u9ED8\u8BA4\u5C55\u5F00 thinking");
   await page.evaluate(() => localStorage.setItem("codepiddy.transcript.smoothStreaming", "false"));
   assert(await page.evaluate(() => localStorage.getItem("codepiddy.transcript.smoothStreaming")) === "false", "T13 \u5E73\u6ED1\u6D41\u5F0F\u504F\u597D\u53EF\u6301\u4E45\u5316");
+  await page.evaluate(() => window.__emitAgentEvent({ type: "extension_ui_request", id: "extension-first", method: "confirm", title: "First extension request" }));
+  const extensionModal = page.locator(".permission-modal");
+  await visibleText(page, ".permission-message", "First extension request", "extension request order first");
+  await page.evaluate(() => window.__emitAgentEvent({ type: "extension_ui_request", id: "extension-second", method: "confirm", title: "Second extension request" }));
+  await page.waitForTimeout(100);
+  assert((await extensionModal.locator(".permission-message").innerText()).includes("First extension request"), "concurrent extension dialogs must preserve the first visible request");
+  await extensionModal.getByRole("button", { name: "\u5141\u8BB8" }).click();
+  await visibleText(page, ".permission-message", "Second extension request", "extension request queue advances");
+  await extensionModal.getByRole("button", { name: "\u62D2\u7EDD" }).click();
+  await extensionModal.waitFor({ state: "hidden", timeout: 6000 });
+  const trustAfterExtension = page.locator(".project-trust-modal").getByRole("button", { name: "\u7A0D\u540E" });
+  if (await trustAfterExtension.count()) await trustAfterExtension.click();
   await page.locator(".sidebar-footer button").click();
   await page.locator(".settings-page").waitFor({ state: "visible", timeout: 6000 });
   await page.locator(".settings-nav-item", { hasText: "Pi Packages" }).click();

@@ -197,7 +197,7 @@ export interface AgentSessionSnapshot {
 export type AgentRuntimeDiagnosticLevel = "info" | "warning" | "error";
 
 export interface AgentRuntimeDiagnostic {
-	source: "models";
+	source: "models" | "runtime";
 	level: AgentRuntimeDiagnosticLevel;
 	message: string;
 	createdAt: string;

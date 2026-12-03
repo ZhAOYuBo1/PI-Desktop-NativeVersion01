@@ -89,6 +89,11 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, shell, 
 nativeTheme.themeSource = "light";
 
 import pty, { type IPty } from "node-pty";
+import {
+	appendPendingExtensionRequest,
+	firstPendingExtensionRequest,
+	removePendingExtensionRequest,
+} from "../pending-extension-ui.ts";
 import { type DiagnosticsAgentSnapshot, type DiagnosticsErrorEntry, DiagnosticsManager } from "./diagnostics.ts";
 import { getGitHubCliStatus } from "./github-cli.ts";
 import {
@@ -882,8 +887,8 @@ class AgentManager {
 	private readonly activeSessionPaths = new Map<string, string>();
 	private readonly processAgents = new Map<string, StoredAgentInstance>();
 	private readonly processStarts = new SingleFlightMap<string, PiRpcProcess>();
-	private readonly pendingExtensionUiRequests = new Map<string, PendingExtensionUiRequest>();
-	private readonly pendingSessionUiRequests = new Map<PiRpcProcess, PendingExtensionUiRequest>();
+	private readonly pendingExtensionUiRequests = new Map<string, PendingExtensionUiRequest[]>();
+	private readonly pendingSessionUiRequests = new Map<PiRpcProcess, PendingExtensionUiRequest[]>();
 	private readonly runtimeDiagnostics = new Map<string, AgentRuntimeDiagnostic[]>();
 	private readonly builtinCommandsCache = new Map<string, AgentCommandOption[]>();
 	private readonly recentDiagnosticsErrors: DiagnosticsErrorEntry[] = [];
@@ -1248,10 +1253,12 @@ class AgentManager {
 			role: agent.role,
 			event: { type: "agent_history", entries: await this.historyEntries(process) },
 		});
-		const pendingExtensionUiRequest =
-			this.pendingSessionUiRequests.get(process) ?? this.pendingExtensionUiRequests.get(agent.id);
+		const sessionRequests = this.pendingSessionUiRequests.get(process) ?? [];
+		const pendingExtensionUiRequest = firstPendingExtensionRequest(
+			sessionRequests.length > 0 ? sessionRequests : this.pendingExtensionUiRequests.get(agent.id),
+		);
 		if (pendingExtensionUiRequest) {
-			this.pendingExtensionUiRequests.set(agent.id, pendingExtensionUiRequest);
+			this.pendingExtensionUiRequests.set(agent.id, sessionRequests);
 			if (agent.status !== "waiting") await this.registry.setStatus(agent, "waiting");
 			this.broadcast({
 				agentInstanceId: agent.id,
@@ -1438,8 +1445,8 @@ class AgentManager {
 		this.processes.set(agent.id, targetProcess);
 		this.processAgents.set(agent.id, agent);
 		this.activeSessionPaths.set(agent.id, requestedSessionKey);
-		const pendingUiRequest = this.pendingSessionUiRequests.get(targetProcess);
-		if (pendingUiRequest) this.pendingExtensionUiRequests.set(agent.id, pendingUiRequest);
+		const pendingUiRequests = this.pendingSessionUiRequests.get(targetProcess);
+		if (pendingUiRequests?.length) this.pendingExtensionUiRequests.set(agent.id, pendingUiRequests);
 		else this.pendingExtensionUiRequests.delete(agent.id);
 		await this.persistCurrentSession(agent, targetProcess);
 		const targetStateResponse = await targetProcess.getState();
@@ -1844,8 +1851,9 @@ class AgentManager {
 	}
 
 	async respondToExtensionUi(input: ExtensionUiResponseInput): Promise<void> {
-		const pending = this.pendingExtensionUiRequests.get(input.agentInstanceId);
-		if (!pending || pending.requestId !== input.requestId) return;
+		const queued = this.pendingExtensionUiRequests.get(input.agentInstanceId);
+		const pending = queued?.find((request) => request.requestId === input.requestId);
+		if (!pending) return;
 		const process = this.processes.get(input.agentInstanceId);
 		if (!process) {
 			this.pendingExtensionUiRequests.delete(input.agentInstanceId);
@@ -1868,20 +1876,28 @@ class AgentManager {
 			...(input.confirmed === undefined ? {} : { confirmed: input.confirmed }),
 			...(input.cancelled === undefined ? {} : { cancelled: input.cancelled }),
 		});
-		if (this.pendingExtensionUiRequests.get(input.agentInstanceId)?.requestId === input.requestId) {
-			this.pendingExtensionUiRequests.delete(input.agentInstanceId);
-		}
-		this.pendingSessionUiRequests.delete(process);
+		const remaining = removePendingExtensionRequest(
+			this.pendingExtensionUiRequests.get(input.agentInstanceId),
+			input.requestId,
+		);
+		if (remaining.length > 0) this.pendingExtensionUiRequests.set(input.agentInstanceId, remaining);
+		else this.pendingExtensionUiRequests.delete(input.agentInstanceId);
+		const sessionRemaining = removePendingExtensionRequest(
+			this.pendingSessionUiRequests.get(process),
+			input.requestId,
+		);
+		if (sessionRemaining.length > 0) this.pendingSessionUiRequests.set(process, sessionRemaining);
+		else this.pendingSessionUiRequests.delete(process);
 	}
 
 	async getPendingExtensionUiRequest(input: AgentInstanceLocator): Promise<PendingExtensionUiRequest | null> {
 		await this.resolve(input);
-		return this.pendingExtensionUiRequests.get(input.agentInstanceId) ?? null;
+		return firstPendingExtensionRequest(this.pendingExtensionUiRequests.get(input.agentInstanceId));
 	}
 
 	async abort(input: AgentInstanceLocator): Promise<void> {
 		const process = this.processes.get(input.agentInstanceId);
-		const pending = this.pendingExtensionUiRequests.get(input.agentInstanceId);
+		const pending = firstPendingExtensionRequest(this.pendingExtensionUiRequests.get(input.agentInstanceId));
 		if (process && pending) {
 			await process.respondToExtensionUi({ id: pending.requestId, cancelled: true });
 			this.pendingExtensionUiRequests.delete(input.agentInstanceId);
@@ -1900,7 +1916,7 @@ class AgentManager {
 			event: { type: "process_recovery_start", attempt: 1, manual: true },
 		});
 		const current = this.processes.get(agent.id);
-		const pending = this.pendingExtensionUiRequests.get(agent.id);
+		const pending = firstPendingExtensionRequest(this.pendingExtensionUiRequests.get(agent.id));
 		if (current && pending) await current.respondToExtensionUi({ id: pending.requestId, cancelled: true });
 		this.pendingExtensionUiRequests.delete(agent.id);
 		this.processes.delete(agent.id);
@@ -2206,7 +2222,7 @@ class AgentManager {
 			if (event.type === "runtime_diagnostic" && isRecord(event.diagnostic)) {
 				const diagnostic = event.diagnostic;
 				if (
-					diagnostic.source === "models" &&
+					(diagnostic.source === "models" || diagnostic.source === "runtime") &&
 					(diagnostic.level === "info" || diagnostic.level === "warning" || diagnostic.level === "error") &&
 					typeof diagnostic.message === "string" &&
 					typeof diagnostic.createdAt === "string"
@@ -2218,7 +2234,7 @@ class AgentManager {
 						this.runtimeDiagnostics.set(agent.id, [
 							...current,
 							{
-								source: "models",
+								source: diagnostic.source,
 								level: diagnostic.level,
 								message: diagnostic.message,
 								createdAt: diagnostic.createdAt,
@@ -2251,8 +2267,16 @@ class AgentManager {
 					prefill: typeof event.prefill === "string" ? event.prefill : "",
 					createdAt: new Date().toISOString(),
 				};
-				this.pendingSessionUiRequests.set(rpc, pendingRequest);
-				if (active) this.pendingExtensionUiRequests.set(agent.id, pendingRequest);
+				this.pendingSessionUiRequests.set(
+					rpc,
+					appendPendingExtensionRequest(this.pendingSessionUiRequests.get(rpc), pendingRequest),
+				);
+				if (active) {
+					this.pendingExtensionUiRequests.set(
+						agent.id,
+						appendPendingExtensionRequest(this.pendingExtensionUiRequests.get(agent.id), pendingRequest),
+					);
+				}
 			}
 			if (active) {
 				this.broadcast({
