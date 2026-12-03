@@ -12,6 +12,7 @@ import {
 } from "./tool-display.ts";
 import { classifyToolFailure, toolFailureGuidance, toolFailureLabel } from "./tool-failure-utils.ts";
 import { ToolIcon, toolIconForTool } from "./tool-icons.tsx";
+import type { ToolResultImage } from "./tool-result-images.ts";
 
 export interface ToolCallCardItem {
 	id: string;
@@ -19,6 +20,7 @@ export interface ToolCallCardItem {
 	args: string;
 	text: string;
 	details?: unknown;
+	images?: ToolResultImage[];
 	status: "running" | "completed";
 	isError: boolean;
 	startedAt?: number;
@@ -116,7 +118,7 @@ export const ToolCallCard = memo(function ToolCallCard({
 			{expanded ? (
 				<div className="tool-details">
 					{item.name.toLowerCase() === "codemode" ? (
-						<CodemodeDetailsView args={item.args} details={item.details} />
+						<CodemodeDetailsView args={item.args} details={item.details} images={item.images} />
 					) : null}
 					{isNativeTool(item.name) && detailRows.length > 0 ? (
 						<div className="tool-param-list">

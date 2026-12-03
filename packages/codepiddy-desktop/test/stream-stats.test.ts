@@ -26,7 +26,19 @@ describe("extractUsageSummary (Pi core native usage)", () => {
 			reasoning: 23,
 			total: 4529,
 			cost: 0.0003,
+			costSource: "catalog",
 		});
+	});
+
+	it("marks provider-reported totals separately from catalog estimates", () => {
+		const providerCost = extractUsageSummary({
+			usage: { input: 1, output: 1, cost: { total: 0.25, totalFromProvider: true } },
+		});
+		const catalogCost = extractUsageSummary({
+			usage: { input: 1, output: 1, cost: { total: 0.25, totalFromProvider: false } },
+		});
+		expect(providerCost?.costSource).toBe("provider");
+		expect(catalogCost?.costSource).toBe("catalog");
 	});
 
 	it("derives total when totalTokens is absent", () => {
@@ -60,6 +72,7 @@ describe("extractUsageSummary (Pi core native usage)", () => {
 				reasoning: 147,
 				total: 57_000,
 				cost: 0.002,
+				costSource: "catalog",
 			},
 		});
 		expect(formatted).toContain("89.9 tok/s");

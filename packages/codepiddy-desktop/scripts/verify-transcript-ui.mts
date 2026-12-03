@@ -65,6 +65,23 @@ async function verifyTranscriptUi(page) {
 				return () => {};
 			},
 			onAuthEvent: () => () => {},
+			getAgentSessionSnapshot: async () => ({
+				sessionId: "demo-session",
+				messageCount: 1,
+				pendingMessageCount: 0,
+				isStreaming: false,
+				isCompacting: false,
+				leafId: null,
+				nodes: [],
+			}),
+			getAgentModelSelection: async () => ({
+				model: { provider: "openai", id: "gpt-5.5", name: "GPT-5.5", reasoning: true },
+				thinkingLevel: "high",
+				availableThinkingLevels: ["off", "low", "high"],
+				availableModels: [{ provider: "openai", id: "gpt-5.5", name: "GPT-5.5", reasoning: true }],
+				enabledModelIds: null,
+			}),
+			getAgentCommands: async () => [],
 			listWorkspaceDir: async () => [],
 			readWorkspaceFile: async () => ({ kind: "text", size: 0, content: "" }),
 			statWorkspaceFile: async (_root, filePath) => {
@@ -183,9 +200,26 @@ async function verifyTranscriptUi(page) {
   await visibleText(page, ".tool-elapsed", "2.5s", "Pi tool durationMs");
   await visibleText(page, ".tool-action", "\u8FD0\u884C", "T1 bash \u52A8\u4F5C");
   await visibleText(page, ".tool-summary-text", "npm run check", "T1 bash \u6458\u8981");
-  const codemodeRow = page.locator(".tool-block", { hasText: "codemode" }).first();
+  const codemodeRow = visibleTranscript.locator(".tool-block", { hasText: "codemode" }).first();
   await codemodeRow.waitFor({ state: "visible", timeout: 6000 });
   assert(await codemodeRow.locator(".tool-summary-text").count() === 0, "T1 codemode \u4E0D\u5E94\u51FA\u73B0\u539F\u751F\u5DE5\u5177\u6458\u8981");
+  if (await codemodeRow.locator(".tool-summary").getAttribute("aria-expanded") === "false") {
+    await codemodeRow.locator(".tool-summary").click();
+  }
+  const codemodeImage = codemodeRow.locator(".codemode-result-image img").first();
+  await codemodeImage.waitFor({ state: "visible", timeout: 6000 });
+  assert(await codemodeImage.evaluate((image) => image.complete && image.naturalWidth > 0), "Codemode 生成图片应以内联图片渲染，而不是只显示路径文本");
+  const codemodeImagePixel = await codemodeImage.evaluate((image) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(image, 0, 0);
+    return [...context.getImageData(10, 10, 1, 1).data];
+  });
+  assert(codemodeImagePixel?.join(",") === "37,99,235,255", "Codemode 图片数据应实际解码并绘制，而不是只挂一个空 img 节点");
+  assert((await codemodeRow.locator(".codemode-result-image figcaption code").innerText()).includes("pi-codemode-image.png"), "Codemode 图片应同时保留 Pi 写出的临时文件路径");
   await page.getByRole("button", { name: "Agent \u64CD\u4F5C" }).first().click();
   const copyItem = page.getByRole("menuitem", { name: "\u590D\u5236\u6574\u6BB5\u5BF9\u8BDD" }).first();
   await copyItem.waitFor({ state: "visible", timeout: 6000 });
@@ -458,7 +492,7 @@ async function verifyTranscriptUi(page) {
   assert((await composer.inputValue()).includes("\u6309\u7167\u4EA4\u63A5\u6587\u6863\u5B9E\u73B0\u767B\u5F55\u529F\u80FD"), "T14 \u91CD\u653E\u5E94\u56DE\u586B\u539F\u7528\u6237\u6D88\u606F");
   await page.evaluate(() => window.__emitAgentEvent({ type: "agent_status", status: "idle" }));
   await page.waitForTimeout(100);
-  await page.evaluate(() => window.__emitAgentEvent({ type: "agent_history", entries: [{ id: "history-user", type: "message", timestamp: Date.now(), message: { role: "user", content: "\u91CD\u65B0\u8FDB\u5165\u540E\u7684\u5386\u53F2" } }, { id: "history-thinking", type: "message", timestamp: Date.now() + 1, message: { role: "assistant", content: [{ type: "thinking", thinking: "\u91CD\u65B0\u52A0\u8F7D\u540E\u4ECD\u4FDD\u7559\u7684\u601D\u8003" }], stopReason: "stop" } }, { id: "history-answer", type: "message", timestamp: Date.now() + 2, message: { role: "assistant", content: [{ type: "text", text: "\u5386\u53F2\u56DE\u7B54\u6B63\u6587" }], provider: "deepseek", model: "deepseek-flash", thinkingLevel: "high", usage: { input: 3337, output: 3126, cacheRead: 222e3, cacheWrite: 0, reasoning: 1710, total: 228e3, cost: 3e-3 }, stopReason: "stop" } }, { id: "history-model-after-answer", type: "model_change", timestamp: Date.now() + 3, provider: "history", modelId: "deepseek-after-answer" }, { id: "history-thinking-after-answer", type: "thinking_level_change", timestamp: Date.now() + 4, thinkingLevel: "max" }, { id: "history-context-after-answer", type: "context_edit", timestamp: Date.now() + 5, targetId: "history-context-after-answer", replacement: "\u56DE\u7B54\u540E\u7684\u4E0A\u4E0B\u6587\u4E8B\u4EF6" }] }));
+  await page.evaluate(() => window.__emitAgentEvent({ type: "agent_history", entries: [{ id: "history-user", type: "message", timestamp: Date.now(), message: { role: "user", content: "\u91CD\u65B0\u8FDB\u5165\u540E\u7684\u5386\u53F2" } }, { id: "history-thinking", type: "message", timestamp: Date.now() + 1, message: { role: "assistant", content: [{ type: "thinking", thinking: "\u91CD\u65B0\u52A0\u8F7D\u540E\u4ECD\u4FDD\u7559\u7684\u601D\u8003" }], stopReason: "stop" } }, { id: "history-answer", type: "message", timestamp: Date.now() + 2, message: { role: "assistant", content: [{ type: "text", text: "\u5386\u53F2\u56DE\u7B54\u6B63\u6587" }], provider: "deepseek", model: "deepseek-flash", responseModel: "deepseek-flash-2026-11-01", thinkingLevel: "high", usage: { input: 3337, output: 3126, cacheRead: 222e3, cacheWrite: 0, reasoning: 1710, totalTokens: 228463, cost: { input: 0.001, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.003, totalFromProvider: true } }, stopReason: "stop" } }, { id: "history-model-after-answer", type: "model_change", timestamp: Date.now() + 3, provider: "history", modelId: "deepseek-after-answer" }, { id: "history-thinking-after-answer", type: "thinking_level_change", timestamp: Date.now() + 4, thinkingLevel: "max" }, { id: "history-context-after-answer", type: "context_edit", timestamp: Date.now() + 5, targetId: "history-context-after-answer", replacement: "\u56DE\u7B54\u540E\u7684\u4E0A\u4E0B\u6587\u4E8B\u4EF6" }] }));
   await page.waitForTimeout(350);
   const historyProcessHeaders = await page.locator(".tool-activity-header").allInnerTexts();
   assert(historyProcessHeaders.some((text) => text.includes("1 \u6BB5\u601D\u8003")), "\u5386\u53F2\u6062\u590D\u5E94\u4FDD\u7559 thinking-only assistant \u8FC7\u7A0B");
@@ -470,6 +504,8 @@ async function verifyTranscriptUi(page) {
   const usageMetricsBox = await usageMetrics.boundingBox();
   assert(usageMetaBox !== null && usageMetricsBox !== null && usageMetaBox.y < usageMetricsBox.y, "\u7528\u91CF\u4FE1\u606F\u5E94\u56FA\u5B9A\u4E3A\u5143\u4FE1\u606F\u4E00\u884C\u3001\u7EDF\u8BA1\u6570\u636E\u4E00\u884C\u7684\u7A33\u5B9A\u5E03\u5C40");
   await visibleText(page, ".turn-usage-chip", "\u8F93\u5165 3,337", "\u89C4\u6574\u7528\u91CF\u8F93\u5165\u884C");
+  await visibleText(page, ".turn-usage-chip", "\u5B9E\u4ED8 $0.0030", "Provider \u5B9E\u9645\u8D26\u5355");
+  await visibleText(page, ".turn-usage-meta", "deepseek-flash \u2192 deepseek-flash-2026-11-01", "responseModel \u5B9E\u9645\u8DEF\u7531");
   const historyModelEvent = page.locator(".transcript-event-model_change").first();
   const historyThinkingEvent = page.locator(".transcript-event-thinking_level_change").first();
   await historyModelEvent.waitFor({ state: "visible", timeout: 6000 });

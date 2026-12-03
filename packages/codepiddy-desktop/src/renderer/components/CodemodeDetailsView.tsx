@@ -1,5 +1,6 @@
 import { codemodeSourceFromArgs, parseCodemodeDetails } from "./codemode-details.ts";
 import { ToolIcon } from "./tool-icons.tsx";
+import type { ToolResultImage } from "./tool-result-images.ts";
 
 const CALL_STATUS_LABELS: Record<string, string> = {
 	running: "运行中",
@@ -15,7 +16,19 @@ function formatDuration(durationMs: number | null): string | null {
 	return `${(durationMs / 1000).toFixed(durationMs < 10_000 ? 1 : 0)}s`;
 }
 
-export function CodemodeDetailsView({ args, details }: { args: string; details: unknown }) {
+function imageFileName(path: string): string {
+	return path.replace(/\\/g, "/").split("/").pop() || path;
+}
+
+export function CodemodeDetailsView({
+	args,
+	details,
+	images = [],
+}: {
+	args: string;
+	details: unknown;
+	images?: ToolResultImage[];
+}) {
 	const source = codemodeSourceFromArgs(args);
 	const parsed = parseCodemodeDetails(details);
 	return (
@@ -53,6 +66,25 @@ export function CodemodeDetailsView({ args, details }: { args: string; details: 
 								</div>
 							);
 						})}
+					</div>
+				</section>
+			) : null}
+			{images.length > 0 ? (
+				<section className="codemode-section codemode-result-images">
+					<div className="codemode-section-heading">
+						<span>生成图片</span>
+						<small>{images.length} 张</small>
+					</div>
+					<div className="codemode-image-grid">
+						{images.map((image) => (
+							<figure className="codemode-result-image" key={image.id}>
+								<img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name} loading="lazy" />
+								<figcaption>
+									<span title={image.name}>{image.name}</span>
+									{image.path ? <code title={image.path}>{imageFileName(image.path)}</code> : null}
+								</figcaption>
+							</figure>
+						))}
 					</div>
 				</section>
 			) : null}

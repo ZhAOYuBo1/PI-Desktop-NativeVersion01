@@ -7,7 +7,11 @@ export interface MessageUsageSummary {
 	reasoning: number;
 	total: number;
 	cost: number;
+	/** Pi reports whether cost.total is billed by the provider or estimated from catalog rates. */
+	costSource: UsageCostSource;
 }
+
+export type UsageCostSource = "provider" | "catalog" | "mixed";
 
 export interface FinalStreamStats {
 	tokens: number;
@@ -76,10 +80,13 @@ export function extractUsageSummary(message: unknown): MessageUsageSummary | nul
 		reasoning: usageNumber(record, "reasoning"),
 		total: usageNumber(record, "totalTokens"),
 		cost: 0,
+		costSource: "catalog",
 	};
 	const cost = record.cost;
 	if (typeof cost === "object" && cost !== null && !Array.isArray(cost)) {
-		summary.cost = usageNumber(cost as Record<string, unknown>, "total");
+		const costRecord = cost as Record<string, unknown>;
+		summary.cost = usageNumber(costRecord, "total");
+		if (costRecord.totalFromProvider === true) summary.costSource = "provider";
 	}
 	if (summary.total === 0) summary.total = summary.input + summary.output + summary.cacheRead + summary.cacheWrite;
 	return summary.total > 0 ? summary : null;

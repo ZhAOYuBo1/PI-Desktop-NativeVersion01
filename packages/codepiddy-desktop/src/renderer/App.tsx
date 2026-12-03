@@ -55,7 +55,7 @@ import {
 	thinkingActivityPreview,
 } from "./components/activity-summary.ts";
 import { AppIcon, type AppIconName } from "./components/app-icon.tsx";
-import { sumAssistantUsage } from "./components/assistant-turn-summary.ts";
+import { assistantModelRouteLabel, formatUsageCost, sumTurnUsage } from "./components/assistant-turn-summary.ts";
 import { CodemodeSettingsPanel } from "./components/CodemodeSettingsPanel.tsx";
 import { CompactionSettingsPanel } from "./components/CompactionSettingsPanel.tsx";
 import { ComposerTextarea } from "./components/composer-textarea.tsx";
@@ -112,6 +112,7 @@ import { ThinkingControl } from "./components/ThinkingControl.tsx";
 import { ToolCallCard } from "./components/ToolCallCard.tsx";
 import { ToolSettingsPanel } from "./components/ToolSettingsPanel.tsx";
 import { thinkingLevelLabel } from "./components/thinking-levels.ts";
+import { extractToolResultImages, type ToolResultImage } from "./components/tool-result-images.ts";
 import { buildTranscriptMarkers } from "./components/transcript-markers.ts";
 import {
 	normalizeThinkingDisplayMode,
@@ -292,6 +293,8 @@ type TranscriptItem =
 			/** 生成这条回复时实际使用的模型，用于逐条显示模型名。 */
 			modelProvider?: string;
 			modelId?: string;
+			/** Provider 报告的实际响应模型；没有该字段时不推断路由。 */
+			responseModel?: string;
 	  }
 	| {
 			id: string;
@@ -310,6 +313,8 @@ type TranscriptItem =
 			args: string;
 			text: string;
 			details?: unknown;
+			images?: ToolResultImage[];
+			usage?: MessageUsageSummary;
 			status: "running" | "completed";
 			isError: boolean;
 			startedAt?: number;
@@ -514,13 +519,16 @@ function assistantMessageStatus(value: unknown): Exclude<AssistantMessageStatus,
 }
 
 /** Pi 的 AssistantMessage 带 provider / model；存下来逐条展示，而不是回落到当前模型。 */
-function assistantModelRef(value: unknown): { modelProvider?: string; modelId?: string } {
+function assistantModelRef(value: unknown): { modelProvider?: string; modelId?: string; responseModel?: string } {
 	if (!isRecord(value)) return {};
 	const provider = typeof value.provider === "string" && value.provider.trim() ? value.provider : undefined;
 	const modelId = typeof value.model === "string" && value.model.trim() ? value.model : undefined;
+	const responseModel =
+		typeof value.responseModel === "string" && value.responseModel.trim() ? value.responseModel : undefined;
 	return {
 		...(provider ? { modelProvider: provider } : {}),
 		...(modelId ? { modelId } : {}),
+		...(responseModel ? { responseModel } : {}),
 	};
 }
 
@@ -860,12 +868,19 @@ function normalizeHistory(values: unknown[]): TranscriptItem[] {
 		const role = message.role;
 		const thinking = role === "assistant" ? extractThinkingText(message.content) : "";
 		const assistantParts = role === "assistant" ? assistantTranscriptParts(message.content) : [];
-		if (!text && !(role === "user" && images.length > 0) && !thinking) continue;
+		if (
+			!text &&
+			!(role === "user" && images.length > 0) &&
+			!(role === "toolResult" && images.length > 0) &&
+			!thinking
+		)
+			continue;
 		const createdAt = historyEntryTimestamp(entry) ?? historyTimestamp(message);
 		if (role === "toolResult") {
 			const patch = patchFromDetails(message.details);
 			const toolCallId = typeof message.toolCallId === "string" ? message.toolCallId : "";
 			const call = toolCallId ? toolCallArguments.get(toolCallId) : undefined;
+			const usage = extractUsageSummary(message);
 			items.push({
 				id: toolCallId || `history-tool-${index}`,
 				type: "tool",
@@ -875,6 +890,8 @@ function normalizeHistory(values: unknown[]): TranscriptItem[] {
 				args: call?.args ?? "",
 				text: patch || text,
 				details: message.details,
+				...(images.length > 0 ? { images } : {}),
+				...(usage ? { usage } : {}),
 				status: "completed",
 				isError: message.isError === true,
 				...(typeof message.durationMs === "number" && Number.isFinite(message.durationMs)
@@ -1034,14 +1051,19 @@ function TurnUsageFooter({
 	assistantModel,
 	statsItem,
 }: {
-	items: readonly Extract<TranscriptItem, { type: "assistant" }>[];
+	items: readonly Extract<TranscriptItem, { type: "assistant" | "tool" }>[];
 	assistantModel?: string;
 	statsItem?: Extract<TranscriptItem, { type: "assistant" }>;
 }) {
-	const latest = [...items].reverse().find((item) => item.modelId || item.usage || item.thinkingLevel);
+	const assistantItems = items.filter(
+		(item): item is Extract<TranscriptItem, { type: "assistant" }> => item.type === "assistant",
+	);
+	const latest = [...assistantItems]
+		.reverse()
+		.find((item) => item.modelId || item.responseModel || item.usage || item.thinkingLevel);
 	const model = assistantModel || latest?.modelId;
-	const usage = sumAssistantUsage(items);
-	const timeItem = statsItem ?? items.at(-1);
+	const usage = sumTurnUsage(items);
+	const timeItem = statsItem ?? assistantItems.at(-1);
 	const messageTime = formatMessageTime(
 		timeItem?.completedAt !== undefined ? new Date(timeItem.completedAt).toISOString() : timeItem?.createdAt,
 	);
@@ -1056,9 +1078,8 @@ function TurnUsageFooter({
 		if (usage.cacheWrite > 0) usageChips.push(`缓存写 ${formatTokenCount(usage.cacheWrite)}`);
 		if (usage.reasoning > 0) usageChips.push(`推理 ${formatTokenCount(usage.reasoning)}`);
 		usageChips.push(`合计 ${formatTokenCount(usage.total)}`);
-		if (usage.cost > 0) {
-			usageChips.push(`$${usage.cost < 0.01 ? usage.cost.toFixed(4) : usage.cost.toFixed(2)}`);
-		}
+		const costLabel = formatUsageCost(usage);
+		if (costLabel) usageChips.push(costLabel);
 	}
 	if (metaChips.length === 0 && usageChips.length === 0 && !statsItem && !messageTime) return null;
 	return (
@@ -1716,18 +1737,30 @@ const TranscriptTurns = memo(function TranscriptTurns({
 			? (modelLabels?.get(`${item.modelProvider ?? ""}/${item.modelId}`) ?? item.modelId)
 			: assistantModel;
 	};
+	const responseModelLabelFor = (item: TranscriptItem | undefined): string | undefined => {
+		if (item?.type !== "assistant" || !item.responseModel) return undefined;
+		return modelLabels?.get(`${item.modelProvider ?? ""}/${item.responseModel}`) ?? item.responseModel;
+	};
 	const renderFooter = (turn: TranscriptTurn<TranscriptItem> | undefined) => {
 		if (!turn) return null;
 		if (!shouldShowTurnUsageFooter(running, turn === turnRows.at(-1)?.turn)) return null;
-		const assistantItems = turn.entries
+		const usageItems = turn.entries
 			.map((entry) => entry.item)
-			.filter((item): item is Extract<TranscriptItem, { type: "assistant" }> => item.type === "assistant");
+			.filter(
+				(item): item is Extract<TranscriptItem, { type: "assistant" | "tool" }> =>
+					item.type === "assistant" || item.type === "tool",
+			);
+		const assistantItems = usageItems.filter(
+			(item): item is Extract<TranscriptItem, { type: "assistant" }> => item.type === "assistant",
+		);
 		const lastAssistant = assistantItems.at(-1);
 		const statsItem = lastAssistant?.id === latestAssistantId ? lastAssistant : undefined;
+		const requestedModel = modelLabelFor(lastAssistant ?? assistantItems.at(-1));
+		const responseModel = responseModelLabelFor(lastAssistant ?? assistantItems.at(-1));
 		return (
 			<TurnUsageFooter
-				items={assistantItems}
-				assistantModel={modelLabelFor(lastAssistant ?? assistantItems.at(-1))}
+				items={usageItems}
+				assistantModel={assistantModelRouteLabel(requestedModel, responseModel)}
 				statsItem={statsItem}
 			/>
 		);
@@ -2837,6 +2870,15 @@ export function App() {
 								code: 'const files = await tools.find({ pattern: "**/*.ts" });\nconst target = files.split("\\n").find((file) => file.includes("WorkPanel"));\nreturn tools.read({ path: target });',
 							}),
 							text: "Tool calls made:\n- find (ok, 24ms)\n- read (ok, 11ms)\n\nexport const WorkPanel = memo(function WorkPanel({ projectRoot, toolItems }) { ... });",
+							images: [
+								{
+									id: "demo-codemode-image",
+									name: "生成图片 1",
+									mimeType: "image/png",
+									data: "iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAYAAAABtjuPAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAHPSURBVHhe7djBSSNhAIZhm7EmC9hCFizEi01YgA3Ywp4EQchhD+JhRJDsmoSo+zN515nnh+cyme/2kknm7PzHwwSVs90LcEoCJCVAUgIkJUBSAiQlQFICJCVAUgIkJUBSAiQlQFICJCVAUgIkJUBSAiQlQFICJCVAUgIkJUBSAiQlQFICJCVAUgIkJUBSAiQlQFICJCVAUgIkJUBSAiQlQFICJCVAUgIkJUBSAiS1mAAvbp6no+f+93RxYPdue7fZ+4x5rSfAt3N7dWQrwJNbXoAHI9pMt9sEn6fry69smdNKAnz1OF3fvzW4c8/HW+ayogD/fkw/TT8PXT+yZR6rCvD86kmA/xkBfnbLLFYV4PaenVcyn9kyjxUF+Oef8K+bxy9umcs6Atw+eve//T7cMqvlBXj0vP/tt7cV4MmtJMD9l88HtwI8ueUF+A8RjWwZI8DBLWMEOLhljAAHt4wR4OCWMQIc3DJGgINbxiwmQL4nAZISICkBkhIgKQGSEiApAZISICkBkhIgKQGSEiApAZISICkBkhIgKQGSEiApAZISICkBkhIgKQGSEiApAZISICkBkhIgKQGSEiApAZISICkBkhIgKQGSEiApAZISICkBkhIgKQGSEiCpF5CFrRpbY5yfFQAAAABJRU5ErkJggg==",
+									path: "C:\\Users\\demo\\AppData\\Local\\Temp\\pi-codemode-image.png",
+								},
+							],
 							details: {
 								calls: [
 									{
@@ -2903,8 +2945,10 @@ export function App() {
 								reasoning: 64,
 								total: 10054,
 								cost: 0.0012,
+								costSource: "provider",
 							},
 							thinkingLevel: "high",
+							responseModel: "gpt-5.5-2026-11-01",
 						},
 						{
 							id: "demo-model-change",
@@ -4141,6 +4185,8 @@ export function App() {
 			}
 			if (type === "tool_execution_update" && typeof event.toolCallId === "string") {
 				const toolCallId = event.toolCallId;
+				const images = extractToolResultImages(event.partialResult);
+				const usage = extractUsageSummary(event.partialResult);
 				updateTranscript(agentInstanceId, (items) =>
 					items.map((item) =>
 						item.id === toolCallId && item.type === "tool"
@@ -4148,6 +4194,8 @@ export function App() {
 									...item,
 									text: extractMessageText(event.partialResult) || item.text || "正在执行…",
 									details: extractToolResultDetails(event.partialResult) ?? item.details,
+									...(images.length > 0 ? { images } : {}),
+									...(usage ? { usage } : {}),
 								}
 							: item,
 					),
@@ -4156,6 +4204,8 @@ export function App() {
 			}
 			if (type === "tool_execution_end" && typeof event.toolCallId === "string") {
 				const toolCallId = event.toolCallId;
+				const images = extractToolResultImages(event.result);
+				const usage = extractUsageSummary(event.result);
 				if (event.isError === true) {
 					pendingToolFailures.current.set(agentInstanceId, {
 						toolName: typeof event.toolName === "string" ? event.toolName : "tool",
@@ -4179,6 +4229,8 @@ export function App() {
 										extractToolResultPatch(event.result) ??
 										(extractMessageText(event.result) || item.text || "已完成"),
 									details: extractToolResultDetails(event.result) ?? item.details,
+									...(images.length > 0 ? { images } : {}),
+									...(usage ? { usage } : {}),
 									isError: event.isError === true,
 									completedAt: Date.now(),
 									...(typeof event.durationMs === "number" && Number.isFinite(event.durationMs)
@@ -6526,7 +6578,7 @@ export function App() {
 			);
 		}
 
-		if (piSessionSwitchingId && selection.type !== "settings") {
+		if (piSessionSwitchingId) {
 			return (
 				<div className="agent-pane session-switch-screen" aria-busy="true">
 					<SessionSwitchLoading />

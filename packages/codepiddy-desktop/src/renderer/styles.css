@@ -7769,6 +7769,61 @@ body {
   color: var(--cp-danger);
 }
 
+.codemode-result-images {
+  min-width: 0;
+}
+
+.codemode-image-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--cp-space-sm);
+}
+
+.codemode-result-image {
+  display: grid;
+  min-width: 0;
+  gap: var(--cp-space-xs);
+  margin: 0;
+}
+
+.codemode-result-image img {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+  border-radius: var(--cp-radius-sm);
+  background: var(--cp-surface);
+  box-shadow: inset 0 0 0 0.5px var(--cp-line-subtle);
+}
+
+.codemode-result-image figcaption {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cp-space-xs);
+  color: var(--cp-ink-muted);
+  font-size: var(--cp-text-meta);
+}
+
+.codemode-result-image figcaption span,
+.codemode-result-image figcaption code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codemode-result-image figcaption span {
+  flex: 1;
+}
+
+.codemode-result-image figcaption code {
+  max-width: 45%;
+  color: var(--cp-ink-faint);
+  font-family: var(--cp-font-mono);
+}
+
 .codemode-output-path code {
   display: block;
   overflow: auto;
