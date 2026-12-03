@@ -126,6 +126,13 @@ import {
 import { findTranscriptSearchMatches, transcriptItemMatches } from "./components/transcript-search.ts";
 import { transcriptSearchRanges } from "./components/transcript-search-dom.ts";
 import {
+	readTranscriptDisclosure,
+	readTranscriptScrollState,
+	type TranscriptScrollState,
+	writeTranscriptDisclosure,
+	writeTranscriptScrollState,
+} from "./components/transcript-view-state.ts";
+import {
 	buildInlineTranscriptBlocks,
 	buildTranscriptTurnRows,
 	findActiveTranscriptProcessBlockId,
@@ -1120,17 +1127,19 @@ function AssistantThinkingPart({
 	text,
 	mode,
 	streaming,
+	sessionId,
 	stateKey,
 }: {
 	text: string;
 	mode: ThinkingDisplayMode;
 	streaming: boolean;
+	sessionId: string;
 	stateKey: string;
 }) {
-	const [open, setOpen] = useState(() => transcriptDisclosureState.get(stateKey) ?? mode === "detailed");
+	const [open, setOpen] = useState(() => readTranscriptDisclosure(sessionId, stateKey) ?? mode === "detailed");
 	useEffect(() => {
-		setOpen(transcriptDisclosureState.get(stateKey) ?? mode === "detailed");
-	}, [mode, stateKey]);
+		setOpen(readTranscriptDisclosure(sessionId, stateKey) ?? mode === "detailed");
+	}, [mode, sessionId, stateKey]);
 	const preview = thinkingActivityPreview(text);
 	return (
 		<details
@@ -1138,7 +1147,7 @@ function AssistantThinkingPart({
 			open={open}
 			onToggle={(event) => {
 				const next = event.currentTarget.open;
-				transcriptDisclosureState.set(stateKey, next);
+				writeTranscriptDisclosure(sessionId, stateKey, next);
 				setOpen(next);
 			}}
 		>
@@ -1156,12 +1165,16 @@ function AssistantTextPart({
 	text,
 	streaming,
 	smoothStreaming,
+	sessionId,
+	disclosureScope,
 	onOpenFile,
 	onResolveFile,
 }: {
 	text: string;
 	streaming: boolean;
 	smoothStreaming: boolean;
+	sessionId: string;
+	disclosureScope: string;
 	onOpenFile?: (path: string) => void;
 	onResolveFile?: (path: string) => Promise<boolean>;
 }) {
@@ -1171,7 +1184,13 @@ function AssistantTextPart({
 	const showCursor = streaming && enabled && displayText.length < text.length;
 	return (
 		<div className={`assistant-text-part${showCursor ? " smooth-cursor" : ""}`}>
-			<MessageContent text={displayText} onOpenFile={onOpenFile} onResolveFile={onResolveFile} />
+			<MessageContent
+				text={displayText}
+				onOpenFile={onOpenFile}
+				onResolveFile={onResolveFile}
+				sessionId={sessionId}
+				disclosureScope={disclosureScope}
+			/>
 			{showCursor ? <span className="stream-cursor" aria-hidden="true" /> : null}
 		</div>
 	);
@@ -1182,6 +1201,7 @@ function AssistantParts({
 	streaming,
 	thinkingDisplayMode,
 	smoothStreaming,
+	sessionId,
 	disclosureKeyPrefix,
 	onOpenFile,
 	onResolveFile,
@@ -1190,6 +1210,7 @@ function AssistantParts({
 	streaming: boolean;
 	thinkingDisplayMode: ThinkingDisplayMode;
 	smoothStreaming: boolean;
+	sessionId: string;
 	disclosureKeyPrefix: string;
 	onOpenFile?: (path: string) => void;
 	onResolveFile?: (path: string) => Promise<boolean>;
@@ -1208,6 +1229,7 @@ function AssistantParts({
 						text={part.text}
 						mode={thinkingDisplayMode}
 						streaming={streaming}
+						sessionId={sessionId}
 						stateKey={`${disclosureKeyPrefix}:thinking:${part.key}`}
 					/>
 				) : (
@@ -1216,6 +1238,8 @@ function AssistantParts({
 						text={part.text}
 						streaming={streaming}
 						smoothStreaming={smoothStreaming}
+						sessionId={sessionId}
+						disclosureScope={`${disclosureKeyPrefix}:text:${part.key}`}
 						onOpenFile={onOpenFile}
 						onResolveFile={onResolveFile}
 					/>
@@ -1295,7 +1319,8 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							streaming={item.status === "streaming"}
 							thinkingDisplayMode={thinkingDisplayMode}
 							smoothStreaming={smoothStreaming}
-							disclosureKeyPrefix={`${sessionId}:${item.id}`}
+							sessionId={sessionId}
+							disclosureKeyPrefix={item.id}
 							onOpenFile={onOpenFile}
 							onResolveFile={onResolveFile}
 						/>
@@ -1304,7 +1329,8 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							text={item.thinking}
 							mode={thinkingDisplayMode}
 							streaming={item.status === "streaming"}
-							stateKey={`${sessionId}:${item.id}:thinking-fallback`}
+							sessionId={sessionId}
+							stateKey={`${item.id}:thinking-fallback`}
 						/>
 					) : null}
 					{item.type === "user" && item.images?.length ? (
@@ -1335,11 +1361,23 @@ const TranscriptMessage = memo(function TranscriptMessage({
 								<small>{item.text.length.toLocaleString()} 字符</small>
 							</summary>
 							<div className="system-output-content">
-								<MessageContent text={item.text} onOpenFile={onOpenFile} onResolveFile={onResolveFile} />
+								<MessageContent
+									text={item.text}
+									onOpenFile={onOpenFile}
+									onResolveFile={onResolveFile}
+									sessionId={sessionId}
+									disclosureScope={`${item.id}:system-fold`}
+								/>
 							</div>
 						</details>
 					) : item.text ? (
-						<MessageContent text={item.text} onOpenFile={onOpenFile} onResolveFile={onResolveFile} />
+						<MessageContent
+							text={item.text}
+							onOpenFile={onOpenFile}
+							onResolveFile={onResolveFile}
+							sessionId={sessionId}
+							disclosureScope={`${item.id}:system`}
+						/>
 					) : null}
 					{item.type === "user" && item.delivery ? (
 						<small className="message-delivery">
@@ -1579,11 +1617,11 @@ function InlineProcessGroup({
 	activity?: AgentActivity;
 	renderEntry(entry: TurnEntry<TranscriptItem>): ReactNode;
 }) {
-	const disclosureKey = `${sessionId}:process:${block.id}`;
-	const [manual, setManual] = useState<boolean | undefined>(() => transcriptDisclosureState.get(disclosureKey));
+	const disclosureKey = `process:${block.id}`;
+	const [manual, setManual] = useState<boolean | undefined>(() => readTranscriptDisclosure(sessionId, disclosureKey));
 	useEffect(() => {
-		setManual(transcriptDisclosureState.get(disclosureKey));
-	}, [disclosureKey]);
+		setManual(readTranscriptDisclosure(sessionId, disclosureKey));
+	}, [disclosureKey, sessionId]);
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		if (!active) return;
@@ -1615,7 +1653,7 @@ function InlineProcessGroup({
 				aria-expanded={!collapsed}
 				onClick={() => {
 					const next = !collapsed;
-					transcriptDisclosureState.set(disclosureKey, next);
+					writeTranscriptDisclosure(sessionId, disclosureKey, next);
 					setManual(next);
 				}}
 			>
@@ -1779,7 +1817,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 				key={item.id}
 			>
 				{item.type === "tool" ? (
-					<ToolCallCard item={item} revealSearchMatch={item.id === activeSearchItemId} />
+					<ToolCallCard sessionId={sessionId} item={item} revealSearchMatch={item.id === activeSearchItemId} />
 				) : item.type === "compaction" ||
 					item.type === "context_edit" ||
 					item.type === "model_change" ||
@@ -1964,8 +2002,6 @@ function ContextGauge({ snapshot, onClick }: { snapshot?: AgentSessionSnapshot; 
 		</button>
 	);
 }
-
-const transcriptDisclosureState = new Map<string, boolean>();
 
 function transcriptScrollKey(agentId: string, sessionId: string): string {
 	return `${agentId}:${sessionId}`;
@@ -2540,7 +2576,7 @@ const TranscriptPane = memo(function TranscriptPane({
 	onReplay?(text: string): void;
 	onEditImage?(image: AgentImageAttachment): void;
 	initialOffset: number | null;
-	onScrollPosition(offset: number): void;
+	onScrollPosition(offset: number, pinnedToBottom: boolean): void;
 	onElement(agentId: string, element: HTMLDivElement | null): void;
 	onShowJumpChange(showJump: boolean): void;
 	onController(controller: { runJump: (position: () => void) => void; jumpToLatest: () => void } | null): void;
@@ -3133,7 +3169,7 @@ export function App() {
 	const modelPickerInitializedRef = useRef<string | null>(null);
 	const modelPickerKeyboardScrollRef = useRef(false);
 	const modelPickerSelectedIndexRef = useRef(0);
-	const scrollPositions = useRef<Record<string, number | undefined>>({});
+	const scrollPositions = useRef<Record<string, TranscriptScrollState | undefined>>({});
 	const restoredProjectUiRoots = useRef(new Set<string>());
 	const restoringProjectUiRoots = useRef(new Set<string>());
 	const restoredAgentUiIds = useRef(new Set<string>());
@@ -3167,6 +3203,11 @@ export function App() {
 		if (!selectedWorkItem || selection.type !== "agent") return null;
 		return selectedWorkItem.agentSlots.find((slot) => slot.role === selection.role)?.currentInstanceId ?? null;
 	}, [selectedWorkItem, selection]);
+
+	const activeTranscriptSessionId = useMemo(() => {
+		if (!activeAgentId) return null;
+		return agentSessionSnapshots[activeAgentId]?.sessionId ?? selectedPiSessionId ?? null;
+	}, [activeAgentId, agentSessionSnapshots, selectedPiSessionId]);
 
 	const mainViewKey = useMemo(() => {
 		return selection.type === "settings" ? "settings" : "static";
@@ -3297,9 +3338,14 @@ export function App() {
 		activeTranscriptRef.current = paneElementsRef.current.get(activeAgentId) ?? null;
 	}, [activeAgentId]);
 
-	const rememberScrollPosition = useCallback((key: string, offset: number): void => {
-		scrollPositions.current[key] = offset;
-	}, []);
+	const rememberScrollPosition = useCallback(
+		(agentId: string, sessionId: string, offset: number, pinnedToBottom: boolean): void => {
+			const state = { top: offset, pinnedToBottom };
+			scrollPositions.current[transcriptScrollKey(agentId, sessionId)] = state;
+			writeTranscriptScrollState(agentId, sessionId, state);
+		},
+		[],
+	);
 	const handlePaneElement = useCallback((agentId: string, element: HTMLDivElement | null): void => {
 		if (element) paneElementsRef.current.set(agentId, element);
 		else paneElementsRef.current.delete(agentId);
@@ -3635,7 +3681,6 @@ export function App() {
 				setDrafts((current) => ({ ...current, [activeAgentId]: state.draft }));
 				setUnreadCounts((current) => ({ ...current, [activeAgentId]: state.unreadCount }));
 				unreadCountsRef.current = { ...unreadCountsRef.current, [activeAgentId]: state.unreadCount };
-				scrollPositions.current[activeAgentId] = state.scrollTop;
 			})
 			.catch(() => undefined)
 			.finally(() => {
@@ -3650,17 +3695,20 @@ export function App() {
 		const existing = agentUiSaveTimers.current.get(activeAgentId);
 		if (existing) window.clearTimeout(existing);
 		const timer = window.setTimeout(() => {
+			const scrollKey = activeTranscriptSessionId
+				? transcriptScrollKey(activeAgentId, activeTranscriptSessionId)
+				: null;
 			void window.codepiddy.saveAgentUiState({
 				agentInstanceId: activeAgentId,
 				draft: drafts[activeAgentId] ?? "",
-				scrollTop: scrollPositions.current[activeAgentId] ?? 0,
+				scrollTop: scrollKey ? (scrollPositions.current[scrollKey]?.top ?? 0) : 0,
 				unreadCount: unreadCounts[activeAgentId] ?? 0,
 			});
 			agentUiSaveTimers.current.delete(activeAgentId);
 		}, 250);
 		agentUiSaveTimers.current.set(activeAgentId, timer);
 		return () => window.clearTimeout(timer);
-	}, [activeAgentId, drafts, unreadCounts]);
+	}, [activeAgentId, activeTranscriptSessionId, drafts, unreadCounts]);
 
 	useEffect(() => {
 		if (!activeAgentId || activeShowJump) return;
@@ -6770,6 +6818,12 @@ export function App() {
 										const paneSlot = agentSlotIndex.get(paneAgentId);
 										const paneActivity = agentActivities[paneAgentId];
 										const paneSnapshot = agentSessionSnapshots[paneAgentId];
+										const paneSessionId = paneSnapshot?.sessionId ?? "pending";
+										const paneScrollKey = transcriptScrollKey(paneAgentId, paneSessionId);
+										const paneScrollState =
+											scrollPositions.current[paneScrollKey] ??
+											readTranscriptScrollState(paneAgentId, paneSessionId);
+										if (paneScrollState) scrollPositions.current[paneScrollKey] = paneScrollState;
 										return (
 											<TranscriptPane
 												key={paneAgentId}
@@ -6780,7 +6834,7 @@ export function App() {
 												modelLabels={buildModelLabels(modelSelections[paneAgentId]?.availableModels)}
 												running={Boolean(paneActivity)}
 												visible={paneAgentId === agentId}
-												resetKey={paneSnapshot?.sessionId ?? "pending"}
+												resetKey={paneSessionId}
 												forkEntryIds={buildTurnForkEntryMap(transcripts[paneAgentId] ?? [], paneSnapshot)}
 												forkingEntryId={forkingEntryId}
 												onFork={(entryId) => {
@@ -6800,15 +6854,10 @@ export function App() {
 												}}
 												onEditImage={(image) => openImageInComposer(paneAgentId, image)}
 												initialOffset={
-													scrollPositions.current[
-														transcriptScrollKey(paneAgentId, paneSnapshot?.sessionId ?? "pending")
-													] ?? null
+													paneScrollState && !paneScrollState.pinnedToBottom ? paneScrollState.top : null
 												}
-												onScrollPosition={(offset) =>
-													rememberScrollPosition(
-														transcriptScrollKey(paneAgentId, paneSnapshot?.sessionId ?? "pending"),
-														offset,
-													)
+												onScrollPosition={(offset, pinnedToBottom) =>
+													rememberScrollPosition(paneAgentId, paneSessionId, offset, pinnedToBottom)
 												}
 												onElement={handlePaneElement}
 												onShowJumpChange={(show) => handleShowJumpChange(paneAgentId, show)}

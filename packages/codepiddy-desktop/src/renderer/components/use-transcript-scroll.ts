@@ -70,8 +70,8 @@ interface UseTranscriptScrollOptions {
 	resetKey: string;
 	/** 面板是否可见。隐藏时暂停跟随，显示时恢复上次位置。 */
 	visible: boolean;
-	/** 真实用户滚动后回调当前偏移，用于持久化。 */
-	onScrollPosition?: (offset: number) => void;
+	/** 真实用户滚动后回调当前偏移和是否仍在跟随底部，用于持久化。 */
+	onScrollPosition?: (offset: number, pinnedToBottom: boolean) => void;
 }
 
 export interface TranscriptScrollController {
@@ -104,12 +104,16 @@ export function useTranscriptScroll({
 	const followFrameRef = useRef(0);
 	const wasVisibleRef = useRef(visible);
 	const lastResetKeyRef = useRef(resetKey);
+	const lastInitialOffsetRef = useRef(initialOffset);
 	const wasRunningRef = useRef(isRunning);
 	const [showJump, setShowJump] = useState(false);
 
 	const reportRef = useRef(onScrollPosition);
 	reportRef.current = onScrollPosition;
-	const report = useCallback((offset: number) => reportRef.current?.(offset), []);
+	const report = useCallback(
+		(offset: number, pinnedToBottom: boolean) => reportRef.current?.(offset, pinnedToBottom),
+		[],
+	);
 	const visibleRef = useRef(visible);
 	visibleRef.current = visible;
 
@@ -178,22 +182,25 @@ export function useTranscriptScroll({
 		if (element) applyPosition(element);
 	}, [applyPosition]);
 
-	// 同一面板复用到新会话（例如 Agent 内切换 Session）时回到最新消息。
+	// 同一面板复用到新会话时恢复该会话自己的位置；没有保存过位置则贴底。
 	useLayoutEffect(() => {
 		if (lastResetKeyRef.current === resetKey) return;
 		lastResetKeyRef.current = resetKey;
 		cancelFollowScroll();
-		pendingRestoreRef.current = null;
-		pinnedRef.current = true;
+		pendingRestoreRef.current = initialOffset;
+		pinnedRef.current = initialOffset === null;
+		lastInitialOffsetRef.current = initialOffset;
 		const element = nodeRef.current;
-		if (element) {
+		if (!element) return;
+		if (initialOffset === null) {
 			pinToBottom(element);
+			setShowJump(false);
+			return;
 		}
-		setShowJump(false);
-	}, [cancelFollowScroll, pinToBottom, resetKey]);
+		applyPosition(element);
+	}, [applyPosition, cancelFollowScroll, initialOffset, pinToBottom, resetKey]);
 
-	// 后端持久化的滚动值可能在面板挂载之后才读回来；此时补做一次恢复。
-	const lastInitialOffsetRef = useRef(initialOffset);
+	// 持久化的滚动值可能在面板挂载之后才读回来；此时补做一次恢复。
 	useLayoutEffect(() => {
 		if (initialOffset === null || initialOffset === lastInitialOffsetRef.current) return;
 		lastInitialOffsetRef.current = initialOffset;
@@ -302,8 +309,6 @@ export function useTranscriptScroll({
 		if (gesturing) {
 			userScrolledRef.current = true;
 			pendingRestoreRef.current = null;
-			// 只有真实手势才把位置写回，程序滚动/布局夹取不算。
-			report(current);
 		}
 
 		if (gesturing && releasedFollow) {
@@ -319,6 +324,10 @@ export function useTranscriptScroll({
 			pinnedRef.current = wasPinned || (movedDown && nearBottom);
 		}
 
+		if (gesturing) {
+			// 只有真实手势才把位置写回，程序滚动/布局夹取不算。
+			report(current, pinnedRef.current);
+		}
 		setShowJump(!pinnedRef.current && distanceToBottom > SHOW_JUMP_THRESHOLD_PX);
 	}, [cancelFollowScroll, report, scheduleFollowScroll]);
 
@@ -331,14 +340,14 @@ export function useTranscriptScroll({
 		userScrolledRef.current = true;
 		setShowJump(false);
 		pinToBottom(element);
-		report(element.scrollTop);
+		report(element.scrollTop, true);
 	}, [cancelFollowScroll, pinToBottom, report]);
 
-	// Pane 在 Session 切换时会被卸载；卸载前记下最终位置，至少保证同一进程内切回可恢复。
+	// Pane 卸载前记下最终位置和跟随状态，保证切回或重启后可恢复。
 	useEffect(
 		() => () => {
 			const element = nodeRef.current;
-			if (element) report(element.scrollTop);
+			if (element) report(element.scrollTop, pinnedRef.current);
 		},
 		[report],
 	);

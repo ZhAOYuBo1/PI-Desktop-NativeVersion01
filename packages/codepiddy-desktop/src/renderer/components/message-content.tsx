@@ -21,6 +21,7 @@ import { normalizeBareLinksForMarkdown } from "./composer-link-tokens.ts";
 import { looksLikeFilePath } from "./file-path.ts";
 import { normalizeMessageLatex } from "./latex-normalization.ts";
 import { MermaidBlock } from "./mermaid-block.tsx";
+import { readTranscriptDisclosure, writeTranscriptDisclosure } from "./transcript-view-state.ts";
 
 // 消息正文的 markdown 渲染。参考项目用 react-markdown 这一套（GFM + 数学 +
 // 原始 HTML 经 sanitize 后渲染），这里沿用它的插件组合，但代码块外观保留我们
@@ -38,6 +39,23 @@ interface MessageFileActions {
 
 const MessageFileOpenContext = createContext<MessageFileActions | null>(null);
 
+interface MessageViewState {
+	sessionId: string;
+	disclosureScope: string;
+}
+
+const MessageViewStateContext = createContext<MessageViewState | null>(null);
+
+function codeBlockDisclosureKey(scope: string, value: string, language: string | undefined): string {
+	let hash = 2166136261;
+	const source = `${language ?? ""}\u0000${value}`;
+	for (let index = 0; index < source.length; index += 1) {
+		hash ^= source.charCodeAt(index);
+		hash = Math.imul(hash, 16777619);
+	}
+	return `${scope}:code:${(hash >>> 0).toString(36)}`;
+}
+
 function openExternalLink(url: string): void {
 	// 浏览器（?demo=1 的验证环境）里没有 preload 桥，退回 window.open。
 	if (!window.codepiddy) {
@@ -48,13 +66,26 @@ function openExternalLink(url: string): void {
 }
 
 function MessageCodeBlock({ value, language }: { value: string; language?: string }) {
+	const viewState = useContext(MessageViewStateContext);
+	const disclosureKey = viewState ? codeBlockDisclosureKey(viewState.disclosureScope, value, language) : null;
+	const defaultCollapsed =
+		value.length > COLLAPSE_LENGTH_THRESHOLD || value.split("\n").length > COLLAPSE_LINE_THRESHOLD;
 	const [copied, setCopied] = useState(false);
-	// 长代码默认折叠。折叠是真的截断（overflow:hidden + 渐隐），不是把滚动框缩小。
 	const [collapsed, setCollapsed] = useState(
-		value.length > COLLAPSE_LENGTH_THRESHOLD || value.split("\n").length > COLLAPSE_LINE_THRESHOLD,
+		() =>
+			(viewState && disclosureKey && readTranscriptDisclosure(viewState.sessionId, `${disclosureKey}:collapsed`)) ??
+			defaultCollapsed,
 	);
-	// 默认换行：桌面端代码列窄，不换行的话横向滚动条几乎每块都在。
-	const [wrapped, setWrapped] = useState(true);
+	const [wrapped, setWrapped] = useState(
+		() =>
+			(viewState && disclosureKey && readTranscriptDisclosure(viewState.sessionId, `${disclosureKey}:wrapped`)) ??
+			true,
+	);
+	useEffect(() => {
+		if (!viewState || !disclosureKey) return;
+		setCollapsed(readTranscriptDisclosure(viewState.sessionId, `${disclosureKey}:collapsed`) ?? defaultCollapsed);
+		setWrapped(readTranscriptDisclosure(viewState.sessionId, `${disclosureKey}:wrapped`) ?? true);
+	}, [defaultCollapsed, disclosureKey, viewState]);
 	const code = value.replace(/\n$/, "");
 	const highlighted = useMemo(() => highlightCode(code, language), [code, language]);
 	const codeClassName = language ? `language-${language}` : undefined;
@@ -74,14 +105,30 @@ function MessageCodeBlock({ value, language }: { value: string; language?: strin
 						type="button"
 						className={wrapped ? "is-active" : ""}
 						aria-pressed={wrapped}
-						onClick={() => setWrapped((current) => !current)}
+						onClick={() => {
+							const next = !wrapped;
+							if (viewState && disclosureKey) {
+								writeTranscriptDisclosure(viewState.sessionId, `${disclosureKey}:wrapped`, next);
+							}
+							setWrapped(next);
+						}}
 					>
 						换行
 					</button>
 					<button type="button" className={copied ? "is-active" : ""} onClick={() => void copyCode()}>
 						{copied ? "已复制" : "复制"}
 					</button>
-					<button type="button" aria-expanded={!collapsed} onClick={() => setCollapsed((current) => !current)}>
+					<button
+						type="button"
+						aria-expanded={!collapsed}
+						onClick={() => {
+							const next = !collapsed;
+							if (viewState && disclosureKey) {
+								writeTranscriptDisclosure(viewState.sessionId, `${disclosureKey}:collapsed`, next);
+							}
+							setCollapsed(next);
+						}}
+					>
 						{collapsed ? "展开" : "折叠"}
 					</button>
 				</div>
@@ -91,7 +138,16 @@ function MessageCodeBlock({ value, language }: { value: string; language?: strin
 				<code className={codeClassName} dangerouslySetInnerHTML={{ __html: highlighted }} />
 			</pre>
 			{collapsed ? (
-				<button type="button" className="message-code-expand" onClick={() => setCollapsed(false)}>
+				<button
+					type="button"
+					className="message-code-expand"
+					onClick={() => {
+						if (viewState && disclosureKey) {
+							writeTranscriptDisclosure(viewState.sessionId, `${disclosureKey}:collapsed`, false);
+						}
+						setCollapsed(false);
+					}}
+				>
 					展开全部代码
 				</button>
 			) : null}
@@ -235,23 +291,37 @@ export const MessageContent = memo(function MessageContent({
 	text,
 	onOpenFile,
 	onResolveFile,
+	sessionId,
+	disclosureScope,
 }: {
 	text: string;
 	onOpenFile?: (path: string) => void;
 	onResolveFile?: (path: string) => Promise<boolean>;
+	sessionId?: string;
+	disclosureScope?: string;
 }) {
 	const normalizedText = useMemo(() => normalizeBareLinksForMarkdown(normalizeMessageLatex(text)), [text]);
 	const fileActions = useMemo(
 		() => (onOpenFile ? { onOpenFile, ...(onResolveFile ? { onResolveFile } : {}) } : null),
 		[onOpenFile, onResolveFile],
 	);
+	const viewState = useMemo(
+		() => (sessionId && disclosureScope ? { sessionId, disclosureScope } : null),
+		[disclosureScope, sessionId],
+	);
 	return (
-		<MessageFileOpenContext.Provider value={fileActions}>
-			<div className="message-rich-text">
-				<ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={markdownComponents}>
-					{normalizedText}
-				</ReactMarkdown>
-			</div>
-		</MessageFileOpenContext.Provider>
+		<MessageViewStateContext.Provider value={viewState}>
+			<MessageFileOpenContext.Provider value={fileActions}>
+				<div className="message-rich-text">
+					<ReactMarkdown
+						remarkPlugins={remarkPlugins}
+						rehypePlugins={rehypePlugins}
+						components={markdownComponents}
+					>
+						{normalizedText}
+					</ReactMarkdown>
+				</div>
+			</MessageFileOpenContext.Provider>
+		</MessageViewStateContext.Provider>
 	);
 });

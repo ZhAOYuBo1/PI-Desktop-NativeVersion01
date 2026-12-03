@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { CodemodeDetailsView } from "./CodemodeDetailsView.tsx";
 import { StateBlock } from "./state-block.tsx";
 import { formatElapsed } from "./stream-stats.ts";
@@ -15,6 +15,7 @@ import {
 import { classifyToolFailure, toolFailureGuidance, toolFailureLabel } from "./tool-failure-utils.ts";
 import { ToolIcon, toolIconForTool } from "./tool-icons.tsx";
 import type { ToolResultImage } from "./tool-result-images.ts";
+import { readTranscriptDisclosure, writeTranscriptDisclosure } from "./transcript-view-state.ts";
 
 export interface ToolCallCardItem {
 	id: string;
@@ -65,15 +66,29 @@ export function ToolCallOutput({ item, showAll }: { item: ToolCallCardItem; show
 }
 
 export const ToolCallCard = memo(function ToolCallCard({
+	sessionId,
 	item,
 	revealSearchMatch = false,
 }: {
+	sessionId: string;
 	item: ToolCallCardItem;
 	/** 当前搜索命中此工具卡时强制展开，避免参数或结果里的命中文本不可见。 */
 	revealSearchMatch?: boolean;
 }) {
-	const [pin, setPin] = useState<ToolPinMode>("auto");
-	const [showAll, setShowAll] = useState(false);
+	const disclosureKey = `${item.id}:tool`;
+	const [pin, setPin] = useState<ToolPinMode>(() => {
+		const stored = readTranscriptDisclosure(sessionId, disclosureKey);
+		return stored === undefined ? "auto" : stored ? "pinned-open" : "pinned-closed";
+	});
+	useEffect(() => {
+		const stored = readTranscriptDisclosure(sessionId, disclosureKey);
+		setPin(stored === undefined ? "auto" : stored ? "pinned-open" : "pinned-closed");
+	}, [disclosureKey, sessionId]);
+	const showAllDisclosureKey = `${disclosureKey}:show-all`;
+	const [showAll, setShowAll] = useState(() => readTranscriptDisclosure(sessionId, showAllDisclosureKey) === true);
+	useEffect(() => {
+		setShowAll(readTranscriptDisclosure(sessionId, showAllDisclosureKey) === true);
+	}, [sessionId, showAllDisclosureKey]);
 	const expanded = revealSearchMatch || resolveToolExpanded(pin, item.status);
 	const friendlyText = item.text;
 	const truncated = friendlyText.length > OUTPUT_PREVIEW_LIMIT;
@@ -97,7 +112,11 @@ export const ToolCallCard = memo(function ToolCallCard({
 				className="tool-summary"
 				type="button"
 				aria-expanded={expanded}
-				onClick={() => setPin(toggleToolPin(expanded))}
+				onClick={() => {
+					const next = toggleToolPin(expanded);
+					writeTranscriptDisclosure(sessionId, disclosureKey, next === "pinned-open");
+					setPin(next);
+				}}
 			>
 				<strong className="tool-title">
 					<ToolIcon name={toolIconForTool(item.name)} size={14} />
@@ -154,7 +173,11 @@ export const ToolCallCard = memo(function ToolCallCard({
 								<button
 									className="tool-show-all"
 									type="button"
-									onClick={() => setShowAll((current) => !current)}
+									onClick={() => {
+										const next = !showAll;
+										writeTranscriptDisclosure(sessionId, showAllDisclosureKey, next);
+										setShowAll(next);
+									}}
 								>
 									{showAll ? "收起结果" : `显示全部（${friendlyText.length.toLocaleString()} 字符）`}
 								</button>

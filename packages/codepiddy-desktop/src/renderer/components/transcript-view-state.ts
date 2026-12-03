@@ -1,0 +1,119 @@
+interface TranscriptViewStorage {
+	getItem(key: string): string | null;
+	setItem(key: string, value: string): void;
+}
+
+export interface TranscriptScrollState {
+	top: number;
+	pinnedToBottom: boolean;
+}
+
+const DISCLOSURE_STORAGE_PREFIX = "codepiddy.transcript.disclosure";
+const SCROLL_STORAGE_PREFIX = "codepiddy.transcript.scroll";
+const DISCLOSURE_STORAGE_VERSION = 1;
+const MAX_STORED_DISCLOSURES = 2000;
+
+interface StoredDisclosures {
+	version: number;
+	values: Record<string, boolean>;
+}
+
+function browserStorage(): TranscriptViewStorage | null {
+	return (globalThis as { localStorage?: TranscriptViewStorage }).localStorage ?? null;
+}
+
+function storageKey(prefix: string, ...parts: string[]): string {
+	return `${prefix}.${parts.map((part) => encodeURIComponent(part)).join(".")}`;
+}
+
+function disclosureStorageKey(sessionId: string): string {
+	return storageKey(DISCLOSURE_STORAGE_PREFIX, sessionId);
+}
+
+function scrollStorageKey(agentId: string, sessionId: string): string {
+	return storageKey(SCROLL_STORAGE_PREFIX, agentId, sessionId);
+}
+
+function readDisclosures(sessionId: string, storage: TranscriptViewStorage): StoredDisclosures {
+	try {
+		const parsed: unknown = JSON.parse(storage.getItem(disclosureStorageKey(sessionId)) ?? "null");
+		if (
+			parsed &&
+			typeof parsed === "object" &&
+			"version" in parsed &&
+			parsed.version === DISCLOSURE_STORAGE_VERSION &&
+			"values" in parsed &&
+			parsed.values &&
+			typeof parsed.values === "object"
+		) {
+			const values: Record<string, boolean> = {};
+			for (const [key, value] of Object.entries(parsed.values)) {
+				if (typeof value === "boolean") values[key] = value;
+			}
+			return { version: DISCLOSURE_STORAGE_VERSION, values };
+		}
+	} catch {}
+	return { version: DISCLOSURE_STORAGE_VERSION, values: {} };
+}
+
+export function readTranscriptDisclosure(
+	sessionId: string,
+	disclosureKey: string,
+	storage: TranscriptViewStorage | null = browserStorage(),
+): boolean | undefined {
+	if (!storage || !sessionId || !disclosureKey) return undefined;
+	return readDisclosures(sessionId, storage).values[disclosureKey];
+}
+
+export function writeTranscriptDisclosure(
+	sessionId: string,
+	disclosureKey: string,
+	open: boolean,
+	storage: TranscriptViewStorage | null = browserStorage(),
+): void {
+	if (!storage || !sessionId || !disclosureKey) return;
+	try {
+		const state = readDisclosures(sessionId, storage);
+		state.values[disclosureKey] = open;
+		const entries = Object.entries(state.values);
+		if (entries.length > MAX_STORED_DISCLOSURES) {
+			state.values = Object.fromEntries(entries.slice(-MAX_STORED_DISCLOSURES));
+		}
+		storage.setItem(disclosureStorageKey(sessionId), JSON.stringify(state));
+	} catch {}
+}
+
+export function readTranscriptScrollState(
+	agentId: string,
+	sessionId: string,
+	storage: TranscriptViewStorage | null = browserStorage(),
+): TranscriptScrollState | null {
+	if (!storage || !agentId || !sessionId) return null;
+	try {
+		const parsed: unknown = JSON.parse(storage.getItem(scrollStorageKey(agentId, sessionId)) ?? "null");
+		if (!parsed || typeof parsed !== "object") return null;
+		if (!("top" in parsed) || typeof parsed.top !== "number" || !Number.isFinite(parsed.top) || parsed.top < 0) {
+			return null;
+		}
+		if (!("pinnedToBottom" in parsed) || typeof parsed.pinnedToBottom !== "boolean") return null;
+		return { top: parsed.top, pinnedToBottom: parsed.pinnedToBottom };
+	} catch {
+		return null;
+	}
+}
+
+export function writeTranscriptScrollState(
+	agentId: string,
+	sessionId: string,
+	state: TranscriptScrollState,
+	storage: TranscriptViewStorage | null = browserStorage(),
+): void {
+	if (!storage || !agentId || !sessionId) return;
+	if (!Number.isFinite(state.top) || state.top < 0) return;
+	try {
+		storage.setItem(
+			scrollStorageKey(agentId, sessionId),
+			JSON.stringify({ top: state.top, pinnedToBottom: state.pinnedToBottom }),
+		);
+	} catch {}
+}
