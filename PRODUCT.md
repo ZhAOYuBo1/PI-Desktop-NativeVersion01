@@ -20,7 +20,8 @@ CodePIddy 是一个基于 Pi 的桌面编码工作台：管理项目、工作项
 
 ## Positioning
 
-把 Agent 的工作过程放进一个安静、耐看、信息密度合适的桌面工作台里。
+把 Agent 的工作过程放进一个安静、耐看、信息密度合适的桌面工作台里。当前内置 Pi 1.7.0，
+客户端的模型、Session、Package、Codemode、诊断和成本语义都以该 runtime 为准。
 
 ## Brand Personality
 
@@ -54,6 +55,8 @@ CodePIddy 保留客户端自己的编排、配置、展示和产品层能力，�
 - Skill 只使用 Pi 原生发现和加载规则；客户端可以展示当前 Session 实际发现的 Skill，但不分发固定 Skill，也不维护按 Agent 角色分配的私有系统。
 - Pi TUI 的输入语法不是 GUI 规格。`!` / `!!`、`/login` 等终端快捷方式不要求原样复刻；已有 GUI 动作的，不再重复塞进聊天斜杠菜单。
 - 内置 Pi runtime 由开发者更新、验证并随客户端发布，用户不能在客户端里自行安装、替换或回退内核。
+- Provider 实际账单、目录估算成本、`responseModel`、Package changelog 和 runtime diagnostics
+  只展示 Pi 返回的字段；客户端不自行推断模型路由或伪造诊断。
 - `review` 变更 diff、`retry` 网关并发兜底、`cache-warming` 状态桥和角色提示词是保留的客户端展示 / 扩展胶水。
 - 不再维护自研 permission 系统、Tavily 专用 `web_search` MCP 或未加载的 provider / role-guard 扩展。
 

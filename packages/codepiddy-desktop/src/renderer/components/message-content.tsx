@@ -71,22 +71,18 @@ function MessageCodeBlock({ value, language }: { value: string; language?: strin
 	const defaultCollapsed =
 		value.length > COLLAPSE_LENGTH_THRESHOLD || value.split("\n").length > COLLAPSE_LINE_THRESHOLD;
 	const [copied, setCopied] = useState(false);
-	const [collapsed, setCollapsed] = useState(
-		() => {
-			const stored = viewState && disclosureKey
+	const [collapsed, setCollapsed] = useState(() => {
+		const stored =
+			viewState && disclosureKey
 				? readTranscriptDisclosure(viewState.sessionId, `${disclosureKey}:collapsed`)
 				: null;
-			return stored ?? defaultCollapsed;
-		},
-	);
-	const [wrapped, setWrapped] = useState(
-		() => {
-			const stored = viewState && disclosureKey
-				? readTranscriptDisclosure(viewState.sessionId, `${disclosureKey}:wrapped`)
-				: null;
-			return stored ?? true;
-		},
-	);
+		return stored ?? defaultCollapsed;
+	});
+	const [wrapped, setWrapped] = useState(() => {
+		const stored =
+			viewState && disclosureKey ? readTranscriptDisclosure(viewState.sessionId, `${disclosureKey}:wrapped`) : null;
+		return stored ?? true;
+	});
 	useEffect(() => {
 		if (!viewState || !disclosureKey) return;
 		setCollapsed(readTranscriptDisclosure(viewState.sessionId, `${disclosureKey}:collapsed`) ?? defaultCollapsed);

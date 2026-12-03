@@ -1,6 +1,6 @@
 {
   "name": "@codepiddy/desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "main": "./dist/main/index.js",
@@ -11,6 +11,7 @@
     "build:renderer": "vite build",
     "typecheck": "tsgo -p tsconfig.node.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "start": "electron .",
+    "capture:readme": "node --import tsx scripts/capture-readme-screenshots.mts",
     "verify:transcript": "node --import tsx scripts/verify-transcript-ui.mts",
     "package:dir": "electron-builder --dir --win --x64",
     "package:win": "electron-builder --win portable --x64",

@@ -34,6 +34,7 @@ npx vite --host 127.0.0.1 --port 5173
 npm run check
 npm run typecheck --workspace=@codepiddy/desktop
 npm run verify:transcript --workspace=@codepiddy/desktop
+npm run capture:readme --workspace=@codepiddy/desktop
 ```
 
 ## 目录

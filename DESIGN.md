@@ -326,11 +326,14 @@ components:
 - **Session 统计**：会话树和输入区上下文圆环可打开统计面板，显示 Session ID / 文件、消息数、工具调用与结果、Token、费用和上下文占用；只读 RPC `get_session_stats`，不改 Session 文件。
 - **缓存与通知**：缓存预热读写 Pi 原生 `settings.json` 的 `cacheWarming`（`off / streaming / idle`）；转录通知读写 `notices.cacheMisses`、`notices.cacheWarming`、`notices.compactionCosts` 和 `notices.reasoningDrops`。Provider 支持 prompt caching 时，在缓存过期前用一次很小的请求续上前缀，减少下一轮的 cache miss 费用。会话统计面板显示当前模式、cache miss penalty、refresh cost、expected savings 和最近一次决策；决策数据由 `cache_warming_decision` 扩展事件写入状态文件。
 - **Shell**：读写 Pi 原生 `settings.json` 的 `shellPath` 和 `shellCommandPrefix`。`shellCommandPrefix` 使用多行文本编辑，Pi 会在每条 bash 命令前单独插入该片段；空值删除字段，适合启用 alias 展开或加载用户 shell 初始化文件。
-- **Codemode**：读写 Pi 原生 `settings.json` 的 `codemode.mode`（`on / only`）和 `codemode.inlineBudget`。转录流中的 Codemode 工具卡显示脚本、工具调用、状态/耗时、错误、完整输出路径和结果；这些详情来自 Pi `tool_execution_*` 的 `details`，客户端不实现第二套脚本引擎。
+- **Codemode**：读写 Pi 原生 `settings.json` 的 `codemode.mode`（`on / only`）和 `codemode.inlineBudget`。转录流中的 Codemode 工具卡显示脚本、工具调用、状态/耗时、错误、完整输出路径、图片和结果；这些详情来自 Pi `tool_execution_*` 的 `details` / content，客户端不实现第二套脚本引擎或生图工作流。
 - **上下文压缩**：读写 Pi 原生 `settings.json` 的 `compaction` 和 `branchSummary`。支持自动压缩开关、全局 `reserveTokens` / `keepRecentTokens`、分支摘要 `reserveTokens` / `skipPrompt`，以及按精确 `provider/modelId` 配置的 `modelOverrides`。单模型覆盖是全局参数的补充，未覆盖的模型继续使用全局值；手动 `/compact` 不受影响。当前客户端分支导航仍以 Fork 为主，分支摘要的实际触发由 Pi 的分支流程决定。
 - **MCP 服务**：读写 Pi 原生 `~/.pi/agent/mcp.json`，并支持项目级 `.pi/mcp.json` 覆盖 `enabled` / `exposure` / `toolExposure`。全局编辑器覆盖 stdio / HTTP、参数、环境变量、Headers、描述、超时、工具级 exposure、OAuth 和 `auth.provider`。OAuth client secret 使用 safeStorage，配置只写环境变量引用；登录 / 退出调用 Pi 原生 `mcp` 子命令，重连复用当前 Agent 进程重启。`/mcp` 在客户端命令菜单中打开 MCP 管理页，运行状态由 `pi mcp list --json` 包装读取。客户端不维护内置搜索服务，需要搜索时由用户在通用 MCP 页面配置。
 - **分享**：Radius 登录 / 退出复用 Pi Provider 认证和 `auth.json`，但入口与 Provider 页面分离。GitHub CLI 只做路径、版本和登录状态检测，用户手动选择 `gh.exe` 后保存到 CodePIddy `share.json`，不保存 GitHub Token。检测顺序是手动路径、`CODEPIDDY_GH_PATH`、PATH、官方安装器标准目录；不包含机器特定盘符。Radius 与 GitHub CLI 使用 `codepiddy-icons/radius.svg` 和 `codepiddy-icons/github-cli.svg` 品牌图标。
 - **设置反馈**：MCP、Provider、Package 和其他设置统一使用右下角 `SettingsToast` 消息栈。成功和错误提示自动消失、可手动关闭；多条消息纵向堆叠，不互相覆盖。
+- **Pi Package 更新**：逐包显示更新结果与 Pi 原生 changelog；更新状态只属于当前设置会话，不写入第二套持久配置。
+- **Shell 截断诊断**：Pi `fullOutputError` 使用 compact `StateBlock` 警告，截断后的工具输出仍保留。
+- **运行诊断与扩展请求**：通用 Pi runtime diagnostics 使用持久 `StateBlock`；并发 extension 对话框按 requestId FIFO 顺序显示，不覆盖前一个 Promise。
 - 两类配置都只影响新启动或重置后的 Agent；正在运行的 Agent 不受影响。
 
 ### Tool Card（签名组件）

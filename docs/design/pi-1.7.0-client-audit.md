@@ -1,14 +1,15 @@
 # Pi 1.7.0 客户端适配审计
 
-审计日期：2026-12-02
+审计日期：2026-12-02（2026-12-03 线上复核）
 
 审计对象：`@earendil-works/pi-coding-agent` 1.7.0
 
-审计基线：CodePIddy `v0.2.0`，内置 runtime 从 1.1.0 升级到 1.7.0。
+审计基线：CodePIddy `v0.2.0` 起，内置 runtime 从 1.1.0 升级到 1.7.0；`v0.3.0` 完成适配收口。
 
 ## 结论
 
-内置 runtime 已升级并完成第一轮兼容验证，但客户端仍有 1.1 时代的功能语义需要收口。当前编译通过不等于设置生效，后续必须按本文件的批次清单继续验收。
+内置 runtime 已升级到 `1.7.0`，批次 79-83 已完成客户端语义适配。2026-12-03 再次核对
+pi.dev/changelog 与 npm latest，线上最新版本仍为 1.7.0；1.2.0 到 1.7.0 的客户端相关变化已全部归类。
 
 已验证：
 
@@ -36,11 +37,11 @@
 | --- | --- | --- |
 | 1.2.0 | OpenRouter per-key 模型目录；公开配置 schema；Codemode 耗时 / 参数约束；`before_agent_start` 类型与忙碌时机变化；MCP list resources 改为布尔值；移除 experimental server/client/plugin | Provider 登录后目录刷新已完成于批次 82；Codemode 耗时现有解析已兼容；MCP 客户端不读取 resources 数量，无需改；extension 事件类型变化归批次 79；移除项不影响当前客户端 |
 | 1.3.0 | `sessionShareDestination`；保持 prompt cache 的 thinking 切换；恢复 Session 的 active tools；干净模型切换 | 分享目标归批次 80；取消 Session 主动 tools 覆盖、模型切换行为由 core 自动生效；thinking cache 由 core 自动生效 |
-| 1.4.0 | classifier 图片输入；models schema 参考；Codemode worker 排队；summary 输出上限；Rex terminal | classifier / image 展示归批次 81；models 新字段归批次 80；worker / summary 由 core 自动生效；Rex 不适用 Electron |
+| 1.4.0 | classifier 图片输入；models schema 参考；Codemode worker 排队；并发 extension dialogs 修复；summary 输出上限；Rex terminal | classifier / image 展示归批次 81；models 新字段归批次 80；并发 extension dialogs 归批次 83 队列化；其余由 core 自动生效；Rex 不适用 Electron |
 | 1.5.0 | Package changelog；流式性能；自定义 self-update；pi-schema 工具参数校验；`cost.totalFromProvider`；`responseModel`；device-code 登录交互 | Package changelog 已完成于批次 82；actual cost / responseModel 归批次 81；self-update 是开发者管理 runtime，不在 GUI 暴露；其余 core 自动生效或由现有 auth helper 复用 SDK |
 | 1.5.1 | 无会话 `pi auth login/logout`；idle cache warming；Anthropic message threads；Copilot classifier；Package update result summaries | 现有 GUI 已走 SDK auth helper，保留；cache warming 已有 idle 模式；threads 由 core 自动生效；classifier 展示归批次 81；Package update result 已完成于批次 82 |
 | 1.5.2 | 原工作目录丢失时 Fork Session；import 重复文件修复 | Continue / Fork / Cancel 归批次 80；文件去重由 core 自动生效 |
-| 1.6.0 | GPT-6.2；extension render 返回只读数组；reasoning drop notice；find 路径语义；llama.cpp 默认端口改为 9931；默认模型更新 | 模型目录由 runtime 自动更新；现有四个 extension 不使用自定义 render，暂无破坏；reasoning notice 随批次 79；find 语义 core 自动生效；客户端 llama.cpp 默认 URL 已完成于批次 82；默认模型随 core |
+| 1.6.0 | GPT-6.2；extension render 返回只读数组；reasoning drop notice；通用 runtime diagnostics；find 路径语义；llama.cpp 默认端口改为 9931；默认模型更新 | 模型目录由 runtime 自动更新；现有四个 extension 不使用自定义 render；reasoning notice 随批次 79；通用 runtime diagnostics 归批次 83；find 语义 core 自动生效；客户端 llama.cpp 默认 URL 已完成于批次 82；默认模型随 core |
 | 1.6.1 | Decision model / codemode classify；notices 拆成四项；`blockedKind`；`fullOutputError`；Windows Git Bash 探测 | classify / decision 归批次 81；notices 归批次 79；`blockedKind` 是 terminal program status，不适用 GUI；`fullOutputError` 已完成于批次 82；Git Bash 探测由 core 自动生效 |
 | 1.7.0 | terminal resume；Codemode 生图；Copilot cache；删除 Telemetry；`--agent-dir`；Radius / image catalog；非法 models.json diagnostics | terminal resume 不适用 GUI；生图归批次 81；cache 由 core；Telemetry 删除归批次 79；客户端继续使用 `PI_CODING_AGENT_DIR`，不改 GUI runtime 目录；模型目录归批次 81 / 82；diagnostics 归批次 80 |
 
@@ -49,6 +50,20 @@
 - 1.2.0 到 1.7.0 所有客户端相关变化都已在上表归类。
 - 每项需要客户端动作的内容都已映射到批次 79-83，没有未归属的功能项。
 - 纯 core 修复、TUI 行为和开发者侧 self-update 不进入 GUI 批次，这是边界决定，不是漏项。
+
+### 批次 83 线上复核补漏
+
+2026-12-03 复核 pi.dev/changelog、npm `@earendil-works/pi-coding-agent@1.7.0` 和本地 runtime
+完整 CHANGELOG 后，补出两项此前遗漏但会影响 GUI 的行为：
+
+| 来源 | 客户端影响 | 批次 83 处理 |
+| --- | --- | --- |
+| 1.4.0 并发 extension dialogs | 第二个 `select / confirm / input / editor` 请求会覆盖第一个，前一个 Promise 无法结算 | main 和 renderer 都改为按 requestId FIFO 队列；响应第一个后自动显示下一个 |
+| 1.6.0 通用 runtime diagnostics | 旧解析只识别 `models.json error`，项目 extension 加载失败、无匹配 enabledModels 等 warning 会丢失 | stderr 解析全部 `Warning: / Error:`，source 区分 `models / runtime`，Agent 页用持久 StateBlock 显示 |
+
+其余项目无需新增 GUI 功能：`$schema` 文件由客户端无损保留；OSC 52 / OSC 7577 / `blockedKind`
+属于终端协议；`before_agent_start`、Anthropic threads、自动 retry、prompt cache、find 语义、
+classifier 图片输入和默认模型更新由 Pi core 处理。`--agent-dir` 不暴露为用户可配 runtime 目录。
 
 ## P0：批次 79 已验收
 
