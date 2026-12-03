@@ -1,5 +1,6 @@
 import { memo, useState } from "react";
 import { CodemodeDetailsView } from "./CodemodeDetailsView.tsx";
+import { StateBlock } from "./state-block.tsx";
 import { formatElapsed } from "./stream-stats.ts";
 import { resolveToolExpanded, type ToolPinMode, toggleToolPin } from "./tool-collapse.ts";
 import {
@@ -8,6 +9,7 @@ import {
 	parseToolArgs,
 	toolActionLabel,
 	toolDetailRows,
+	toolFullOutputError,
 	toolSummary,
 } from "./tool-display.ts";
 import { classifyToolFailure, toolFailureGuidance, toolFailureLabel } from "./tool-failure-utils.ts";
@@ -88,6 +90,7 @@ export const ToolCallCard = memo(function ToolCallCard({
 	const action = nativeToolAction(item.name);
 	const summary = action ? toolSummary(item.name, args) : "";
 	const detailRows = action ? toolDetailRows(item.name, args) : [];
+	const fullOutputError = toolFullOutputError(item.details);
 	return (
 		<div className={`tool-block ${item.isError ? "error" : ""}`}>
 			<button
@@ -160,6 +163,11 @@ export const ToolCallCard = memo(function ToolCallCard({
 								<div className={`tool-error-guidance guidance-${failureKind}`}>
 									{toolFailureGuidance(failureKind)}
 								</div>
+							) : null}
+							{fullOutputError ? (
+								<StateBlock compact tone="warning" title="完整输出未能保存">
+									{fullOutputError}
+								</StateBlock>
 							) : null}
 						</>
 					) : null}

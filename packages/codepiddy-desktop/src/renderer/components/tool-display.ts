@@ -31,6 +31,14 @@ export function parseToolArgs(raw: string): ToolArgs | null {
 	}
 }
 
+/** Pi 1.6.1+: truncated shell output could not be saved to a temp file. */
+export function toolFullOutputError(details: unknown): string | null {
+	if (!isRecord(details)) return null;
+	return typeof details.fullOutputError === "string" && details.fullOutputError.trim()
+		? details.fullOutputError.trim()
+		: null;
+}
+
 function bareToolName(toolName: string): string {
 	const normalized = toolName.trim().toLowerCase();
 	const last = normalized.split(/[.:/]/).pop() ?? normalized;

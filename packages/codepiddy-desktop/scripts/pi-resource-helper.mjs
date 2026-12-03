@@ -14,6 +14,7 @@ function argument(name) {
 const packageDir = argument("--package-dir");
 const agentDir = argument("--agent-dir");
 const projectRoot = argument("--project-root");
+const refreshCatalog = argument("--refresh-catalog") === "true";
 if (!packageDir || !agentDir) {
   console.error("pi-resource-helper requires --package-dir and --agent-dir");
   process.exit(2);
@@ -74,7 +75,7 @@ function modelOption(model) {
   return { provider, id, name: stringValue(model.name) || id, reasoning: model.reasoning === true };
 }
 
-function catalogEntry(type, model, registered) {
+function catalogEntry(type, model, registered, available) {
   const provider = stringValue(model.provider);
   const id = stringValue(model.id);
   if (!provider || !id) return null;
@@ -87,7 +88,7 @@ function catalogEntry(type, model, registered) {
     type: modelType,
     api,
     source: modelType === "virtual" ? "virtual" : registered.has(provider) ? "extension" : "configured",
-    available: null,
+    available: available === null ? null : available.has(provider + "\u0000" + id),
   };
   const contextWindow = positiveNumber(model.contextWindow);
   const maxTokens = positiveNumber(model.maxTokens);
@@ -138,10 +139,10 @@ async function main() {
   const runtime = await ModelRuntime.create({
     authPath: path.join(agentDir, "auth.json"),
     modelsPath: path.join(agentDir, "models.json"),
-    allowModelNetwork: false,
+    allowModelNetwork: refreshCatalog,
     refreshOnCreate: false,
   });
-  await runtime.refresh({ allowNetwork: false });
+  await runtime.refresh({ allowNetwork: refreshCatalog, force: refreshCatalog });
   const modelsJsonError = runtime.getError();
   if (modelsJsonError) errors.push("models.json error: " + modelsJsonError);
   const models = runtime.getModelsOfType("chat").map(modelOption).filter(Boolean);
@@ -160,9 +161,15 @@ async function main() {
   const registered = new Set(runtime.getRegisteredProviderIds());
   const catalogEntries = new Map();
   for (const type of ["chat", "classifier", "image"]) {
+    let available = null;
+    try {
+      available = new Set((await runtime.getAvailableOfType(type)).map((model) => model.provider + "\u0000" + model.id));
+    } catch (error) {
+      errors.push(type + " availability: " + errorMessage(error));
+    }
     try {
       for (const model of runtime.getModelsOfType(type)) {
-        const entry = catalogEntry(type, model, registered);
+        const entry = catalogEntry(type, model, registered, available);
         if (entry) catalogEntries.set(type + "\u0000" + entry.provider + "\u0000" + entry.id, entry);
       }
     } catch (error) {

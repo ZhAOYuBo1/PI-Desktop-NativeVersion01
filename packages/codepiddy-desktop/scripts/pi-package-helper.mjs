@@ -27,8 +27,10 @@ if (!packageDir || !agentDir || !action || !cwd) {
 }
 
 const require = createRequire(import.meta.url);
-const { DefaultPackageManager, SettingsManager } = require(
-	path.join(path.resolve(packageDir), "dist", "bundle", "index.js"),
+const packageRoot = path.resolve(packageDir);
+const { DefaultPackageManager, SettingsManager } = require(path.join(packageRoot, "dist", "bundle", "index.js"));
+const { getNewEntries, parseChangelog } = require(
+	path.join(packageRoot, "node_modules", "@codepiddy", "pi-runtime-sdk", "dist", "utils", "changelog.js"),
 );
 
 function write(value) {
@@ -105,10 +107,11 @@ function normalizeUpdateType(value) {
 	return value === "git" ? "git" : "npm";
 }
 
-async function createManager() {
+async function createManager(progressEvents) {
 	const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted });
 	const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager });
 	manager.setProgressCallback((event) => {
+		progressEvents.push(event);
 		write({ type: "progress", event });
 	});
 	return { manager, settingsManager };
@@ -228,8 +231,79 @@ async function checkForUpdates(manager) {
 	};
 }
 
+function readManifest(installedPath) {
+	if (!installedPath) return null;
+	try {
+		return JSON.parse(readFileSync(path.join(installedPath, "package.json"), "utf8"));
+	} catch {
+		return null;
+	}
+}
+
+function packageChangelog(installedPath, previousVersion) {
+	if (!installedPath || !previousVersion) return [];
+	const manifest = readManifest(installedPath);
+	const configured = manifest?.pi?.changelogPath;
+	if (configured === "") return [];
+	const relativePath = typeof configured === "string" && configured.trim() ? configured.trim() : "CHANGELOG.md";
+	const changelogPath = path.resolve(installedPath, relativePath);
+	const relative = path.relative(installedPath, changelogPath);
+	if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return [];
+	const entries = getNewEntries(parseChangelog(changelogPath), previousVersion) ?? [];
+	return entries.map((entry) => ({
+		version: `v${entry.major}.${entry.minor}.${entry.patch}`,
+		content: entry.content,
+	}));
+}
+
+function progressMessage(event) {
+	return typeof event?.message === "string" ? event.message.trim() : "";
+}
+
+function updateStatus(events) {
+	const messages = events.map(progressMessage).filter(Boolean);
+	if (messages.some((message) => /skipped package updates/iu.test(message))) return "skipped";
+	if (messages.some((message) => /warning|could not|no packages were updated/iu.test(message))) return "warning";
+	return "unchanged";
+}
+
+function buildUpdateReports(manager, settingsManager, sourceValue, scopeValue, events, previousPath) {
+	const resultEvents = events.filter((event) => event?.type === "result" && progressMessage(event));
+	const installedPath = manager.getInstalledPath(sourceValue, scopeValue) ?? previousPath;
+	const previousVersion = installedVersion(previousPath);
+	const version = installedVersion(installedPath);
+	const collapseChangelog = settingsManager.getCollapseChangelog();
+	if (resultEvents.length > 0) {
+		return resultEvents.map((event) => ({
+			source: typeof event.source === "string" && event.source ? event.source : sourceValue,
+			displayName: displayName(typeof event.source === "string" && event.source ? event.source : sourceValue),
+			status: "updated",
+			message: progressMessage(event),
+			previousVersion,
+			version,
+			collapseChangelog,
+			changelog: packageChangelog(installedPath, previousVersion),
+		}));
+	}
+	const messages = events.map(progressMessage).filter(Boolean);
+	const fallbackMessage = messages.at(-1) || "No package changes were reported.";
+	return [
+		{
+			source: sourceValue,
+			displayName: displayName(sourceValue),
+			status: updateStatus(events),
+			message: fallbackMessage,
+			previousVersion,
+			version,
+			collapseChangelog,
+			changelog: [],
+		},
+	];
+}
+
 async function main() {
-	const { manager, settingsManager } = await createManager();
+	const progressEvents = [];
+	const { manager, settingsManager } = await createManager(progressEvents);
 	if (action === "list") {
 		write(await listPackages(manager, settingsManager));
 		return;
@@ -269,7 +343,19 @@ async function main() {
 		return;
 	}
 	if (action === "update") {
+		const previousPath = manager.getInstalledPath(source, normalizedScope);
 		await manager.update(source);
+		write({
+			type: "update-report",
+			reports: buildUpdateReports(
+				manager,
+				settingsManager,
+				source,
+				normalizedScope,
+				progressEvents,
+				previousPath,
+			),
+		});
 		write({ type: "complete", message: `Updated ${source}` });
 		return;
 	}

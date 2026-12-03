@@ -82,6 +82,19 @@ async function verifyTranscriptUi(page) {
 				enabledModelIds: null,
 			}),
 			getAgentCommands: async () => [],
+			listPromptTemplates: async () => [],
+			getShareSettings: async () => ({
+				destination: "auto",
+				radius: null,
+				githubCli: {
+					path: null,
+					source: "none",
+					authenticated: false,
+					version: null,
+					loginCommand: null,
+					error: null,
+				},
+			}),
 			listWorkspaceDir: async () => [],
 			readWorkspaceFile: async () => ({ kind: "text", size: 0, content: "" }),
 			statWorkspaceFile: async (_root, filePath) => {
@@ -200,6 +213,11 @@ async function verifyTranscriptUi(page) {
   await visibleText(page, ".tool-elapsed", "2.5s", "Pi tool durationMs");
   await visibleText(page, ".tool-action", "\u8FD0\u884C", "T1 bash \u52A8\u4F5C");
   await visibleText(page, ".tool-summary-text", "npm run check", "T1 bash \u6458\u8981");
+  const bashRow = visibleTranscript.locator(".tool-block", { hasText: "npm run check" }).first();
+  if (await bashRow.locator(".tool-summary").getAttribute("aria-expanded") === "false") {
+    await bashRow.locator(".tool-summary").click();
+  }
+  await visibleText(page, ".tool-details .state-block", "\u5B8C\u6574\u8F93\u51FA\u672A\u80FD\u4FDD\u5B58", "Pi fullOutputError");
   const codemodeRow = visibleTranscript.locator(".tool-block", { hasText: "codemode" }).first();
   await codemodeRow.waitFor({ state: "visible", timeout: 6000 });
   assert(await codemodeRow.locator(".tool-summary-text").count() === 0, "T1 codemode \u4E0D\u5E94\u51FA\u73B0\u539F\u751F\u5DE5\u5177\u6458\u8981");
@@ -531,6 +549,21 @@ async function verifyTranscriptUi(page) {
   assert(await page.locator(".message-assistant .assistant-thinking-part").first().getAttribute("open") !== null, "T12 \u8BE6\u7EC6\u6A21\u5F0F\u5E94\u9ED8\u8BA4\u5C55\u5F00 thinking");
   await page.evaluate(() => localStorage.setItem("codepiddy.transcript.smoothStreaming", "false"));
   assert(await page.evaluate(() => localStorage.getItem("codepiddy.transcript.smoothStreaming")) === "false", "T13 \u5E73\u6ED1\u6D41\u5F0F\u504F\u597D\u53EF\u6301\u4E45\u5316");
+  await page.locator(".sidebar-footer button").click();
+  await page.locator(".settings-page").waitFor({ state: "visible", timeout: 6000 });
+  await page.locator(".settings-nav-item", { hasText: "Pi Packages" }).click();
+  const packageSettings = page.locator(".pi-package-settings-card").first();
+  await packageSettings.waitFor({ state: "visible", timeout: 6000 });
+  await packageSettings.getByRole("button", { name: "\u66F4\u65B0", exact: true }).click();
+  const packageUpdateReport = packageSettings.locator(".pi-package-update-report").first();
+  await packageUpdateReport.waitFor({ state: "visible", timeout: 6000 });
+  await visibleText(page, ".pi-package-update-report .state-block", "\u5DF2\u66F4\u65B0 example/pi-tools", "Pi Package \u66F4\u65B0\u6458\u8981");
+  await visibleText(page, ".pi-package-changelog", "\u652F\u6301\u4ECE Package \u66F4\u65B0\u7ED3\u679C\u76F4\u63A5\u67E5\u770B\u53D8\u66F4", "Pi Package changelog");
+  await packageSettings.screenshot({ path: path.resolve(repositoryRoot, ".artifacts", "batch-82-pi-packages.png") });
+  await page.getByRole("button", { name: "llama.cpp", exact: true }).click();
+  const llamaServerUrl = page.locator(".llama-connection-grid input").first();
+  await llamaServerUrl.waitFor({ state: "visible", timeout: 6000 });
+  assert(await llamaServerUrl.inputValue() === "http://127.0.0.1:9931", "llama.cpp 默认地址应对齐 Pi 1.6 的 9931");
   assert(pageErrors.length === 0, `\u754C\u9762\u4EA4\u4E92\u671F\u95F4\u4E0D\u5E94\u51FA\u73B0\u672A\u6355\u83B7\u5F02\u5E38\uFF1A${pageErrors.join(" | ")}`);
 }
 async function main() {

@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
 import type {
 	PiPackageActionInput,
+	PiPackageActionResult,
 	PiPackageExtensionInput,
 	PiPackageListResult,
 	PiPackageSummary,
+	PiPackageUpdateReport,
 	PiPackageUpdateSummary,
 } from "@codepiddy/shared";
 
@@ -21,6 +23,7 @@ interface HelperMessage {
 	message?: string;
 	packages?: PiPackageSummary[];
 	updates?: PiPackageUpdateSummary[];
+	reports?: PiPackageUpdateReport[];
 	extensions?: string[];
 	skills?: string[];
 	prompts?: PiPackagePromptFile[];
@@ -65,8 +68,24 @@ export class PiPackageManager {
 		return this.runAction("remove", input);
 	}
 
-	async update(input: PiPackageActionInput): Promise<PiPackageListResult> {
-		return this.runAction("update", input);
+	async update(input: PiPackageActionInput): Promise<PiPackageActionResult> {
+		if (input.scope === "project" && !input.projectRoot) throw new Error("项目级 Pi Package 需要项目路径");
+		const projectTrusted =
+			input.scope === "project" && input.projectRoot
+				? await this.options.isProjectTrusted(input.projectRoot)
+				: false;
+		if (input.scope === "project" && !projectTrusted) throw new Error("项目未受信任，不能修改项目级 Pi Package");
+		const messages = await this.run("update", {
+			cwd: input.projectRoot ?? process.cwd(),
+			projectTrusted,
+			source: input.source,
+			scope: input.scope,
+		});
+		const result = await this.list(input.projectRoot);
+		return {
+			...result,
+			updateReports: messages.find((entry) => entry.type === "update-report")?.reports ?? [],
+		};
 	}
 
 	async setExtensionEnabled(input: PiPackageExtensionInput): Promise<PiPackageListResult> {
@@ -247,6 +266,7 @@ function parseMessages(stdout: string): HelperMessage[] {
 						...(typeof record.message === "string" ? { message: record.message } : {}),
 						...(Array.isArray(record.packages) ? { packages: record.packages as PiPackageSummary[] } : {}),
 						...(Array.isArray(record.updates) ? { updates: record.updates as PiPackageUpdateSummary[] } : {}),
+						...(Array.isArray(record.reports) ? { reports: record.reports as PiPackageUpdateReport[] } : {}),
 						...(Array.isArray(record.extensions)
 							? { extensions: record.extensions.filter((entry): entry is string => typeof entry === "string") }
 							: {}),

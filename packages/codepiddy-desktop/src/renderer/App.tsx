@@ -2916,6 +2916,7 @@ export function App() {
 							name: "bash",
 							args: '{"command":"npm run check"}',
 							text: "> biome check --write --error-on-warnings .\nChecked 664 files in 504ms. No fixes applied.\n> tsgo --noEmit\n> check:browser-smoke",
+							details: { fullOutputError: "临时目录不可写，无法保存完整输出" },
 							status: "completed",
 							isError: false,
 						},
@@ -6041,7 +6042,7 @@ export function App() {
 		settingsContentRef.current?.scrollTo({ top: 0 });
 		setSettingsSection(section);
 		setSelection({ type: "settings" });
-		if (!("codepiddy" in window)) return;
+		if (demoMode || !("codepiddy" in window)) return;
 		const [status, piRuntime] = await Promise.all([
 			window.codepiddy.getSettingsStatus(),
 			window.codepiddy.getPiRuntimeStatus(),

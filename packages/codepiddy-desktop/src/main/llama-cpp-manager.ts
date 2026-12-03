@@ -13,9 +13,9 @@ import type {
 	RunLlamaCppActionInput,
 	SaveLlamaCppConfigInput,
 } from "@codepiddy/shared";
+import { DEFAULT_LLAMA_CPP_SERVER_URL } from "../llama-cpp-default.ts";
 
 const LLAMA_CPP_PROVIDER_ID = "llama.cpp";
-const DEFAULT_LLAMA_CPP_SERVER_URL = "http://127.0.0.1:8080";
 const DEFAULT_HUGGING_FACE_URL = "https://huggingface.co";
 const QUANTIZATION_PATTERN =
 	/(?:^|[-_.])((?:UD-)?(?:IQ\d(?:_[A-Z0-9]+)+|Q\d(?:_[A-Z0-9]+)+|BF16|F16|F32|MXFP\d(?:_[A-Z0-9]+)*))$/iu;

@@ -1,7 +1,14 @@
-import type { PiPackageListResult, PiPackageScope, PiPackageSummary, PiPackageUpdateSummary } from "@codepiddy/shared";
+import type {
+	PiPackageListResult,
+	PiPackageScope,
+	PiPackageSummary,
+	PiPackageUpdateReport,
+	PiPackageUpdateSummary,
+} from "@codepiddy/shared";
 import { FolderOpen, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppIcon } from "./app-icon.tsx";
+import { MessageContent } from "./message-content.tsx";
 import { ModalShell } from "./modal-shell.tsx";
 import { SelectMenu } from "./select-menu.tsx";
 import { SettingsCheckbox } from "./settings-checkbox.tsx";
@@ -12,6 +19,8 @@ interface PiPackageSettingsProps {
 	projectRoot: string | null;
 	onConfigChanged(action: "install" | "remove" | "update" | "extension"): Promise<string>;
 }
+
+const demoMode = import.meta.env.DEV && new URLSearchParams(window.location.search).has("demo");
 
 function demoResult(): PiPackageListResult {
 	return {
@@ -63,6 +72,27 @@ function demoResult(): PiPackageListResult {
 	};
 }
 
+function demoUpdateReports(): PiPackageUpdateReport[] {
+	return [
+		{
+			source: "git:github.com/example/pi-tools",
+			displayName: "example/pi-tools",
+			status: "updated",
+			message: "github.com/example/pi-tools 0.8.0 -> 0.9.0",
+			previousVersion: "0.8.0",
+			version: "0.9.0",
+			collapseChangelog: false,
+			changelog: [
+				{
+					version: "v0.9.0",
+					content:
+						"### Added\n\n- 支持从 Package 更新结果直接查看变更。\n- 保留 Pi 原生 changelog 解析和版本比较。",
+				},
+			],
+		},
+	];
+}
+
 function scopeLabel(scope: PiPackageScope): string {
 	return scope === "project" ? "项目" : "用户";
 }
@@ -86,6 +116,13 @@ function updateKey(item: Pick<PiPackageUpdateSummary, "scope" | "source">): stri
 	return `${item.scope}:${item.source}`;
 }
 
+function updateStatusTitle(report: PiPackageUpdateReport): string {
+	if (report.status === "updated") return `已更新 ${report.displayName}`;
+	if (report.status === "skipped") return `已跳过 ${report.displayName}`;
+	if (report.status === "warning") return `${report.displayName} 更新完成但有警告`;
+	return `${report.displayName} 已是可用版本`;
+}
+
 export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSettingsProps) {
 	const [packages, setPackages] = useState<PiPackageSummary[]>([]);
 	const [updates, setUpdates] = useState<PiPackageUpdateSummary[]>([]);
@@ -94,6 +131,7 @@ export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSet
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState<string | null>(null);
 	const [checkingUpdates, setCheckingUpdates] = useState(false);
+	const [updateReports, setUpdateReports] = useState<PiPackageUpdateReport[]>([]);
 	const [installOpen, setInstallOpen] = useState(false);
 	const [installSource, setInstallSource] = useState("");
 	const [installScope, setInstallScope] = useState<PiPackageScope>("user");
@@ -114,7 +152,7 @@ export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSet
 		setLoading(true);
 		setError(null);
 		try {
-			if (!("codepiddy" in window)) {
+			if (demoMode || !("codepiddy" in window)) {
 				applyResult(demoResult());
 				return;
 			}
@@ -137,7 +175,7 @@ export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSet
 	async function checkUpdates(): Promise<void> {
 		setCheckingUpdates(true);
 		try {
-			if (!("codepiddy" in window)) {
+			if (demoMode || !("codepiddy" in window)) {
 				setUpdates(demoResult().updates);
 				return;
 			}
@@ -150,7 +188,7 @@ export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSet
 	}
 
 	async function chooseLocalPath(): Promise<void> {
-		if (!("codepiddy" in window)) {
+		if (demoMode || !("codepiddy" in window)) {
 			setInstallSource("E:\\pi-packages\\example");
 			return;
 		}
@@ -175,7 +213,7 @@ export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSet
 		}
 		setBusy("install");
 		try {
-			if (!("codepiddy" in window)) {
+			if (demoMode || !("codepiddy" in window)) {
 				applyResult(demoResult());
 			} else {
 				const result = await window.codepiddy.installPiPackage({
@@ -199,7 +237,7 @@ export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSet
 	async function removePackage(item: PiPackageSummary): Promise<void> {
 		setBusy(`remove:${packageKey(item)}`);
 		try {
-			if (!("codepiddy" in window)) {
+			if (demoMode || !("codepiddy" in window)) {
 				setPackages((current) => current.filter((candidate) => packageKey(candidate) !== packageKey(item)));
 			} else {
 				applyResult(
@@ -223,17 +261,18 @@ export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSet
 	async function updatePackage(item: PiPackageSummary): Promise<void> {
 		setBusy(`update:${packageKey(item)}`);
 		try {
-			if (!("codepiddy" in window)) {
+			if (demoMode || !("codepiddy" in window)) {
 				setUpdates((current) => current.filter((update) => updateKey(update) !== packageKey(item)));
+				setUpdateReports(demoUpdateReports());
 			} else {
-				applyResult(
-					await window.codepiddy.updatePiPackage({
-						action: "update",
-						source: item.source,
-						scope: item.scope,
-						...(item.scope === "project" && projectRoot ? { projectRoot } : {}),
-					}),
-				);
+				const result = await window.codepiddy.updatePiPackage({
+					action: "update",
+					source: item.source,
+					scope: item.scope,
+					...(item.scope === "project" && projectRoot ? { projectRoot } : {}),
+				});
+				applyResult(result);
+				setUpdateReports(result.updateReports);
 			}
 			showSettingsToast(await onConfigChanged("update"), "success");
 		} catch (caught) {
@@ -246,7 +285,7 @@ export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSet
 	async function setExtensionEnabled(item: PiPackageSummary, enabled: boolean): Promise<void> {
 		setBusy(`extension:${packageKey(item)}`);
 		try {
-			if (!("codepiddy" in window)) {
+			if (demoMode || !("codepiddy" in window)) {
 				setPackages((current) =>
 					current.map((candidate) =>
 						packageKey(candidate) === packageKey(item) ? { ...candidate, extensionEnabled: enabled } : candidate,
@@ -413,6 +452,51 @@ export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSet
 						)}
 					</section>
 				</div>
+			) : null}
+
+			{updateReports.length > 0 ? (
+				<section className="pi-package-update-results" aria-live="polite">
+					<div className="pi-package-update-heading">
+						<span>最近更新</span>
+						<button
+							className="work-panel-icon-button"
+							type="button"
+							aria-label="关闭更新结果"
+							title="关闭更新结果"
+							onClick={() => setUpdateReports([])}
+						>
+							<AppIcon name="close" size={13} />
+						</button>
+					</div>
+					{updateReports.map((report) => (
+						<div className="pi-package-update-report" key={`${report.source}:${report.message}`}>
+							<StateBlock
+								compact
+								tone={
+									report.status === "updated"
+										? "success"
+										: report.status === "warning" || report.status === "skipped"
+											? "warning"
+											: "neutral"
+								}
+								title={updateStatusTitle(report)}
+							>
+								{report.message}
+							</StateBlock>
+							{report.changelog.length > 0 ? (
+								<details className="pi-package-changelog" open={!report.collapseChangelog}>
+									<summary>版本变更</summary>
+									{report.changelog.map((entry) => (
+										<div className="pi-package-changelog-entry" key={`${report.source}:${entry.version}`}>
+											<strong>{entry.version}</strong>
+											<MessageContent text={entry.content} />
+										</div>
+									))}
+								</details>
+							) : null}
+						</div>
+					))}
+				</section>
 			) : null}
 
 			<small>

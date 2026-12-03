@@ -2550,6 +2550,58 @@
   font-size: var(--cp-text-meta);
 }
 
+.pi-package-update-results {
+  display: grid;
+  gap: var(--cp-space-sm);
+  padding-top: var(--cp-space-md);
+  border-top: 0.5px solid var(--cp-line-subtle);
+}
+
+.pi-package-update-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cp-space-sm);
+  color: var(--cp-ink-secondary);
+  font-size: var(--cp-text-meta);
+  font-weight: 600;
+}
+
+.pi-package-update-report {
+  display: grid;
+  gap: var(--cp-space-xs);
+}
+
+.pi-package-changelog {
+  padding: 0 var(--cp-space-md) var(--cp-space-sm);
+}
+
+.pi-package-changelog summary {
+  cursor: pointer;
+  color: var(--cp-ink-muted);
+  font-size: var(--cp-text-meta);
+  user-select: none;
+}
+
+.pi-package-changelog-entry {
+  display: grid;
+  gap: var(--cp-space-xs);
+  margin-top: var(--cp-space-sm);
+}
+
+.pi-package-changelog-entry > strong {
+  color: var(--cp-ink-secondary);
+  font-family: var(--cp-font-mono);
+  font-size: var(--cp-text-meta);
+  font-weight: 600;
+}
+
+.pi-package-changelog-entry .message-rich-text {
+  max-width: none;
+  color: var(--cp-ink-secondary);
+  font-size: var(--cp-text-meta);
+}
+
 .pi-package-install-modal .modal-shell-body {
   display: grid;
   gap: var(--cp-space-lg);

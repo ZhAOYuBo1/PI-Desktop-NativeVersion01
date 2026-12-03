@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parsePiPackageActionInput } from "../src/main/ipc-validation.ts";
+import { PiPackageManager } from "../src/main/pi-packages.ts";
 
 const execFileAsync = promisify(execFile);
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -227,6 +228,73 @@ describe("Pi packages", () => {
 			{
 				path: path.join(packageDir, "prompts", "parallel-review.md"),
 				source: packageDir,
+			},
+		]);
+	});
+
+	it("reports unchanged local package updates through the Pi helper", async () => {
+		const helperPath = path.join(desktopRoot, "scripts", "pi-package-helper.mjs");
+		const { stdout } = await execFileAsync(
+			process.execPath,
+			[
+				helperPath,
+				"--package-dir",
+				path.join(repositoryRoot, "packages", "coding-agent-runtime"),
+				"--agent-dir",
+				agentDir,
+				"--action",
+				"update",
+				"--cwd",
+				projectDir,
+				"--project-trusted",
+				"false",
+				"--source",
+				packageDir,
+				"--scope",
+				"user",
+			],
+			{ maxBuffer: 4 * 1024 * 1024 },
+		);
+		const report = stdout
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as { type?: string; reports?: Array<Record<string, unknown>> })
+			.find((entry) => entry.type === "update-report");
+		expect(report?.reports?.[0]).toMatchObject({
+			source: packageDir,
+			status: "unchanged",
+			previousVersion: "1.2.3",
+			version: "1.2.3",
+			changelog: [],
+		});
+	});
+
+	it("returns update reports and the refreshed package list through PiPackageManager", async () => {
+		const helperPath = path.join(root, "fake-package-helper.mjs");
+		await writeFile(
+			helperPath,
+			`const args = process.argv.slice(2);\nconst action = args[args.indexOf("--action") + 1];\nif (action === "update") {\n  process.stdout.write(JSON.stringify({ type: "update-report", reports: [{ source: "npm:@example/tools", displayName: "@example/tools", status: "updated", message: "npm:@example/tools 1.0.0 -> 1.1.0", previousVersion: "1.0.0", version: "1.1.0", collapseChangelog: false, changelog: [{ version: "v1.1.0", content: "### Added\\n\\n- New tool" }] }] }) + "\\n");\n  process.stdout.write(JSON.stringify({ type: "complete", message: "Updated" }) + "\\n");\n} else {\n  process.stdout.write(JSON.stringify({ type: "packages", packages: [], updates: [], projectTrusted: true }) + "\\n");\n}\n`,
+			"utf8",
+		);
+		const manager = new PiPackageManager({
+			helperPath,
+			nodeExecutable: process.execPath,
+			agentDir,
+			resolvePackageDir: async () => packageDir,
+			isProjectTrusted: async () => false,
+		});
+		const result = await manager.update({ action: "update", source: "npm:@example/tools", scope: "user" });
+		expect(result.packages).toEqual([]);
+		expect(result.updateReports).toEqual([
+			{
+				source: "npm:@example/tools",
+				displayName: "@example/tools",
+				status: "updated",
+				message: "npm:@example/tools 1.0.0 -> 1.1.0",
+				previousVersion: "1.0.0",
+				version: "1.1.0",
+				collapseChangelog: false,
+				changelog: [{ version: "v1.1.0", content: "### Added\n\n- New tool" }],
 			},
 		]);
 	});

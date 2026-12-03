@@ -265,6 +265,8 @@ export interface ListProjectSessionsInput {
 
 export interface ListPiResourcesInput {
 	projectRoot?: string;
+	/** Force Pi's network-backed provider catalog refresh after credential changes. */
+	refreshCatalog?: boolean;
 }
 
 export interface SetPiModelScopeInput {
@@ -550,7 +552,7 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	checkPiPackageUpdates(projectRoot?: string): Promise<PiPackageUpdateSummary[]>;
 	installPiPackage(input: PiPackageActionInput): Promise<PiPackageListResult>;
 	removePiPackage(input: PiPackageActionInput): Promise<PiPackageListResult>;
-	updatePiPackage(input: PiPackageActionInput): Promise<PiPackageListResult>;
+	updatePiPackage(input: PiPackageActionInput): Promise<PiPackageActionResult>;
 	setPiPackageExtensionEnabled(input: PiPackageExtensionInput): Promise<PiPackageListResult>;
 	choosePiPackageLocalPath(): Promise<string | null>;
 	listPiResources(input: ListPiResourcesInput): Promise<PiResourceSnapshot>;
@@ -819,6 +821,28 @@ export interface PiPackageListResult {
 	packages: PiPackageSummary[];
 	updates: PiPackageUpdateSummary[];
 	projectTrusted: boolean;
+}
+
+export type PiPackageUpdateStatus = "updated" | "unchanged" | "skipped" | "warning";
+
+export interface PiPackageChangelogEntry {
+	version: string;
+	content: string;
+}
+
+export interface PiPackageUpdateReport {
+	source: string;
+	displayName: string;
+	status: PiPackageUpdateStatus;
+	message: string;
+	previousVersion: string | null;
+	version: string | null;
+	collapseChangelog: boolean;
+	changelog: PiPackageChangelogEntry[];
+}
+
+export interface PiPackageActionResult extends PiPackageListResult {
+	updateReports: PiPackageUpdateReport[];
 }
 
 export interface PiPackageActionInput {

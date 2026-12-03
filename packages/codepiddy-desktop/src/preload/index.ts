@@ -33,6 +33,7 @@ import type {
 	McpServerInput,
 	PiNoticesSettings,
 	PiPackageActionInput,
+	PiPackageActionResult,
 	PiPackageExtensionInput,
 	PiPackageListResult,
 	PiPackageUpdateSummary,
@@ -363,7 +364,7 @@ const api: CodePIddyClientApi = {
 		ipcRenderer.invoke(channels.settingsInstallPiPackage, input),
 	removePiPackage: (input: PiPackageActionInput): Promise<PiPackageListResult> =>
 		ipcRenderer.invoke(channels.settingsRemovePiPackage, input),
-	updatePiPackage: (input: PiPackageActionInput): Promise<PiPackageListResult> =>
+	updatePiPackage: (input: PiPackageActionInput): Promise<PiPackageActionResult> =>
 		ipcRenderer.invoke(channels.settingsUpdatePiPackage, input),
 	setPiPackageExtensionEnabled: (input: PiPackageExtensionInput): Promise<PiPackageListResult> =>
 		ipcRenderer.invoke(channels.settingsSetPiPackageExtension, input),

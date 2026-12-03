@@ -110,7 +110,10 @@ export function ModelCatalogSettings({
 		if (refreshToken < 0 || demoMode || !("codepiddy" in window)) return;
 		setLoading(true);
 		try {
-			const resources = await window.codepiddy.listPiResources(projectRoot ? { projectRoot } : {});
+			const resources = await window.codepiddy.listPiResources({
+				...(projectRoot ? { projectRoot } : {}),
+				...(refreshToken > 0 ? { refreshCatalog: true } : {}),
+			});
 			setSnapshot(resources.catalog);
 			setError(resources.errors[0] ?? null);
 		} catch (caught) {

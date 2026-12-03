@@ -47,6 +47,7 @@ export class PiResourceManager {
 			"--agent-dir",
 			this.options.agentDir,
 			...(input.projectRoot ? ["--project-root", input.projectRoot] : []),
+			...(input.refreshCatalog ? ["--refresh-catalog", "true"] : []),
 		];
 		try {
 			const { stdout } = await execFileAsync(this.options.nodeExecutable, args, {

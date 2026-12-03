@@ -164,4 +164,13 @@ describe("LlamaCppManager", () => {
 		await manager.saveConfig({ serverUrl: router.url, clearApiKey: true });
 		expect((await manager.getConfig()).apiKeyConfigured).toBe(false);
 	});
+
+	it("uses Pi 1.6's default llama.cpp port in the unconfigured error", async () => {
+		const agentDir = await mkdtemp(path.join(tmpdir(), "codepiddy-llama-"));
+		temporaryDirectories.push(agentDir);
+		const manager = new LlamaCppManager(agentDir);
+		await expect(manager.runAction({ action: "load", modelId: "demo-model" }, () => undefined)).rejects.toThrow(
+			"http://127.0.0.1:9931",
+		);
+	});
 });

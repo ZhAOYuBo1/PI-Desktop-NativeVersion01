@@ -282,7 +282,13 @@ export function parseListPiResourcesInput(value: unknown): ListPiResourcesInput 
 	const input = record(value, "Pi Resources");
 	const projectRoot =
 		input.projectRoot === undefined || input.projectRoot === null ? undefined : parseProjectRoot(input.projectRoot);
-	return projectRoot ? { projectRoot } : {};
+	if (input.refreshCatalog !== undefined && typeof input.refreshCatalog !== "boolean") {
+		throw new Error("refreshCatalog 必须是布尔值");
+	}
+	return {
+		...(projectRoot ? { projectRoot } : {}),
+		...(input.refreshCatalog === true ? { refreshCatalog: true } : {}),
+	};
 }
 
 export function parseSetPiModelScopeInput(value: unknown): SetPiModelScopeInput {

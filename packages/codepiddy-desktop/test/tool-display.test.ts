@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { parseToolArgs, toolDetailRows, toolSummary } from "../src/renderer/components/tool-display.ts";
+import {
+	parseToolArgs,
+	toolDetailRows,
+	toolFullOutputError,
+	toolSummary,
+} from "../src/renderer/components/tool-display.ts";
 
 describe("tool display (Pi core native tools only)", () => {
 	it("parses JSON args and returns null on malformed input", () => {
@@ -34,5 +39,11 @@ describe("tool display (Pi core native tools only)", () => {
 			{ label: "命令", value: "npm test", mono: true },
 			{ label: "超时", value: "30", mono: false },
 		]);
+	});
+
+	it("reads Pi fullOutputError without treating a saved path as an error", () => {
+		expect(toolFullOutputError({ fullOutputError: "临时目录不可写" })).toBe("临时目录不可写");
+		expect(toolFullOutputError({ fullOutputPath: "C:\\Temp\\full.txt" })).toBeNull();
+		expect(toolFullOutputError(null)).toBeNull();
 	});
 });

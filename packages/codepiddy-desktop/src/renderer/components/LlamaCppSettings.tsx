@@ -6,8 +6,13 @@ import type {
 	LlamaCppModelSummary,
 	LlamaCppRuntimeStatus,
 } from "@codepiddy/shared";
+/*
+ * Settings intentionally imports the shared default so main and renderer cannot
+ * drift from Pi's native llama.cpp port again.
+ */
 import { Download, HardDrive, Loader2, Play, RefreshCw, Search, Server, Square } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { DEFAULT_LLAMA_CPP_SERVER_URL } from "../../llama-cpp-default.ts";
 import { SettingsCheckbox } from "./settings-checkbox.tsx";
 import { showSettingsToast } from "./settings-toast-store.ts";
 import { StateBlock } from "./state-block.tsx";
@@ -16,7 +21,7 @@ const demoMode = import.meta.env.DEV && new URLSearchParams(window.location.sear
 
 const DEMO_CONFIG: LlamaCppConfigStatus = {
 	configured: true,
-	serverUrl: "http://127.0.0.1:8080",
+	serverUrl: DEFAULT_LLAMA_CPP_SERVER_URL,
 	apiKeyConfigured: false,
 	source: "stored",
 };
@@ -361,7 +366,7 @@ export function LlamaCppSettings({ activeAgent }: { activeAgent: AgentInstanceLo
 						<span>Server URL</span>
 						<input
 							value={serverUrl}
-							placeholder="http://127.0.0.1:8080"
+							placeholder={DEFAULT_LLAMA_CPP_SERVER_URL}
 							onChange={(event) => setServerUrl(event.target.value)}
 						/>
 					</label>
