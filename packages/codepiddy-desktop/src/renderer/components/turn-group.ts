@@ -98,6 +98,18 @@ export function buildTranscriptTurnRows<T extends { id: string; type: string; cr
 	}));
 }
 
+/** 用量属于本轮最终回答，不跟随回答之后才发生的 session 事件。 */
+export function findTranscriptTurnFooterIndex<T extends { id: string; type: string }>(
+	turn: TranscriptTurn<T>,
+	finalAssistantIds: ReadonlySet<string>,
+): number {
+	for (let index = turn.entries.length - 1; index >= 0; index -= 1) {
+		const entry = turn.entries[index];
+		if (entry?.item.type === "assistant" && finalAssistantIds.has(entry.item.id)) return entry.index;
+	}
+	return turn.entries.at(-1)?.index ?? 0;
+}
+
 /**
  * 最后一轮回答只给每轮最后一条有正文的 assistant 展开操作。中间的说明、思考和
  * 工具调用属于过程，不能获得 Fork / 复制这类最终回答语义。

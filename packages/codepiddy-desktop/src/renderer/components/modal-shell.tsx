@@ -73,7 +73,9 @@ export function ModalShell({
 		openModalStack.push(id);
 		const frame = window.requestAnimationFrame(() => {
 			if (openModalStack.at(-1) !== id || !dialog) return;
-			const preferred = dialog.querySelector<HTMLElement>("[data-autofocus], input, select, textarea");
+			const preferred =
+				dialog.querySelector<HTMLElement>("[data-autofocus]") ??
+				dialog.querySelector<HTMLElement>("input, select, textarea");
 			const first = preferred ?? dialog.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
 			(first ?? dialog).focus();
 		});

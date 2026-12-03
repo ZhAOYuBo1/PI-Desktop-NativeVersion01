@@ -600,6 +600,7 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	getProjectTrustStatus(projectRoot: string): Promise<ProjectTrustStatus>;
 	setProjectTrust(input: SetProjectTrustInput): Promise<ProjectTrustStatus>;
 	listRecentProjects(): Promise<RecentProject[]>;
+	reorderRecentProjects(projectRoots: string[]): Promise<RecentProject[]>;
 	openRecentProject(projectRoot: string): Promise<ProjectSummary>;
 	forgetRecentProject(projectRoot: string): Promise<RecentProject[]>;
 	searchProjectFiles(projectRoot: string, query: string): Promise<string[]>;

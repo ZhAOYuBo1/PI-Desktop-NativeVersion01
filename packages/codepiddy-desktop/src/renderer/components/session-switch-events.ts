@@ -37,3 +37,11 @@ export function shouldClearAgentActivityForSessionStatus(
 			activity !== "waiting",
 	);
 }
+
+/** Startup or background snapshots must not overwrite a newer user selection. */
+export function shouldApplySessionSnapshot(
+	currentSelectedSessionId: string | null | undefined,
+	snapshotSessionId: string | null | undefined,
+): boolean {
+	return !currentSelectedSessionId || currentSelectedSessionId === snapshotSessionId;
+}

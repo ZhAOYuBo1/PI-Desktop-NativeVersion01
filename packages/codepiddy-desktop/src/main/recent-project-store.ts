@@ -70,7 +70,8 @@ export class RecentProjectStore {
 				id TEXT NOT NULL,
 				name TEXT NOT NULL,
 				root_path TEXT NOT NULL,
-				last_opened_at TEXT NOT NULL
+				last_opened_at TEXT NOT NULL,
+				sort_order INTEGER NOT NULL DEFAULT 0
 			);
 			CREATE TABLE IF NOT EXISTS app_state (
 				key TEXT PRIMARY KEY,
@@ -102,6 +103,7 @@ export class RecentProjectStore {
 				maximized INTEGER NOT NULL
 			);
 		`);
+		this.ensureProjectSortOrder();
 		this.migrateLegacyFiles();
 		this.recoverProjectsFromAgentRegistry();
 		if (options.discoverKnownRoots !== false) this.discoverCodePIddyProjects();
@@ -122,16 +124,40 @@ export class RecentProjectStore {
 			.run(key, value);
 	}
 
+	private ensureProjectSortOrder(): void {
+		const columns = this.database.prepare("PRAGMA table_info(recent_projects)").all() as Array<{ name: string }>;
+		if (columns.some((column) => column.name === "sort_order")) return;
+		this.database.exec("ALTER TABLE recent_projects ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0");
+		const rows = this.database
+			.prepare("SELECT root_key FROM recent_projects ORDER BY last_opened_at DESC")
+			.all() as Array<{ root_key: string }>;
+		const update = this.database.prepare("UPDATE recent_projects SET sort_order = ? WHERE root_key = ?");
+		this.database.exec("BEGIN IMMEDIATE");
+		try {
+			rows.forEach((row, index) => {
+				update.run(index, row.root_key);
+			});
+			this.database.exec("COMMIT");
+		} catch (error) {
+			this.database.exec("ROLLBACK");
+			throw error;
+		}
+	}
+
 	private upsert(project: LegacyRecentProject): void {
+		const nextSortOrder = (
+			this.database.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM recent_projects").get() as {
+				next: number;
+			}
+		).next;
 		this.database
 			.prepare(`
-				INSERT INTO recent_projects(root_key, id, name, root_path, last_opened_at)
-				VALUES(?, ?, ?, ?, ?)
+				INSERT INTO recent_projects(root_key, id, name, root_path, last_opened_at, sort_order)
+				VALUES(?, ?, ?, ?, ?, ?)
 				ON CONFLICT(root_key) DO UPDATE SET
 					id = excluded.id,
 					name = excluded.name,
-					root_path = excluded.root_path,
-					last_opened_at = excluded.last_opened_at
+					root_path = excluded.root_path
 			`)
 			.run(
 				pathKey(project.rootPath),
@@ -139,6 +165,7 @@ export class RecentProjectStore {
 				project.name,
 				path.resolve(project.rootPath),
 				project.lastOpenedAt,
+				nextSortOrder,
 			);
 	}
 
@@ -297,7 +324,9 @@ export class RecentProjectStore {
 
 	async list(): Promise<RecentProject[]> {
 		const rows = this.database
-			.prepare("SELECT id, name, root_path, last_opened_at FROM recent_projects ORDER BY last_opened_at DESC")
+			.prepare(
+				"SELECT id, name, root_path, last_opened_at FROM recent_projects ORDER BY sort_order ASC, last_opened_at DESC",
+			)
 			.all() as unknown as StoredRecentProjectRow[];
 		return Promise.all(
 			rows.map(async (row) => {
@@ -321,6 +350,22 @@ export class RecentProjectStore {
 				}
 			}),
 		);
+	}
+
+	async reorder(projectRoots: string[]): Promise<RecentProject[]> {
+		const uniqueRoots = [...new Set(projectRoots.map(pathKey))];
+		const update = this.database.prepare("UPDATE recent_projects SET sort_order = ? WHERE root_key = ?");
+		this.database.exec("BEGIN IMMEDIATE");
+		try {
+			uniqueRoots.forEach((rootKey, index) => {
+				update.run(index, rootKey);
+			});
+			this.database.exec("COMMIT");
+		} catch (error) {
+			this.database.exec("ROLLBACK");
+			throw error;
+		}
+		return this.list();
 	}
 
 	async forget(projectRoot: string): Promise<RecentProject[]> {

@@ -97,13 +97,13 @@ export function buildSidebarCatalog(input: {
 	for (const source of sources) {
 		const sessions = input.sessionsByProject[source.key] ?? [];
 		const selectedSessionId = source.current ? input.selectedSessionId : null;
-		const allRows = buildPiSessionRows(sessions, selectedSessionId);
+		const allRows = buildPiSessionRows(sessions, selectedSessionId, "", { stableOrder: true });
 		const projectMatches =
 			Boolean(query) && (source.name.toLowerCase().includes(query) || source.rootPath.toLowerCase().includes(query));
 		const matchingRows = projectMatches
 			? allRows
 			: query
-				? buildPiSessionRows(sessions, selectedSessionId, query)
+				? buildPiSessionRows(sessions, selectedSessionId, query, { stableOrder: true })
 				: allRows;
 		if (!query || projectMatches || matchingRows.length > 0) {
 			projectGroups.push({

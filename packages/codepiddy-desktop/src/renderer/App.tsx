@@ -62,6 +62,7 @@ import { ComposerTextarea } from "./components/composer-textarea.tsx";
 import { DiagnosticsSettings } from "./components/DiagnosticsSettings.tsx";
 import { FileMentionMenu } from "./components/FileMentionMenu.tsx";
 import { isAbsoluteFilePath } from "./components/file-path.ts";
+import { ImageAttachmentEditor } from "./components/ImageAttachmentEditor.tsx";
 import { McpSettings } from "./components/McpSettings.tsx";
 import { ModelCatalogSettings } from "./components/ModelCatalogSettings.tsx";
 import { ModelScopeSettings } from "./components/ModelScopeSettings.tsx";
@@ -90,6 +91,7 @@ import {
 	acceptsSessionSwitchEvent,
 	remainingSessionSwitchLoadingMs,
 	resolveSessionSwitchActivityState,
+	shouldApplySessionSnapshot,
 	shouldClearAgentActivityForSessionStatus,
 } from "./components/session-switch-events.ts";
 import { SettingsCheckbox } from "./components/settings-checkbox.tsx";
@@ -110,6 +112,7 @@ import { ThinkingControl } from "./components/ThinkingControl.tsx";
 import { ToolCallCard } from "./components/ToolCallCard.tsx";
 import { ToolSettingsPanel } from "./components/ToolSettingsPanel.tsx";
 import { thinkingLevelLabel } from "./components/thinking-levels.ts";
+import { buildTranscriptMarkers } from "./components/transcript-markers.ts";
 import {
 	normalizeThinkingDisplayMode,
 	readTranscriptSmoothStreaming,
@@ -125,6 +128,7 @@ import {
 	buildTranscriptTurnRows,
 	findActiveTranscriptProcessBlockId,
 	findFinalAssistantIds,
+	findTranscriptTurnFooterIndex,
 	formatTurnElapsed,
 	groupTranscriptIntoTurns,
 	hideLeadingSessionConfigurationEvents,
@@ -1022,8 +1026,8 @@ function buildTurnForkEntryMap(
 }
 
 /**
- * 每条回复正文上方的低对比元信息行：模型、思考级别、Pi 原生 usage 明细和成本。
- * 历史消息按各自实际使用的模型取值，缺失字段的 chip 不显示。
+ * 每轮末尾的低对比元信息：首行固定为时间、模型和思考级别，次行固定为 usage 与成本。
+ * 历史消息按各自实际使用的模型取值，缺失字段不显示。
  */
 function TurnUsageFooter({
 	items,
@@ -1041,28 +1045,42 @@ function TurnUsageFooter({
 	const messageTime = formatMessageTime(
 		timeItem?.completedAt !== undefined ? new Date(timeItem.completedAt).toISOString() : timeItem?.createdAt,
 	);
-	const chips: string[] = [];
-	if (model) chips.push(model);
-	if (latest?.thinkingLevel) chips.push(`思考 ${latest.thinkingLevel}`);
+	const metaChips: string[] = [];
+	if (model) metaChips.push(model);
+	if (latest?.thinkingLevel) metaChips.push(`思考 ${latest.thinkingLevel}`);
+	const usageChips: string[] = [];
 	if (usage) {
-		chips.push(`输入 ${formatTokenCount(usage.input)}`);
-		chips.push(`输出 ${formatTokenCount(usage.output)}`);
-		if (usage.cacheRead > 0) chips.push(`缓存读 ${formatTokenCount(usage.cacheRead)}`);
-		if (usage.cacheWrite > 0) chips.push(`缓存写 ${formatTokenCount(usage.cacheWrite)}`);
-		if (usage.reasoning > 0) chips.push(`推理 ${formatTokenCount(usage.reasoning)}`);
-		chips.push(`合计 ${formatTokenCount(usage.total)}`);
-		if (usage.cost > 0) chips.push(`$${usage.cost < 0.01 ? usage.cost.toFixed(4) : usage.cost.toFixed(2)}`);
+		usageChips.push(`输入 ${formatTokenCount(usage.input)}`);
+		usageChips.push(`输出 ${formatTokenCount(usage.output)}`);
+		if (usage.cacheRead > 0) usageChips.push(`缓存读 ${formatTokenCount(usage.cacheRead)}`);
+		if (usage.cacheWrite > 0) usageChips.push(`缓存写 ${formatTokenCount(usage.cacheWrite)}`);
+		if (usage.reasoning > 0) usageChips.push(`推理 ${formatTokenCount(usage.reasoning)}`);
+		usageChips.push(`合计 ${formatTokenCount(usage.total)}`);
+		if (usage.cost > 0) {
+			usageChips.push(`$${usage.cost < 0.01 ? usage.cost.toFixed(4) : usage.cost.toFixed(2)}`);
+		}
 	}
-	if (chips.length === 0 && !statsItem && !messageTime) return null;
+	if (metaChips.length === 0 && usageChips.length === 0 && !statsItem && !messageTime) return null;
 	return (
 		<div className="turn-usage-footer">
 			<div className="turn-usage-summary">
-				{messageTime ? <time>{messageTime}</time> : null}
-				{chips.map((chip, index) => (
-					<span className="turn-usage-chip" key={`${index}:${chip}`} title={chip}>
-						{chip}
-					</span>
-				))}
+				<div className="turn-usage-row turn-usage-meta">
+					{messageTime ? <time className="turn-usage-time">{messageTime}</time> : null}
+					{metaChips.map((chip, index) => (
+						<span className="turn-usage-chip" key={`${index}:${chip}`} title={chip}>
+							{chip}
+						</span>
+					))}
+				</div>
+				{usageChips.length > 0 ? (
+					<div className="turn-usage-row turn-usage-metrics">
+						{usageChips.map((chip, index) => (
+							<span className="turn-usage-chip" key={`${index}:${chip}`} title={chip}>
+								{chip}
+							</span>
+						))}
+					</div>
+				) : null}
 			</div>
 			{statsItem ? (
 				<StreamStats
@@ -1080,21 +1098,27 @@ function AssistantThinkingPart({
 	text,
 	mode,
 	streaming,
+	stateKey,
 }: {
 	text: string;
 	mode: ThinkingDisplayMode;
 	streaming: boolean;
+	stateKey: string;
 }) {
-	const [open, setOpen] = useState(mode === "detailed");
+	const [open, setOpen] = useState(() => transcriptDisclosureState.get(stateKey) ?? mode === "detailed");
 	useEffect(() => {
-		setOpen(mode === "detailed");
-	}, [mode]);
+		setOpen(transcriptDisclosureState.get(stateKey) ?? mode === "detailed");
+	}, [mode, stateKey]);
 	const preview = thinkingActivityPreview(text);
 	return (
 		<details
 			className="thinking-block assistant-thinking-part"
 			open={open}
-			onToggle={(event) => setOpen(event.currentTarget.open)}
+			onToggle={(event) => {
+				const next = event.currentTarget.open;
+				transcriptDisclosureState.set(stateKey, next);
+				setOpen(next);
+			}}
 		>
 			<summary title={preview}>
 				<PiMark className="pi-inline-mark" />
@@ -1136,6 +1160,7 @@ function AssistantParts({
 	streaming,
 	thinkingDisplayMode,
 	smoothStreaming,
+	disclosureKeyPrefix,
 	onOpenFile,
 	onResolveFile,
 }: {
@@ -1143,6 +1168,7 @@ function AssistantParts({
 	streaming: boolean;
 	thinkingDisplayMode: ThinkingDisplayMode;
 	smoothStreaming: boolean;
+	disclosureKeyPrefix: string;
 	onOpenFile?: (path: string) => void;
 	onResolveFile?: (path: string) => Promise<boolean>;
 }) {
@@ -1160,6 +1186,7 @@ function AssistantParts({
 						text={part.text}
 						mode={thinkingDisplayMode}
 						streaming={streaming}
+						stateKey={`${disclosureKeyPrefix}:thinking:${part.key}`}
 					/>
 				) : (
 					<AssistantTextPart
@@ -1176,9 +1203,20 @@ function AssistantParts({
 	);
 }
 
+async function copyImageAttachment(image: AgentImageAttachment): Promise<void> {
+	if (!navigator.clipboard.write || typeof ClipboardItem === "undefined") {
+		throw new Error("当前环境不支持复制图片");
+	}
+	const binary = atob(image.data);
+	const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+	const blob = new Blob([bytes], { type: image.mimeType || "image/png" });
+	await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+}
+
 const TranscriptMessage = memo(function TranscriptMessage({
+	sessionId,
 	item,
-	showAssistantActions,
+	showMessageActions,
 	forkEntryId,
 	forkPending,
 	onFork,
@@ -1186,11 +1224,13 @@ const TranscriptMessage = memo(function TranscriptMessage({
 	onResolveFile,
 	replayText,
 	onReplay,
+	onEditImage,
 	thinkingDisplayMode,
 	smoothStreaming,
 }: {
+	sessionId: string;
 	item: Extract<TranscriptItem, { type: "user" | "assistant" | "system" }>;
-	showAssistantActions: boolean;
+	showMessageActions: boolean;
 	forkEntryId?: string;
 	forkPending?: boolean;
 	onFork?(entryId: string): void;
@@ -1198,11 +1238,13 @@ const TranscriptMessage = memo(function TranscriptMessage({
 	onResolveFile?(path: string): Promise<boolean>;
 	replayText?: string;
 	onReplay?(text: string): void;
+	onEditImage?(image: AgentImageAttachment): void;
 	thinkingDisplayMode: ThinkingDisplayMode;
 	smoothStreaming: boolean;
 }) {
 	const [copied, setCopied] = useState(false);
 	const [imagePreviewIndex, setImagePreviewIndex] = useState<number | null>(null);
+	const [copiedImageId, setCopiedImageId] = useState<string | null>(null);
 	const systemOutputIsLong = item.type === "system" && (item.text.length > 360 || item.text.split("\n").length > 8);
 	async function copyMessage(): Promise<void> {
 		if (!item.text) return;
@@ -1210,6 +1252,13 @@ const TranscriptMessage = memo(function TranscriptMessage({
 			await navigator.clipboard.writeText(item.text);
 			setCopied(true);
 			setTimeout(() => setCopied(false), 1400);
+		} catch {}
+	}
+	async function copyImage(image: AgentImageAttachment): Promise<void> {
+		try {
+			await copyImageAttachment(image);
+			setCopiedImageId(image.id);
+			setTimeout(() => setCopiedImageId(null), 1400);
 		} catch {}
 	}
 	const messageImages = item.type === "user" ? (item.images ?? []) : [];
@@ -1224,6 +1273,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							streaming={item.status === "streaming"}
 							thinkingDisplayMode={thinkingDisplayMode}
 							smoothStreaming={smoothStreaming}
+							disclosureKeyPrefix={`${sessionId}:${item.id}`}
 							onOpenFile={onOpenFile}
 							onResolveFile={onResolveFile}
 						/>
@@ -1232,6 +1282,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							text={item.thinking}
 							mode={thinkingDisplayMode}
 							streaming={item.status === "streaming"}
+							stateKey={`${sessionId}:${item.id}:thinking-fallback`}
 						/>
 					) : null}
 					{item.type === "user" && item.images?.length ? (
@@ -1274,7 +1325,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 						</small>
 					) : null}
 				</div>
-				{showAssistantActions && (item.text || forkEntryId || replayText) ? (
+				{showMessageActions && (item.text || forkEntryId || replayText) ? (
 					<div className="message-actions">
 						{item.type === "assistant" && forkEntryId ? (
 							<button
@@ -1324,31 +1375,54 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							width="xl"
 							className="message-image-preview-modal"
 							footer={
-								messageImages.length > 1 ? (
-									<div className="message-image-preview-navigation">
+								<div className="message-image-preview-footer">
+									<button
+										type="button"
+										className="secondary-button message-image-copy-button"
+										onClick={() => void copyImage(previewImage)}
+									>
+										<AppIcon name="copy" size={14} />
+										{copiedImageId === previewImage.id ? "图片已复制" : "复制图片"}
+									</button>
+									{onEditImage ? (
 										<button
 											type="button"
-											disabled={imagePreviewIndex === 0}
-											onClick={() => setImagePreviewIndex((current) => Math.max(0, (current ?? 0) - 1))}
+											className="primary-button"
+											onClick={() => {
+												onEditImage(previewImage);
+												setImagePreviewIndex(null);
+											}}
 										>
-											上一张
+											<AppIcon name="edit" size={14} />
+											编辑并附加到输入框
 										</button>
-										<span>
-											{(imagePreviewIndex ?? 0) + 1} / {messageImages.length}
-										</span>
-										<button
-											type="button"
-											disabled={imagePreviewIndex === messageImages.length - 1}
-											onClick={() =>
-												setImagePreviewIndex((current) =>
-													Math.min(messageImages.length - 1, (current ?? 0) + 1),
-												)
-											}
-										>
-											下一张
-										</button>
-									</div>
-								) : undefined
+									) : null}
+									{messageImages.length > 1 ? (
+										<div className="message-image-preview-navigation">
+											<button
+												type="button"
+												disabled={imagePreviewIndex === 0}
+												onClick={() => setImagePreviewIndex((current) => Math.max(0, (current ?? 0) - 1))}
+											>
+												上一张
+											</button>
+											<span>
+												{(imagePreviewIndex ?? 0) + 1} / {messageImages.length}
+											</span>
+											<button
+												type="button"
+												disabled={imagePreviewIndex === messageImages.length - 1}
+												onClick={() =>
+													setImagePreviewIndex((current) =>
+														Math.min(messageImages.length - 1, (current ?? 0) + 1),
+													)
+												}
+											>
+												下一张
+											</button>
+										</div>
+									) : null}
+								</div>
 							}
 						>
 							<div className="message-image-preview">
@@ -1370,22 +1444,18 @@ const TranscriptEventRow = memo(function TranscriptEventRow({
 }: {
 	item: Extract<TranscriptItem, { type: "compaction" | "context_edit" | "model_change" | "thinking_level_change" }>;
 }) {
-	const icon =
+	const icon: AppIconName =
 		item.type === "compaction"
 			? "gauge"
 			: item.type === "context_edit"
 				? "edit"
 				: item.type === "model_change"
-					? "activity"
-					: "sparkles";
+					? "model"
+					: "thinking";
 	return (
-		<div className={`transcript-event-row transcript-event-${item.type}`}>
+		<div className={`transcript-event-row transcript-event-${item.type}`} data-event-icon={icon}>
 			<div className="transcript-event-rail" aria-hidden="true">
-				{item.type === "thinking_level_change" ? (
-					<PiMark className="pi-inline-mark" />
-				) : (
-					<AppIcon name={icon} size={13} />
-				)}
+				<AppIcon name={icon} size={13} className="transcript-event-icon" />
 			</div>
 			<div className="transcript-event-body">
 				<div className="transcript-event-title">{item.text}</div>
@@ -1473,19 +1543,25 @@ function InlineStatus({ activity }: { activity?: AgentActivity }) {
 }
 
 function InlineProcessGroup({
+	sessionId,
 	block,
 	active,
 	forceOpen,
 	activity,
 	renderEntry,
 }: {
+	sessionId: string;
 	block: TranscriptBlockProcess<TranscriptItem>;
 	active: boolean;
 	forceOpen: boolean;
 	activity?: AgentActivity;
 	renderEntry(entry: TurnEntry<TranscriptItem>): ReactNode;
 }) {
-	const [manual, setManual] = useState<boolean | undefined>(undefined);
+	const disclosureKey = `${sessionId}:process:${block.id}`;
+	const [manual, setManual] = useState<boolean | undefined>(() => transcriptDisclosureState.get(disclosureKey));
+	useEffect(() => {
+		setManual(transcriptDisclosureState.get(disclosureKey));
+	}, [disclosureKey]);
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		if (!active) return;
@@ -1515,7 +1591,11 @@ function InlineProcessGroup({
 				type="button"
 				className="tool-activity-header"
 				aria-expanded={!collapsed}
-				onClick={() => setManual(!collapsed)}
+				onClick={() => {
+					const next = !collapsed;
+					transcriptDisclosureState.set(disclosureKey, next);
+					setManual(next);
+				}}
 			>
 				<span className="tool-activity-icon" aria-hidden="true">
 					<PiMark className="pi-inline-mark" />
@@ -1564,6 +1644,7 @@ function InlineProcessGroup({
 }
 
 const TranscriptTurns = memo(function TranscriptTurns({
+	sessionId,
 	items,
 	assistantModel,
 	modelLabels,
@@ -1575,11 +1656,13 @@ const TranscriptTurns = memo(function TranscriptTurns({
 	onOpenFile,
 	onResolveFile,
 	onReplay,
+	onEditImage,
 	searchQuery,
 	activeSearchItemId,
 	thinkingDisplayMode,
 	smoothStreaming,
 }: {
+	sessionId: string;
 	items: TranscriptItem[];
 	assistantModel?: string;
 	modelLabels?: Map<string, string>;
@@ -1591,6 +1674,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 	onOpenFile?(path: string): void;
 	onResolveFile?(path: string): Promise<boolean>;
 	onReplay?(text: string): void;
+	onEditImage?(image: AgentImageAttachment): void;
 	searchQuery?: string;
 	activeSearchItemId?: string | null;
 	thinkingDisplayMode: ThinkingDisplayMode;
@@ -1602,7 +1686,9 @@ const TranscriptTurns = memo(function TranscriptTurns({
 		[finalAssistantIds, items],
 	);
 	const turnRows = useMemo(() => buildTranscriptTurnRows(items), [items]);
-	const turnByEndIndex = new Map(turnRows.map((row) => [row.endIndex, row.turn]));
+	const footerTurnByIndex = new Map(
+		turnRows.map((row) => [findTranscriptTurnFooterIndex(row.turn, finalAssistantIds), row.turn]),
+	);
 	let latestTurnStartIndex = 0;
 	for (let index = items.length - 1; index >= 0; index -= 1) {
 		if (items[index]?.type === "user") {
@@ -1666,12 +1752,14 @@ const TranscriptTurns = memo(function TranscriptTurns({
 					<TranscriptEventRow item={item} />
 				) : (
 					<TranscriptMessage
+						sessionId={sessionId}
 						item={item}
-						showAssistantActions={
-							showActions &&
-							item.type === "assistant" &&
-							item.status !== "streaming" &&
-							finalAssistantIds.has(item.id)
+						showMessageActions={
+							item.type === "user" ||
+							(showActions &&
+								item.type === "assistant" &&
+								item.status !== "streaming" &&
+								finalAssistantIds.has(item.id))
 						}
 						forkEntryId={item.type === "assistant" ? forkEntryIds.get(item.id) : undefined}
 						forkPending={forkEntryIds.get(item.id) === forkingEntryId}
@@ -1680,6 +1768,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 						onResolveFile={onResolveFile}
 						replayText={item.type === "assistant" ? replayTextByIndex.get(entry.index) : undefined}
 						onReplay={onReplay}
+						onEditImage={onEditImage}
 						thinkingDisplayMode={thinkingDisplayMode}
 						smoothStreaming={smoothStreaming}
 					/>
@@ -1703,7 +1792,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 		<>
 			{blocks.map((block) => {
 				if (block.kind === "entry") {
-					const turn = turnByEndIndex.get(block.entry.index);
+					const turn = footerTurnByIndex.get(block.entry.index);
 					const activeFinalAssistant =
 						running &&
 						block.entry.index >= latestTurnStartIndex &&
@@ -1718,7 +1807,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 					);
 				}
 				const endIndex = block.entries.at(-1)?.index ?? 0;
-				const turn = turnByEndIndex.get(endIndex);
+				const turn = footerTurnByIndex.get(endIndex);
 				const active = running && block.id === activeBlockId;
 				const forceOpen =
 					Boolean(searchQuery?.trim()) &&
@@ -1726,6 +1815,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 				return (
 					<div className="transcript-row row-process" key={block.id}>
 						<InlineProcessGroup
+							sessionId={sessionId}
 							block={block}
 							active={active}
 							forceOpen={forceOpen}
@@ -1836,31 +1926,10 @@ function ContextGauge({ snapshot, onClick }: { snapshot?: AgentSessionSnapshot; 
 	);
 }
 
-interface TranscriptMarker {
-	id: string;
-	preview: string;
-	turn: number;
-}
+const transcriptDisclosureState = new Map<string, boolean>();
 
-function compactTranscriptText(value: string, maximum: number): string {
-	const normalized = value.replace(/\s+/g, " ").trim();
-	return normalized.length > maximum ? `${normalized.slice(0, maximum)}…` : normalized;
-}
-
-/** 定位条只标记用户消息：用户要的是"我发过什么"，不是回复。 */
-function buildTranscriptMarkers(items: TranscriptItem[]): TranscriptMarker[] {
-	const markers: TranscriptMarker[] = [];
-	let turn = 0;
-	for (const item of items) {
-		if (item.type !== "user") continue;
-		turn += 1;
-		markers.push({
-			id: item.id,
-			preview: compactTranscriptText(item.text, 140) || "图片消息",
-			turn,
-		});
-	}
-	return markers;
+function transcriptScrollKey(agentId: string, sessionId: string): string {
+	return `${agentId}:${sessionId}`;
 }
 
 /** 复制整段对话时只取用户与助手正文，跳过工具 / 系统条目。 */
@@ -1906,10 +1975,16 @@ function TranscriptMinimap({
 	const frameRef = useRef(0);
 	const previousWindowIdsRef = useRef<Set<string>>(new Set());
 	const scrolledInTimerRef = useRef(0);
+	const resolveScrollElement = useCallback(
+		() =>
+			scrollRef.current ??
+			document.querySelector<HTMLDivElement>('.transcript-pane[data-visible="true"] .transcript'),
+		[scrollRef],
+	);
 
 	// 从 DOM 采样 marker 的绝对偏移；marker 锚定 user 消息节点，一定已渲染。
 	const recomputeOffsets = useCallback(() => {
-		const element = scrollRef.current;
+		const element = resolveScrollElement();
 		if (!element) {
 			cachedOffsetsRef.current = [];
 			return;
@@ -1922,11 +1997,11 @@ function TranscriptMinimap({
 			offsets.push({ id, offset: node.getBoundingClientRect().top - baseTop + element.scrollTop });
 		});
 		cachedOffsetsRef.current = offsets;
-	}, [markerIdSet, scrollRef]);
+	}, [markerIdSet, resolveScrollElement]);
 
 	// 缓存偏移 + 二分查找当前 marker，视口上方 30% 作为锚点（参考项目做法）。
 	const updateActive = useCallback(() => {
-		const element = scrollRef.current;
+		const element = resolveScrollElement();
 		if (!element) return;
 		const offsets = cachedOffsetsRef.current;
 		if (offsets.length === 0) {
@@ -1949,10 +2024,10 @@ function TranscriptMinimap({
 			activeIdRef.current = id;
 			setActiveId(id);
 		}
-	}, [scrollRef]);
+	}, [resolveScrollElement]);
 
 	const updateOverflow = useCallback(() => {
-		const element = scrollRef.current;
+		const element = resolveScrollElement();
 		if (!element) {
 			if (overflowsRef.current) {
 				overflowsRef.current = false;
@@ -1965,7 +2040,7 @@ function TranscriptMinimap({
 			overflowsRef.current = next;
 			setOverflows(next);
 		}
-	}, [scrollRef]);
+	}, [resolveScrollElement]);
 
 	useEffect(() => {
 		recomputeOffsets();
@@ -1974,11 +2049,14 @@ function TranscriptMinimap({
 	}, [recomputeOffsets, updateActive, updateOverflow]);
 
 	// 滚动、内容高度与视口变化都会移动 marker 与 active，按帧合并。
+	// Pane 换了可见性后 ref 可能晚一拍可用，因此首帧找不到时继续重试。
 	useEffect(() => {
-		const element = scrollRef.current;
-		if (!element) return;
+		let element: HTMLDivElement | null = null;
 		let scrollFrame = 0;
 		let resizeFrame = 0;
+		let attachFrame = 0;
+		let attachAttempts = 0;
+		let observer: ResizeObserver | null = null;
 		const scheduleScroll = (): void => {
 			cancelAnimationFrame(scrollFrame);
 			scrollFrame = requestAnimationFrame(() => {
@@ -1994,20 +2072,33 @@ function TranscriptMinimap({
 				updateOverflow();
 			});
 		};
-		recomputeOffsets();
-		element.addEventListener("scroll", scheduleScroll, { passive: true });
-		const content = element.firstElementChild;
-		const observer = content && typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleResize) : null;
-		if (observer && content) observer.observe(content);
+		const attach = (): void => {
+			element = resolveScrollElement();
+			if (!element && attachAttempts < 60) {
+				attachAttempts += 1;
+				attachFrame = requestAnimationFrame(attach);
+				return;
+			}
+			if (!element) return;
+			recomputeOffsets();
+			updateActive();
+			updateOverflow();
+			element.addEventListener("scroll", scheduleScroll, { passive: true });
+			const content = element.firstElementChild;
+			observer = content && typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleResize) : null;
+			if (observer && content) observer.observe(content);
+		};
+		attach();
 		window.addEventListener("resize", scheduleResize);
 		return () => {
-			element.removeEventListener("scroll", scheduleScroll);
+			element?.removeEventListener("scroll", scheduleScroll);
 			observer?.disconnect();
+			cancelAnimationFrame(attachFrame);
 			cancelAnimationFrame(scrollFrame);
 			cancelAnimationFrame(resizeFrame);
 			window.removeEventListener("resize", scheduleResize);
 		};
-	}, [recomputeOffsets, scrollRef, updateActive, updateOverflow]);
+	}, [recomputeOffsets, resolveScrollElement, updateActive, updateOverflow]);
 
 	// active 跑出窗口时把窗口移到它附近，保证高亮始终可见。
 	useEffect(() => {
@@ -2380,6 +2471,7 @@ const TranscriptPane = memo(function TranscriptPane({
 	onOpenFile,
 	onResolveFile,
 	onReplay,
+	onEditImage,
 	initialOffset,
 	onScrollPosition,
 	onElement,
@@ -2407,6 +2499,7 @@ const TranscriptPane = memo(function TranscriptPane({
 	onOpenFile?(path: string): void;
 	onResolveFile?(path: string): Promise<boolean>;
 	onReplay?(text: string): void;
+	onEditImage?(image: AgentImageAttachment): void;
 	initialOffset: number | null;
 	onScrollPosition(offset: number): void;
 	onElement(agentId: string, element: HTMLDivElement | null): void;
@@ -2556,6 +2649,7 @@ const TranscriptPane = memo(function TranscriptPane({
 						<div className="transcript-placeholder compact" aria-hidden="true" />
 					) : (
 						<TranscriptTurns
+							sessionId={resetKey}
 							items={items}
 							assistantModel={assistantModel}
 							modelLabels={modelLabels}
@@ -2567,6 +2661,7 @@ const TranscriptPane = memo(function TranscriptPane({
 							onOpenFile={onOpenFile}
 							onResolveFile={onResolveFile}
 							onReplay={onReplay}
+							onEditImage={onEditImage}
 							searchQuery={searchQuery}
 							activeSearchItemId={activeSearchItemId}
 							thinkingDisplayMode={thinkingDisplayMode}
@@ -2607,6 +2702,7 @@ export function App() {
 	const [piSessionDeleteTarget, setPiSessionDeleteTarget] = useState<PiSessionActionTarget | null>(null);
 	const [piSessionBusy, setPiSessionBusy] = useState(false);
 	const [piSessionSwitchingId, setPiSessionSwitchingId] = useState<string | null>(null);
+	const piSessionSwitchLockRef = useRef<string | null>(null);
 	const [selection, setSelection] = useState<Selection>(demoMode ? { type: "project" } : { type: "welcome" });
 	const [expanded, setExpanded] = useState<Set<string>>(
 		new Set(demoMode ? ["project:demo-project", "lane:requirements", "work-item:pi-session"] : []),
@@ -2793,10 +2889,10 @@ export function App() {
 								{
 									type: "text",
 									key: "text-1",
-									text: "工作区面板已补齐文件、更改和运行视图。\n\n### 关键修改\n\n- 文件视图：目录树 + 全宽预览\n- 更改视图：按文件分组的 diff\n\n| 视图 | 状态 |\n| --- | --- |\n| 文件 | 完成 |\n| 更改 | 完成 |\n\n```ts\nconst entries = toolItems.map(projectToolToPanel).filter(Boolean);\n```\n\n行内代码 `WorkPanel.tsx` 与链接 [Pi 文档](https://example.com/pi)。\n\n绝对路径 `C:\\Projects\\CodePIddy\\docs\\absolute.md` 也应先转成项目相对路径；项目外路径 `D:\\Outside\\missing.md` 只显示为路径文本。\n\n行内公式 $E = mc^2$ 也应正常渲染。\n\n另外像 `chunk-50EJBNHG.js` 这种来自其它目录的文件不在当前项目里；`小明.txt` 这种项目内唯一同名文件仍能定位。\n\n基础检查已经通过，工作区导航和 diff 展示已更新。",
+									text: "工作区面板已补齐文件、更改和运行视图。\n\n### 关键修改\n\n- 文件视图：目录树 + 全宽预览\n- 更改视图：按文件分组的 diff\n\n| 视图 | 状态 |\n| --- | --- |\n| 文件 | 完成 |\n| 更改 | 完成 |\n\n```ts\nconst entries = toolItems.map(projectToolToPanel).filter(Boolean);\n```\n\n行内代码 `WorkPanel.tsx` 与链接 [Pi 文档](https://example.com/pi)。\n\n绝对路径 `C:\\Projects\\CodePIddy\\docs\\absolute.md` 也应先转成项目相对路径；项目外路径 `D:\\Outside\\missing.md` 只显示为路径文本。\n\n行内公式 $E = mc^2$ 也应正常渲染。\n\n链接边界 https://example.com/boundary（说明）**免费素材**。\n\n另外像 `chunk-50EJBNHG.js` 这种来自其它目录的文件不在当前项目里；`小明.txt` 这种项目内唯一同名文件仍能定位。\n\n基础检查已经通过，工作区导航和 diff 展示已更新。",
 								},
 							],
-							text: "工作区面板已补齐文件、更改和运行视图。\n\n### 关键修改\n\n- 文件视图：目录树 + 全宽预览\n- 更改视图：按文件分组的 diff\n\n| 视图 | 状态 |\n| --- | --- |\n| 文件 | 完成 |\n| 更改 | 完成 |\n\n```ts\nconst entries = toolItems.map(projectToolToPanel).filter(Boolean);\n```\n\n行内代码 `WorkPanel.tsx` 与链接 [Pi 文档](https://example.com/pi)。\n\n绝对路径 `C:\\Projects\\CodePIddy\\docs\\absolute.md` 也应先转成项目相对路径；项目外路径 `D:\\Outside\\missing.md` 只显示为路径文本。\n\n行内公式 $E = mc^2$ 也应正常渲染。\n\n另外像 `chunk-50EJBNHG.js` 这种来自其它目录的文件不在当前项目里；`小明.txt` 这种项目内唯一同名文件仍能定位。\n\n基础检查已经通过，工作区导航和 diff 展示已更新。",
+							text: "工作区面板已补齐文件、更改和运行视图。\n\n### 关键修改\n\n- 文件视图：目录树 + 全宽预览\n- 更改视图：按文件分组的 diff\n\n| 视图 | 状态 |\n| --- | --- |\n| 文件 | 完成 |\n| 更改 | 完成 |\n\n```ts\nconst entries = toolItems.map(projectToolToPanel).filter(Boolean);\n```\n\n行内代码 `WorkPanel.tsx` 与链接 [Pi 文档](https://example.com/pi)。\n\n绝对路径 `C:\\Projects\\CodePIddy\\docs\\absolute.md` 也应先转成项目相对路径；项目外路径 `D:\\Outside\\missing.md` 只显示为路径文本。\n\n行内公式 $E = mc^2$ 也应正常渲染。\n\n链接边界 https://example.com/boundary（说明）**免费素材**。\n\n另外像 `chunk-50EJBNHG.js` 这种来自其它目录的文件不在当前项目里；`小明.txt` 这种项目内唯一同名文件仍能定位。\n\n基础检查已经通过，工作区导航和 diff 展示已更新。",
 							status: "complete",
 							streamStats: { tokens: 150, estimated: false, elapsedMs: 6000 },
 							usage: {
@@ -2955,6 +3051,10 @@ export function App() {
 			: {},
 	);
 	const [imageAttachments, setImageAttachments] = useState<Record<string, AgentImageAttachment[]>>({});
+	const [editingImageAttachment, setEditingImageAttachment] = useState<{
+		agentId: string;
+		image: AgentImageAttachment;
+	} | null>(null);
 	const [modelPickerAgentId, setModelPickerAgentId] = useState<string | null>(null);
 	const [modelPickerBusy, setModelPickerBusy] = useState(false);
 	const [modelSearch, setModelSearch] = useState("");
@@ -3146,8 +3246,8 @@ export function App() {
 		activeTranscriptRef.current = paneElementsRef.current.get(activeAgentId) ?? null;
 	}, [activeAgentId]);
 
-	const rememberScrollPosition = useCallback((agentId: string, offset: number): void => {
-		scrollPositions.current[agentId] = offset;
+	const rememberScrollPosition = useCallback((key: string, offset: number): void => {
+		scrollPositions.current[key] = offset;
 	}, []);
 	const handlePaneElement = useCallback((agentId: string, element: HTMLDivElement | null): void => {
 		if (element) paneElementsRef.current.set(agentId, element);
@@ -4363,11 +4463,16 @@ export function App() {
 					window.codepiddy.getAgentSessionSnapshot(locator),
 				]);
 				if (cancelled) return;
-				if (modelResult.status === "fulfilled") {
+				const snapshotSessionId =
+					snapshotResult.status === "fulfilled" ? snapshotResult.value.sessionId || null : null;
+				const canApplyRuntimeState =
+					snapshotResult.status !== "fulfilled" ||
+					shouldApplySessionSnapshot(selectedPiSessionIdRef.current, snapshotSessionId);
+				if (modelResult.status === "fulfilled" && canApplyRuntimeState) {
 					setModelSelections((current) => ({ ...current, [slot.currentInstanceId!]: modelResult.value }));
 				}
-				if (snapshotResult.status === "fulfilled") {
-					setSelectedPiSessionId(snapshotResult.value.sessionId || null);
+				if (snapshotResult.status === "fulfilled" && canApplyRuntimeState) {
+					setSelectedPiSessionId(snapshotSessionId);
 					setAgentSessionSnapshots((current) => ({
 						...current,
 						[slot.currentInstanceId!]: snapshotResult.value,
@@ -4493,10 +4598,12 @@ export function App() {
 		return off;
 	}, [authDialogMode, authRequestId, refreshAfterAuthChange]);
 
-	// 按条目 id 跳转：定位条 marker 锚定的是 user 消息节点，节点一定已渲染。
+	// 按条目 id 跳转：优先使用 pane ref，布局尚未回填时直接找当前可见转录视口。
 	function jumpToTranscriptMarker(entryId: string): void {
 		const agentId = activeAgentId;
-		const element = activeTranscriptRef.current;
+		const element =
+			activeTranscriptRef.current ??
+			document.querySelector<HTMLDivElement>('.transcript-pane[data-visible="true"] .transcript');
 		if (!agentId || !element) return;
 		const scrollToTarget = (): void => {
 			const entry = element.querySelector<HTMLElement>(`[data-minimap-id="${CSS.escape(entryId)}"]`);
@@ -4740,6 +4847,31 @@ export function App() {
 			...current,
 			[agentId]: (current[agentId] ?? []).filter((image) => image.id !== attachmentId),
 		}));
+	}
+
+	function replaceImageAttachment(agentId: string, image: AgentImageAttachment): void {
+		setImageAttachments((current) => {
+			const attachments = current[agentId] ?? [];
+			const index = attachments.findIndex((candidate) => candidate.id === image.id);
+			return {
+				...current,
+				[agentId]:
+					index >= 0
+						? attachments.map((candidate, candidateIndex) => (candidateIndex === index ? image : candidate))
+						: [...attachments, image].slice(0, MAX_PROMPT_IMAGES),
+			};
+		});
+	}
+
+	function openImageInComposer(agentId: string, image: AgentImageAttachment): void {
+		if ((imageAttachments[agentId]?.length ?? 0) >= MAX_PROMPT_IMAGES) {
+			setError(`每条消息最多附加 ${MAX_PROMPT_IMAGES} 张图片`);
+			return;
+		}
+		setEditingImageAttachment({
+			agentId,
+			image: { ...image, id: crypto.randomUUID() },
+		});
 	}
 
 	async function sendPrompt(slot: AgentSlotSummary, explicitMessage?: string): Promise<void> {
@@ -5091,10 +5223,11 @@ export function App() {
 	}
 
 	async function selectPiSession(row: PiSessionRow): Promise<void> {
-		if (!project || piSessionSwitchingId) return;
+		if (!project || piSessionSwitchLockRef.current) return;
 		if (selectedPiSessionId === row.sessionId && selection.type === "agent") return;
 		const previousSessionId = selectedPiSessionId;
 		const switchStartedAt = performance.now();
+		piSessionSwitchLockRef.current = row.sessionId;
 		setPiSessionSwitchingId(row.sessionId);
 		try {
 			const locator = activeAgentLocator ?? (await ensureAgentSelection());
@@ -5117,6 +5250,8 @@ export function App() {
 			setSelectedPiSessionId(previousSessionId);
 			setPiSessionSwitchingId(null);
 			showSettingsToast(caught instanceof Error ? caught.message : "切换 Pi Session 失败", "error");
+		} finally {
+			piSessionSwitchLockRef.current = null;
 		}
 	}
 
@@ -5151,11 +5286,16 @@ export function App() {
 				window.codepiddy.getPendingExtensionUiRequest(locator).catch(() => null),
 			]);
 			const [modelResult, snapshotResult] = settledSelections;
-			if (modelResult.status === "fulfilled") {
+			const snapshotSessionId =
+				snapshotResult.status === "fulfilled" ? snapshotResult.value.sessionId || row.sessionId : row.sessionId;
+			const ownsSwitchTarget = piSessionSwitchTargets.current.get(locator.agentInstanceId) === targetSessionPath;
+			const canApplyRuntimeState =
+				ownsSwitchTarget && (snapshotResult.status !== "fulfilled" || snapshotSessionId === row.sessionId);
+			if (modelResult.status === "fulfilled" && canApplyRuntimeState) {
 				setModelSelections((current) => ({ ...current, [locator.agentInstanceId]: modelResult.value }));
 			}
-			if (snapshotResult.status === "fulfilled") {
-				setSelectedPiSessionId(snapshotResult.value.sessionId || row.sessionId);
+			if (snapshotResult.status === "fulfilled" && canApplyRuntimeState) {
+				setSelectedPiSessionId(snapshotSessionId);
 				setAgentSessionSnapshots((current) => ({
 					...current,
 					[locator.agentInstanceId]: snapshotResult.value,
@@ -6408,7 +6548,7 @@ export function App() {
 			const slot = selectedWorkItem.agentSlots.find((candidate) => candidate.role === selection.role);
 			if (!slot) return null;
 			const agentId = slot.currentInstanceId;
-			const items = agentId ? (transcripts[agentId] ?? []) : [];
+			const items = agentId ? hideLeadingSessionConfigurationEvents(transcripts[agentId] ?? []) : [];
 			const draft = agentId ? (drafts[agentId] ?? "") : "";
 			const attachments = agentId ? (imageAttachments[agentId] ?? []) : [];
 			const activity = agentId ? agentActivities[agentId] : undefined;
@@ -6560,7 +6700,7 @@ export function App() {
 											<TranscriptPane
 												key={paneAgentId}
 												agentId={paneAgentId}
-												items={transcripts[paneAgentId] ?? []}
+												items={hideLeadingSessionConfigurationEvents(transcripts[paneAgentId] ?? [])}
 												activity={paneActivity}
 												assistantModel={modelSelections[paneAgentId]?.model.name}
 												modelLabels={buildModelLabels(modelSelections[paneAgentId]?.availableModels)}
@@ -6584,8 +6724,18 @@ export function App() {
 													setDrafts((current) => ({ ...current, [paneAgentId]: text }));
 													window.requestAnimationFrame(() => composerInputRef.current?.focus());
 												}}
-												initialOffset={scrollPositions.current[paneAgentId] ?? null}
-												onScrollPosition={(offset) => rememberScrollPosition(paneAgentId, offset)}
+												onEditImage={(image) => openImageInComposer(paneAgentId, image)}
+												initialOffset={
+													scrollPositions.current[
+														transcriptScrollKey(paneAgentId, paneSnapshot?.sessionId ?? "pending")
+													] ?? null
+												}
+												onScrollPosition={(offset) =>
+													rememberScrollPosition(
+														transcriptScrollKey(paneAgentId, paneSnapshot?.sessionId ?? "pending"),
+														offset,
+													)
+												}
 												onElement={handlePaneElement}
 												onShowJumpChange={(show) => handleShowJumpChange(paneAgentId, show)}
 												onController={(controller) => handlePaneController(paneAgentId, controller)}
@@ -6700,10 +6850,26 @@ export function App() {
 											<div className="composer-image-strip">
 												{attachments.map((image) => (
 													<figure key={image.id}>
-														<img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name} />
+														<button
+															type="button"
+															className="composer-image-open"
+															aria-label={`编辑图片 ${image.name}`}
+															title="打开图片编辑器"
+															onClick={() => setEditingImageAttachment({ agentId, image })}
+														>
+															<img
+																src={`data:${image.mimeType};base64,${image.data}`}
+																alt={image.name}
+															/>
+															<span className="composer-image-edit-overlay">
+																<AppIcon name="edit" size={13} />
+																编辑
+															</span>
+														</button>
 														<figcaption title={image.name}>{image.name}</figcaption>
 														<button
 															type="button"
+															className="composer-image-remove"
 															aria-label={`移除 ${image.name}`}
 															onClick={() => removeImageAttachment(agentId, image.id)}
 														>
@@ -7019,6 +7185,30 @@ export function App() {
 		});
 		if (opening && !group.current && group.available) void loadProjectPiSessions(group.rootPath);
 	};
+	async function moveRecentProject(fromRoot: string, toRoot: string): Promise<void> {
+		const fromKey = sessionPathKey(fromRoot);
+		const toKey = sessionPathKey(toRoot);
+		if (fromKey === toKey) return;
+		const previous = recentProjects;
+		const fromIndex = previous.findIndex((recent) => sessionPathKey(recent.rootPath) === fromKey);
+		const toIndex = previous.findIndex((recent) => sessionPathKey(recent.rootPath) === toKey);
+		if (fromIndex < 0 || toIndex < 0) return;
+		const next = [...previous];
+		const [moved] = next.splice(fromIndex, 1);
+		if (!moved) return;
+		const targetAfterRemoval = next.findIndex((recent) => sessionPathKey(recent.rootPath) === toKey);
+		if (targetAfterRemoval < 0) return;
+		next.splice(fromIndex < toIndex ? targetAfterRemoval + 1 : targetAfterRemoval, 0, moved);
+		setRecentProjects(next);
+		if (demoMode || !("codepiddy" in window)) return;
+		try {
+			setRecentProjects(await window.codepiddy.reorderRecentProjects(next.map((recent) => recent.rootPath)));
+		} catch (caught) {
+			setRecentProjects(previous);
+			showSettingsToast(caught instanceof Error ? caught.message : "保存项目顺序失败", "error");
+		}
+	}
+
 	const selectSidebarSession = (projectRoot: string, row: PiSessionRow): void => {
 		const currentKey = sessionPathKey(project?.rootPath ?? "");
 		if (sessionPathKey(projectRoot) === currentKey) {
@@ -7099,7 +7289,7 @@ export function App() {
 					recentSessions={sidebarCatalog.recentSessions}
 					projectGroups={sidebarCatalog.projectGroups}
 					expandedProjectKeys={expandedSidebarProjectKeys}
-					busy={busy || piSessionBusy}
+					busy={busy || piSessionBusy || Boolean(piSessionSwitchingId)}
 					onToggleProject={toggleSidebarProject}
 					onSelectSession={selectSidebarSession}
 					onNewSession={() => void createPiSession()}
@@ -7110,6 +7300,7 @@ export function App() {
 						if (recent) void forgetRecentProject(recent);
 					}}
 					onCloseProject={() => void closeCurrentProject()}
+					onMoveProject={(fromRoot, toRoot) => void moveRecentProject(fromRoot, toRoot)}
 				/>
 				<div className="sidebar-footer">
 					<button type="button" onClick={() => void openSettings()}>
@@ -7156,6 +7347,16 @@ export function App() {
 				</PageFade>
 			</main>
 			<SettingsToastHost />
+			{editingImageAttachment ? (
+				<ImageAttachmentEditor
+					image={editingImageAttachment.image}
+					onClose={() => setEditingImageAttachment(null)}
+					onSave={(image) => {
+						replaceImageAttachment(editingImageAttachment.agentId, image);
+						setEditingImageAttachment(null);
+					}}
+				/>
+			) : null}
 			{piSessionDeleteTarget ? (
 				<ModalShell
 					title="删除这个 Session？"

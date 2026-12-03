@@ -126,6 +126,7 @@ const channels = {
 	getProjectTrustStatus: "codepiddy:project:trust:get",
 	setProjectTrust: "codepiddy:project:trust:set",
 	listRecentProjects: "codepiddy:project:recent:list",
+	reorderRecentProjects: "codepiddy:project:recent:reorder",
 	getStartupProject: "codepiddy:project:startup",
 	closeProject: "codepiddy:project:close",
 	openProject: "codepiddy:project:open",
@@ -212,6 +213,7 @@ const channels = {
 const api: CodePIddyClientApi = {
 	platform: process.platform,
 	listRecentProjects: () => ipcRenderer.invoke(channels.listRecentProjects),
+	reorderRecentProjects: (projectRoots: string[]) => ipcRenderer.invoke(channels.reorderRecentProjects, projectRoots),
 	getStartupProject: () => ipcRenderer.invoke(channels.getStartupProject),
 	closeProject: (projectRoot: string) => ipcRenderer.invoke(channels.closeProject, projectRoot),
 	openRecentProject: (projectRoot: string) => ipcRenderer.invoke(channels.openRecentProject, projectRoot),

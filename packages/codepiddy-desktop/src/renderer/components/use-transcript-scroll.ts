@@ -334,6 +334,15 @@ export function useTranscriptScroll({
 		report(element.scrollTop);
 	}, [cancelFollowScroll, pinToBottom, report]);
 
+	// Pane 在 Session 切换时会被卸载；卸载前记下最终位置，至少保证同一进程内切回可恢复。
+	useEffect(
+		() => () => {
+			const element = nodeRef.current;
+			if (element) report(element.scrollTop);
+		},
+		[report],
+	);
+
 	const runJump = useCallback(
 		(position: () => void) => {
 			cancelFollowScroll();

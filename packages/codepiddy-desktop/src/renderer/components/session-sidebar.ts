@@ -37,6 +37,7 @@ export function buildPiSessionRows(
 	sessions: PiSessionSummary[],
 	selectedSessionId: string | null,
 	query = "",
+	options: { stableOrder?: boolean } = {},
 ): PiSessionRow[] {
 	const normalizedQuery = query.trim().toLowerCase();
 	return sessions
@@ -56,13 +57,21 @@ export function buildPiSessionRows(
 				row.sessionId.toLowerCase().includes(normalizedQuery) ||
 				row.preview.toLowerCase().includes(normalizedQuery),
 		)
-		.sort(
-			(left, right) =>
+		.sort((left, right) => {
+			if (options.stableOrder) {
+				return (
+					right.createdAt.localeCompare(left.createdAt) ||
+					left.name.localeCompare(right.name) ||
+					left.sessionId.localeCompare(right.sessionId)
+				);
+			}
+			return (
 				SESSION_ACTIVITY_ORDER[left.activity] - SESSION_ACTIVITY_ORDER[right.activity] ||
 				right.updatedAt.localeCompare(left.updatedAt) ||
 				left.name.localeCompare(right.name) ||
-				left.sessionId.localeCompare(right.sessionId),
-		);
+				left.sessionId.localeCompare(right.sessionId)
+			);
+		});
 }
 
 export function demoPiSessions(): PiSessionSummary[] {

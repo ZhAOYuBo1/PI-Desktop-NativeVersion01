@@ -46,21 +46,33 @@ describe("native Pi session sidebar", () => {
 
 	it("surfaces runtime activity and keeps running sessions first", () => {
 		const sessions = [
-			session({ sessionId: "idle", name: "空闲", updatedAt: "2026-12-01T12:00:00.000Z" }),
+			session({
+				sessionId: "idle",
+				name: "空闲",
+				createdAt: "2026-12-01T12:00:00.000Z",
+				updatedAt: "2026-12-01T12:00:00.000Z",
+			}),
 			session({
 				sessionId: "running",
 				name: "回复中",
 				activity: "running",
+				createdAt: "2026-11-30T12:00:00.000Z",
 				updatedAt: "2026-11-30T12:00:00.000Z",
 			}),
 			session({
 				sessionId: "waiting",
 				name: "等待",
 				activity: "waiting",
+				createdAt: "2026-11-29T12:00:00.000Z",
 				updatedAt: "2026-11-29T12:00:00.000Z",
 			}),
 		];
 		expect(buildPiSessionRows(sessions, "idle").map((row) => row.sessionId)).toEqual(["running", "waiting", "idle"]);
+		expect(buildPiSessionRows(sessions, "idle", "", { stableOrder: true }).map((row) => row.sessionId)).toEqual([
+			"idle",
+			"running",
+			"waiting",
+		]);
 		expect(sessionActivityLabel("running", true)).toBe("回复中");
 		expect(sessionActivityLabel("idle", true)).toBe("当前 · 空闲");
 		expect(sessionActivityLabel("waiting", false)).toBe("等待确认");

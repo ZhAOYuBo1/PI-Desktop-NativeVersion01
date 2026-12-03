@@ -4,6 +4,7 @@ import {
 	buildTranscriptTurnRows,
 	findActiveTranscriptProcessBlockId,
 	findFinalAssistantIds,
+	findTranscriptTurnFooterIndex,
 	groupTranscriptIntoTurns,
 	hideLeadingSessionConfigurationEvents,
 	processGroupElapsedMs,
@@ -34,7 +35,7 @@ describe("in-place transcript blocks", () => {
 		expect(items).toEqual([]);
 	});
 
-	it("keeps model changes after the conversation has started", () => {
+	it("keeps model and thinking changes after the conversation starts", () => {
 		const items = hideLeadingSessionConfigurationEvents([
 			{ id: "model", type: "model_change" },
 			{ id: "user", type: "user" },
@@ -168,5 +169,17 @@ describe("in-place transcript blocks", () => {
 		expect(shouldShowTurnUsageFooter(true, true)).toBe(false);
 		expect(shouldShowTurnUsageFooter(false, true)).toBe(true);
 		expect(shouldShowTurnUsageFooter(true, false)).toBe(true);
+	});
+
+	it("anchors usage to the final answer before later session events", () => {
+		const items = [
+			{ id: "user", type: "user" },
+			{ id: "answer", type: "assistant" },
+			{ id: "context", type: "context_edit" },
+		];
+		const turn = groupTranscriptIntoTurns(items)[0];
+		expect(turn).toBeDefined();
+		if (!turn) return;
+		expect(findTranscriptTurnFooterIndex(turn, new Set(["answer"]))).toBe(1);
 	});
 });

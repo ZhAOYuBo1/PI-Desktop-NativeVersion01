@@ -17,6 +17,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
 import { highlightCode } from "../file-syntax.ts";
+import { normalizeBareLinksForMarkdown } from "./composer-link-tokens.ts";
 import { looksLikeFilePath } from "./file-path.ts";
 import { normalizeMessageLatex } from "./latex-normalization.ts";
 import { MermaidBlock } from "./mermaid-block.tsx";
@@ -239,7 +240,7 @@ export const MessageContent = memo(function MessageContent({
 	onOpenFile?: (path: string) => void;
 	onResolveFile?: (path: string) => Promise<boolean>;
 }) {
-	const normalizedText = useMemo(() => normalizeMessageLatex(text), [text]);
+	const normalizedText = useMemo(() => normalizeBareLinksForMarkdown(normalizeMessageLatex(text)), [text]);
 	const fileActions = useMemo(
 		() => (onOpenFile ? { onOpenFile, ...(onResolveFile ? { onResolveFile } : {}) } : null),
 		[onOpenFile, onResolveFile],

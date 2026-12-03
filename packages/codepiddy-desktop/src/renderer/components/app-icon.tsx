@@ -4,6 +4,7 @@ import {
 	ArchiveRestore,
 	ArrowUp,
 	Braces,
+	Brain,
 	Bug,
 	ChevronRight,
 	CircleCheck,
@@ -11,6 +12,7 @@ import {
 	Clock,
 	Cloud,
 	Copy,
+	Cpu,
 	Ellipsis,
 	Eye,
 	FilePlus,
@@ -92,7 +94,9 @@ export type AppIconName =
 	| "cloud"
 	| "gauge"
 	| "wrench"
-	| "activity";
+	| "activity"
+	| "model"
+	| "thinking";
 
 const APP_ICONS: Record<AppIconName, LucideIcon> = {
 	archive: Archive,
@@ -138,6 +142,8 @@ const APP_ICONS: Record<AppIconName, LucideIcon> = {
 	gauge: Gauge,
 	wrench: Wrench,
 	activity: Activity,
+	model: Cpu,
+	thinking: Brain,
 };
 
 export function AppIcon({ name, size = 16, className = "" }: { name: AppIconName; size?: number; className?: string }) {

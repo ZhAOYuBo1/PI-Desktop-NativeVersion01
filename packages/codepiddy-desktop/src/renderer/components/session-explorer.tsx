@@ -1,5 +1,5 @@
 import { Pencil, Plus, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppIcon } from "./app-icon.tsx";
 import { PanelIconButton } from "./panel-icon-button.tsx";
 import type { PiSessionRow } from "./session-sidebar.ts";
@@ -25,6 +25,7 @@ function SessionRow({
 	row,
 	projectName,
 	showProject,
+	busy,
 	onSelect,
 	onRename,
 	onDelete,
@@ -32,6 +33,7 @@ function SessionRow({
 	row: PiSessionRow;
 	projectName?: string;
 	showProject: boolean;
+	busy: boolean;
 	onSelect(): void;
 	onRename(): void;
 	onDelete(): void;
@@ -41,6 +43,7 @@ function SessionRow({
 			<button
 				type="button"
 				className="session-explorer-row-main"
+				disabled={busy}
 				onClick={onSelect}
 				title={showProject && projectName ? `${row.name} · ${projectName}` : row.name}
 				aria-current={row.selected ? "page" : undefined}
@@ -74,6 +77,7 @@ export function SessionExplorer({
 	onDeleteSession,
 	onForgetProject,
 	onCloseProject,
+	onMoveProject,
 }: {
 	recentSessions: SidebarRecentSession[];
 	projectGroups: SidebarProjectGroup[];
@@ -86,9 +90,67 @@ export function SessionExplorer({
 	onDeleteSession(projectRoot: string, row: PiSessionRow): void;
 	onForgetProject(group: SidebarProjectGroup): void;
 	onCloseProject(group: SidebarProjectGroup): void;
+	onMoveProject(fromRoot: string, toRoot: string): void;
 }) {
 	const [recentLimit, setRecentLimit] = useState(RECENT_SESSIONS_PAGE_SIZE);
+	const [draggingProjectRoot, setDraggingProjectRoot] = useState<string | null>(null);
+	const [dragOverProjectRoot, setDragOverProjectRoot] = useState<string | null>(null);
+	const suppressProjectClickRef = useRef<string | null>(null);
+	const projectDragCleanupRef = useRef<(() => void) | null>(null);
 	const visibleRecentSessions = recentSessions.slice(0, recentLimit);
+
+	useEffect(() => () => projectDragCleanupRef.current?.(), []);
+
+	function beginProjectDrag(event: React.PointerEvent<HTMLButtonElement>, group: SidebarProjectGroup): void {
+		if (event.button !== 0) return;
+		projectDragCleanupRef.current?.();
+		const startX = event.clientX;
+		const startY = event.clientY;
+		let active = false;
+		let overRoot: string | null = null;
+		let timer = 0;
+		const removeListeners = (): void => {
+			window.removeEventListener("pointermove", move);
+			window.removeEventListener("pointerup", finish);
+			window.removeEventListener("pointercancel", finish);
+			window.clearTimeout(timer);
+		};
+		const finish = (): void => {
+			removeListeners();
+			projectDragCleanupRef.current = null;
+			setDraggingProjectRoot(null);
+			setDragOverProjectRoot(null);
+			if (!active) return;
+			suppressProjectClickRef.current = group.rootPath;
+			window.setTimeout(() => {
+				if (suppressProjectClickRef.current === group.rootPath) suppressProjectClickRef.current = null;
+			}, 0);
+			if (overRoot && overRoot !== group.rootPath) onMoveProject(group.rootPath, overRoot);
+		};
+		const move = (moveEvent: PointerEvent): void => {
+			const distance = Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY);
+			if (!active) {
+				if (distance > 6) finish();
+				return;
+			}
+			moveEvent.preventDefault();
+			const target = document
+				.elementFromPoint(moveEvent.clientX, moveEvent.clientY)
+				?.closest<HTMLElement>("[data-project-root]");
+			overRoot = target?.dataset.projectRoot ?? null;
+			setDragOverProjectRoot(overRoot);
+		};
+		projectDragCleanupRef.current = removeListeners;
+		timer = window.setTimeout(() => {
+			active = true;
+			overRoot = group.rootPath;
+			setDraggingProjectRoot(group.rootPath);
+			setDragOverProjectRoot(group.rootPath);
+		}, 280);
+		window.addEventListener("pointermove", move, { passive: false });
+		window.addEventListener("pointerup", finish);
+		window.addEventListener("pointercancel", finish);
+	}
 	const hiddenRecentCount = Math.max(0, recentSessions.length - visibleRecentSessions.length);
 	return (
 		<div className="session-explorer">
@@ -101,7 +163,11 @@ export function SessionExplorer({
 					{projectGroups.map((group) => {
 						const expanded = expandedProjectKeys.has(sidebarProjectKey(group.rootPath));
 						return (
-							<div className={`session-explorer-project${group.current ? " current" : ""}`} key={group.rootPath}>
+							<div
+								className={`session-explorer-project${group.current ? " current" : ""}${draggingProjectRoot === group.rootPath ? " is-dragging" : ""}${dragOverProjectRoot === group.rootPath && draggingProjectRoot !== group.rootPath ? " is-drag-over" : ""}`}
+								data-project-root={group.rootPath}
+								key={group.rootPath}
+							>
 								<div className="session-explorer-project-head">
 									<button
 										type="button"
@@ -116,8 +182,15 @@ export function SessionExplorer({
 										type="button"
 										className="session-explorer-project-main"
 										disabled={!group.available}
-										onClick={() => onToggleProject(group)}
-										title={group.rootPath}
+										onPointerDown={(event) => beginProjectDrag(event, group)}
+										onClick={() => {
+											if (suppressProjectClickRef.current === group.rootPath) {
+												suppressProjectClickRef.current = null;
+												return;
+											}
+											onToggleProject(group);
+										}}
+										title={`${group.rootPath} · 长按拖动排序`}
 									>
 										<AppIcon name={group.available ? "folder" : "warning"} size={14} />
 										<span>{group.name}</span>
@@ -148,6 +221,7 @@ export function SessionExplorer({
 													key={`${group.rootPath}:${row.sessionId}`}
 													row={row}
 													showProject={false}
+													busy={busy}
 													onSelect={() => onSelectSession(group.rootPath, row)}
 													onRename={() => onRenameSession(group.rootPath, row)}
 													onDelete={() => onDeleteSession(group.rootPath, row)}
@@ -177,6 +251,7 @@ export function SessionExplorer({
 							row={entry.row}
 							projectName={entry.projectName}
 							showProject
+							busy={busy}
 							onSelect={() => onSelectSession(entry.projectRoot, entry.row)}
 							onRename={() => onRenameSession(entry.projectRoot, entry.row)}
 							onDelete={() => onDeleteSession(entry.projectRoot, entry.row)}

@@ -3,6 +3,7 @@ import {
 	acceptsSessionSwitchEvent,
 	remainingSessionSwitchLoadingMs,
 	resolveSessionSwitchActivityState,
+	shouldApplySessionSnapshot,
 	shouldClearAgentActivityForSessionStatus,
 } from "../src/renderer/components/session-switch-events.ts";
 
@@ -48,6 +49,12 @@ describe("session switch event routing", () => {
 		expect(resolveSessionSwitchActivityState("running", null)).toBe("running");
 		expect(resolveSessionSwitchActivityState("waiting", null)).toBe("waiting");
 		expect(resolveSessionSwitchActivityState("failed", null)).toBe("idle");
+	});
+
+	it("rejects stale snapshots after a newer session selection", () => {
+		expect(shouldApplySessionSnapshot(null, "session-a")).toBe(true);
+		expect(shouldApplySessionSnapshot("session-a", "session-a")).toBe(true);
+		expect(shouldApplySessionSnapshot("session-b", "session-a")).toBe(false);
 	});
 
 	it("clears only the selected session when its background run becomes idle", () => {

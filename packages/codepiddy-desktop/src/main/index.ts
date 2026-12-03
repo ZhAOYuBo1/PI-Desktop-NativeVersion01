@@ -217,6 +217,7 @@ const channels = {
 	getProjectTrustStatus: "codepiddy:project:trust:get",
 	setProjectTrust: "codepiddy:project:trust:set",
 	listRecentProjects: "codepiddy:project:recent:list",
+	reorderRecentProjects: "codepiddy:project:recent:reorder",
 	getStartupProject: "codepiddy:project:startup",
 	closeProject: "codepiddy:project:close",
 	openProject: "codepiddy:project:open",
@@ -2654,6 +2655,13 @@ function registerIpcHandlers(
 	};
 
 	ipcMain.handle(channels.listRecentProjects, () => recentProjects.list());
+	ipcMain.handle(channels.reorderRecentProjects, (_event, rawProjectRoots: unknown) => {
+		if (!Array.isArray(rawProjectRoots)) throw new Error("项目排序无效");
+		const projectRoots = rawProjectRoots
+			.slice(0, 200)
+			.flatMap((value) => (typeof value === "string" && value.trim() ? [parseProjectRoot(value)] : []));
+		return recentProjects.reorder(projectRoots);
+	});
 	ipcMain.handle(channels.getStartupProject, async () => {
 		const projectRoot = await recentProjects.getActiveProjectRoot();
 		if (!projectRoot) return null;
