@@ -915,6 +915,15 @@ class AgentManager {
 		return `${agentId}\u0000${sessionPathKey(sessionPath)}`;
 	}
 
+	private clearSessionActivitiesForAgent(agentId: string): void {
+		const activeSessionKey = this.activeSessionPaths.get(agentId);
+		if (activeSessionKey) this.sessionActivities.delete(activeSessionKey);
+		const prefix = `${agentId}\u0000`;
+		for (const key of this.sessionProcesses.keys()) {
+			if (key.startsWith(prefix)) this.sessionActivities.delete(key.slice(prefix.length));
+		}
+	}
+
 	decorate(project: ProjectSummary): Promise<ProjectSummary> {
 		return this.registry.decorateProject(project);
 	}
@@ -1272,7 +1281,20 @@ class AgentManager {
 		}
 		const stateResponse = await process.getState();
 		const state = isRecord(stateResponse.data) ? stateResponse.data : {};
-		const status = state.isStreaming === true || state.isCompacting === true ? "running" : "idle";
+		const activity = state.isCompacting === true ? "compacting" : state.isStreaming === true ? "running" : "idle";
+		const sessionFile = typeof state.sessionFile === "string" ? state.sessionFile : "";
+		if (sessionFile) {
+			this.sessionActivities.set(sessionPathKey(sessionFile), activity);
+			this.broadcast({
+				agentInstanceId: agent.id,
+				projectId: agent.projectId,
+				workItemId: agent.workItemId,
+				role: agent.role,
+				piSessionPath: sessionFile,
+				event: { type: "pi_session_status", status: activity },
+			});
+		}
+		const status = activity === "idle" ? "idle" : "running";
 		if (agent.status !== status) await this.registry.setStatus(agent, status);
 		this.broadcast({
 			agentInstanceId: agent.id,
@@ -1452,8 +1474,19 @@ class AgentManager {
 		await this.persistCurrentSession(agent, targetProcess);
 		const targetStateResponse = await targetProcess.getState();
 		const targetState = isRecord(targetStateResponse.data) ? targetStateResponse.data : {};
-		const targetStatus = targetState.isStreaming === true || targetState.isCompacting === true ? "running" : "idle";
+		const targetActivity =
+			targetState.isCompacting === true ? "compacting" : targetState.isStreaming === true ? "running" : "idle";
+		const targetStatus = targetActivity === "idle" ? "idle" : "running";
+		this.sessionActivities.set(requestedSessionKey, targetActivity);
 		await this.registry.setStatus(agent, targetStatus);
+		this.broadcast({
+			agentInstanceId: agent.id,
+			projectId: agent.projectId,
+			workItemId: agent.workItemId,
+			role: agent.role,
+			piSessionPath: requestedSessionPath,
+			event: { type: "pi_session_status", status: targetActivity },
+		});
 		this.broadcast({
 			agentInstanceId: agent.id,
 			projectId: agent.projectId,
@@ -2294,6 +2327,10 @@ class AgentManager {
 				broadcastSessionActivity("running");
 				if (agent.role !== "requirement-analysis") void this.writeLeases.heartbeat(agent.projectId, agent.id);
 			}
+			if (event.type === "compaction_start") {
+				broadcastSessionActivity("compacting");
+				if (active) void this.registry.setStatus(agent, "running");
+			}
 			if (event.type === "agent_settled") {
 				broadcastSessionActivity("idle");
 				this.pendingSessionUiRequests.delete(rpc);
@@ -2309,6 +2346,10 @@ class AgentManager {
 			) {
 				broadcastSessionActivity("waiting");
 				if (active) void this.registry.setStatus(agent, "waiting");
+			} else if (event.type === "compaction_end") {
+				const activity = event.willRetry === true ? "running" : "idle";
+				broadcastSessionActivity(activity);
+				if (active) void this.registry.setStatus(agent, activity === "running" ? "running" : "idle");
 			} else if (event.type === "process_error" || event.type === "process_exit") {
 				this.pendingSessionUiRequests.delete(rpc);
 				if (active) this.pendingExtensionUiRequests.delete(agent.id);
@@ -2341,9 +2382,8 @@ class AgentManager {
 			if (runtimeSessionPath) {
 				this.sessionProcesses.set(this.sessionProcessKey(agent.id, runtimeSessionPath), rpc);
 				this.activeSessionPaths.set(agent.id, sessionPathKey(runtimeSessionPath));
-				this.sessionActivities.set(
-					sessionPathKey(runtimeSessionPath),
-					state.isStreaming === true || state.isCompacting === true ? "running" : "idle",
+				broadcastSessionActivity(
+					state.isCompacting === true ? "compacting" : state.isStreaming === true ? "running" : "idle",
 				);
 			}
 			this.processes.set(agent.id, rpc);
@@ -2429,6 +2469,7 @@ class AgentManager {
 		await Promise.all(
 			agents.map(async ([agentId, agent]) => {
 				const processes = this.processesForAgent(agentId);
+				this.clearSessionActivitiesForAgent(agentId);
 				this.processes.delete(agentId);
 				this.processAgents.delete(agentId);
 				this.activeSessionPaths.delete(agentId);
@@ -2455,6 +2496,7 @@ class AgentManager {
 		await Promise.all(
 			agentIds.map(async (agentId) => {
 				const processes = this.processesForAgent(agentId);
+				this.clearSessionActivitiesForAgent(agentId);
 				this.processes.delete(agentId);
 				this.processAgents.delete(agentId);
 				this.activeSessionPaths.delete(agentId);
@@ -2482,6 +2524,7 @@ class AgentManager {
 			if (agentId) processAgentIds.set(process, agentId);
 		}
 		const allProcesses = [...processAgentIds.keys()];
+		for (const agentId of new Set(processAgentIds.values())) this.clearSessionActivitiesForAgent(agentId);
 		this.processes.clear();
 		this.sessionProcesses.clear();
 		this.activeSessionPaths.clear();

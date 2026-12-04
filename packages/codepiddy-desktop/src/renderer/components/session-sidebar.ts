@@ -20,13 +20,15 @@ export interface PiSessionRow extends Omit<PiSessionSummary, "name"> {
 }
 
 const SESSION_ACTIVITY_ORDER = {
-	running: 0,
-	waiting: 1,
-	failed: 2,
-	idle: 3,
+	compacting: 0,
+	running: 1,
+	waiting: 2,
+	failed: 3,
+	idle: 4,
 } as const;
 
 export function sessionActivityLabel(activity: NonNullable<PiSessionSummary["activity"]>, selected: boolean): string {
+	if (activity === "compacting") return "压缩中";
 	if (activity === "running") return "回复中";
 	if (activity === "waiting") return "等待确认";
 	if (activity === "failed") return "运行失败";

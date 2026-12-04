@@ -3,6 +3,7 @@ import {
 	acceptsSessionSwitchEvent,
 	remainingSessionSwitchLoadingMs,
 	resolveSessionSwitchActivityState,
+	sessionExplorerInteractionBusy,
 	shouldApplySessionSnapshot,
 	shouldClearAgentActivityForSessionStatus,
 } from "../src/renderer/components/session-switch-events.ts";
@@ -10,6 +11,12 @@ import {
 const pathKey = (value: string) => value.replace(/\\/g, "/").toLowerCase();
 
 describe("session switch event routing", () => {
+	it("does not lock the session list for unrelated background work", () => {
+		expect(sessionExplorerInteractionBusy(false, null)).toBe(false);
+		expect(sessionExplorerInteractionBusy(true, null)).toBe(true);
+		expect(sessionExplorerInteractionBusy(false, "session-b")).toBe(true);
+	});
+
 	it("accepts the target session and rejects the still-running source session", () => {
 		expect(acceptsSessionSwitchEvent("c:/project/b.jsonl", "C:\\project\\B.jsonl", pathKey)).toBe(true);
 		expect(acceptsSessionSwitchEvent("c:/project/b.jsonl", "C:\\project\\a.jsonl", pathKey)).toBe(false);
@@ -49,6 +56,19 @@ describe("session switch event routing", () => {
 		expect(resolveSessionSwitchActivityState("running", null)).toBe("running");
 		expect(resolveSessionSwitchActivityState("waiting", null)).toBe("waiting");
 		expect(resolveSessionSwitchActivityState("failed", null)).toBe("idle");
+		expect(resolveSessionSwitchActivityState("compacting", null)).toBe("compacting");
+		expect(
+			resolveSessionSwitchActivityState(undefined, {
+				isStreaming: false,
+				isCompacting: true,
+			}),
+		).toBe("compacting");
+		expect(
+			resolveSessionSwitchActivityState("running", {
+				isStreaming: false,
+				isCompacting: true,
+			}),
+		).toBe("compacting");
 	});
 
 	it("rejects stale snapshots after a newer session selection", () => {
@@ -61,6 +81,9 @@ describe("session switch event routing", () => {
 		expect(
 			shouldClearAgentActivityForSessionStatus("C:\\project\\a.jsonl", "c:/project/A.jsonl", "idle", pathKey),
 		).toBe(true);
+		expect(
+			shouldClearAgentActivityForSessionStatus("C:\\project\\a.jsonl", "c:/project/A.jsonl", "compacting", pathKey),
+		).toBe(false);
 		expect(
 			shouldClearAgentActivityForSessionStatus("C:\\project\\a.jsonl", "C:\\project\\b.jsonl", "idle", pathKey),
 		).toBe(false);

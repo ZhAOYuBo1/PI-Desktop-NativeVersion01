@@ -60,6 +60,13 @@ describe("native Pi session sidebar", () => {
 				updatedAt: "2026-11-30T12:00:00.000Z",
 			}),
 			session({
+				sessionId: "compacting",
+				name: "压缩",
+				activity: "compacting",
+				createdAt: "2026-11-29T13:00:00.000Z",
+				updatedAt: "2026-11-29T13:00:00.000Z",
+			}),
+			session({
 				sessionId: "waiting",
 				name: "等待",
 				activity: "waiting",
@@ -67,13 +74,20 @@ describe("native Pi session sidebar", () => {
 				updatedAt: "2026-11-29T12:00:00.000Z",
 			}),
 		];
-		expect(buildPiSessionRows(sessions, "idle").map((row) => row.sessionId)).toEqual(["running", "waiting", "idle"]);
+		expect(buildPiSessionRows(sessions, "idle").map((row) => row.sessionId)).toEqual([
+			"compacting",
+			"running",
+			"waiting",
+			"idle",
+		]);
 		expect(buildPiSessionRows(sessions, "idle", "", { stableOrder: true }).map((row) => row.sessionId)).toEqual([
 			"idle",
 			"running",
+			"compacting",
 			"waiting",
 		]);
 		expect(sessionActivityLabel("running", true)).toBe("回复中");
+		expect(sessionActivityLabel("compacting", true)).toBe("压缩中");
 		expect(sessionActivityLabel("idle", true)).toBe("当前 · 空闲");
 		expect(sessionActivityLabel("waiting", false)).toBe("等待确认");
 	});

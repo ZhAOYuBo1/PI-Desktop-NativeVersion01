@@ -73,6 +73,7 @@ import { CodemodeSettingsPanel } from "./components/CodemodeSettingsPanel.tsx";
 import { CompactionSettingsPanel } from "./components/CompactionSettingsPanel.tsx";
 import { ComposerTextarea } from "./components/composer-textarea.tsx";
 import { DiagnosticsSettings } from "./components/DiagnosticsSettings.tsx";
+import { resolveDesktopSettingsCommand } from "./components/desktop-settings-commands.ts";
 import { FileMentionMenu } from "./components/FileMentionMenu.tsx";
 import { isAbsoluteFilePath } from "./components/file-path.ts";
 import { ImageAttachmentEditor } from "./components/ImageAttachmentEditor.tsx";
@@ -105,8 +106,8 @@ import {
 	acceptsSessionSwitchEvent,
 	remainingSessionSwitchLoadingMs,
 	resolveSessionSwitchActivityState,
+	sessionExplorerInteractionBusy,
 	shouldApplySessionSnapshot,
-	shouldClearAgentActivityForSessionStatus,
 } from "./components/session-switch-events.ts";
 import { SettingsCheckbox } from "./components/settings-checkbox.tsx";
 import { SettingsToastHost } from "./components/settings-toast-host.tsx";
@@ -318,6 +319,7 @@ type TranscriptItem =
 			entryId?: string;
 			parentId?: string | null;
 			text: string;
+			tone?: "info" | "warning" | "error";
 			createdAt?: string;
 	  }
 	| {
@@ -407,6 +409,15 @@ interface AgentActivity {
 	label: string;
 	kind: "working" | "tool" | "compaction" | "retry" | "waiting" | "reconnecting";
 	queued: number;
+}
+
+function agentActivityForSessionState(
+	state: "idle" | "running" | "compacting" | "waiting" | "failed" | undefined,
+): AgentActivity | null {
+	if (state === "compacting") return { label: "正在压缩上下文", kind: "compaction", queued: 0 };
+	if (state === "waiting") return { label: "等待 Pi 确认", kind: "waiting", queued: 0 };
+	if (state === "running") return { label: "Pi 正在处理", kind: "working", queued: 0 };
+	return null;
 }
 
 const _statusLabels: Record<AgentSlotSummary["status"], string> = {
@@ -1325,7 +1336,9 @@ const TranscriptMessage = memo(function TranscriptMessage({
 	const messageImages = item.type === "user" ? (item.images ?? []) : [];
 	const previewImage = imagePreviewIndex === null ? null : (messageImages[imagePreviewIndex] ?? null);
 	return (
-		<div className={`message message-${item.type} ${item.type === "assistant" ? `message-${item.status}` : ""}`}>
+		<div
+			className={`message message-${item.type} ${item.type === "assistant" ? `message-${item.status}` : ""}${item.type === "system" ? ` message-system-${item.tone ?? "info"}` : ""}`}
+		>
 			<div className="message-body">
 				<div className={item.type === "user" ? "message-user-bubble" : "message-content-block"}>
 					{item.type === "assistant" && hasRenderableAssistantParts(item) ? (
@@ -3980,6 +3993,7 @@ export function App() {
 				typeof event.status === "string" &&
 				(event.status === "idle" ||
 					event.status === "running" ||
+					event.status === "compacting" ||
 					event.status === "waiting" ||
 					event.status === "failed") &&
 				clientEvent.piSessionPath
@@ -4004,15 +4018,10 @@ export function App() {
 				const selectedSession = piSessionsRef.current.find(
 					(session) => session.sessionId === selectedPiSessionIdRef.current,
 				);
-				if (
-					shouldClearAgentActivityForSessionStatus(
-						selectedSession?.path,
-						clientEvent.piSessionPath,
-						activity,
-						sessionPathKey,
-					)
-				) {
-					updateAgentActivity(agentInstanceId, null);
+				if (selectedSession?.path && sessionPathKey(selectedSession.path) === pathKey) {
+					const nextActivity = agentActivityForSessionState(activity);
+					if (nextActivity) updateAgentActivity(agentInstanceId, nextActivity);
+					else updateAgentActivity(agentInstanceId, null);
 				}
 				return;
 			}
@@ -4048,6 +4057,7 @@ export function App() {
 							id: crypto.randomUUID(),
 							type: "system",
 							text: event.message as string,
+							tone: event.notifyType === "warning" || event.notifyType === "error" ? event.notifyType : "info",
 							createdAt: new Date().toISOString(),
 						},
 					]);
@@ -4139,6 +4149,7 @@ export function App() {
 							id: crypto.randomUUID(),
 							type: "system",
 							text: `本轮在 ${unresolvedToolFailure.toolName} 工具失败后结束，Pi 没有产生最终文本回复。你可以让 Pi 使用替代方案继续处理。`,
+							tone: "warning",
 							createdAt: new Date().toISOString(),
 						},
 					]);
@@ -4410,7 +4421,10 @@ export function App() {
 				return;
 			}
 			if (type === "compaction_end") {
-				updateAgentActivity(agentInstanceId, null);
+				updateAgentActivity(
+					agentInstanceId,
+					event.willRetry === true ? { label: "压缩完成，Pi 正在继续处理", kind: "working", queued: 0 } : null,
+				);
 				const result = isRecord(event.result) ? event.result : null;
 				if (event.aborted !== true && result) {
 					const summary = typeof result.summary === "string" ? result.summary : "";
@@ -4466,6 +4480,7 @@ export function App() {
 						id: crypto.randomUUID(),
 						type: "system",
 						text: `Pi RPC 命令 ${command} 响应超时。进程可能仍在运行；如果状态没有恢复，请使用“重新连接 Pi”。`,
+						tone: "error",
 						createdAt: new Date().toISOString(),
 					},
 				]);
@@ -4519,6 +4534,7 @@ export function App() {
 							id: crypto.randomUUID(),
 							type: "system",
 							text: `Pi 自动恢复失败：${typeof event.error === "string" ? event.error : "未知错误"}。请使用 Agent 菜单手动重新连接。`,
+							tone: "error",
 							createdAt: new Date().toISOString(),
 						},
 					]);
@@ -4529,7 +4545,13 @@ export function App() {
 				const warning = event.error;
 				updateTranscript(agentInstanceId, (items) => [
 					...items,
-					{ id: crypto.randomUUID(), type: "system", text: warning, createdAt: new Date().toISOString() },
+					{
+						id: crypto.randomUUID(),
+						type: "system",
+						text: warning,
+						tone: "warning",
+						createdAt: new Date().toISOString(),
+					},
 				]);
 				return;
 			}
@@ -4684,6 +4706,15 @@ export function App() {
 						...current,
 						[slot.currentInstanceId!]: snapshotResult.value,
 					}));
+					const nextActivity = agentActivityForSessionState(
+						resolveSessionSwitchActivityState(undefined, snapshotResult.value),
+					);
+					setAgentActivities((current) => {
+						const next = { ...current };
+						if (nextActivity) next[slot.currentInstanceId!] = nextActivity;
+						else delete next[slot.currentInstanceId!];
+						return next;
+					});
 				}
 
 				if (modelResult.status === "rejected") {
@@ -5084,6 +5115,7 @@ export function App() {
 	async function sendPrompt(slot: AgentSlotSummary, explicitMessage?: string): Promise<void> {
 		if (!project || !selectedWorkItem || !slot.currentInstanceId || (!demoMode && !("codepiddy" in window))) return;
 		const agentId = slot.currentInstanceId;
+		const commandSessionId = selectedPiSessionIdRef.current;
 		const message = explicitMessage?.trim() || drafts[agentId]?.trim() || "";
 		const images = imageAttachments[agentId] ?? [];
 		if (!message && images.length === 0) return;
@@ -5111,22 +5143,13 @@ export function App() {
 				setError(`Pi 当前没有 /${name} 命令。请重新打开命令菜单。`);
 				return;
 			}
-			if (name === "llama") {
+			const settingsCommand = resolveDesktopSettingsCommand(name);
+			if (settingsCommand) {
 				setDrafts((current) => ({ ...current, [agentId]: "" }));
-				await openSettings("llama");
-				return;
-			}
-			if (name === "debug") {
-				setDrafts((current) => ({ ...current, [agentId]: "" }));
-				await openSettings("diagnostics");
+				await openSettings(settingsCommand);
 				return;
 			}
 			if (command.source === "builtin") {
-				if (name === "mcp") {
-					setDrafts((current) => ({ ...current, [agentId]: "" }));
-					await openSettings("mcp");
-					return;
-				}
 				if (name === "settings") {
 					setDrafts((current) => ({ ...current, [agentId]: "" }));
 					await openSettings();
@@ -5186,6 +5209,7 @@ export function App() {
 				setError(null);
 				try {
 					const result = await window.codepiddy.invokeAgentBuiltinCommand({ ...locator, name, args });
+					if (selectedPiSessionIdRef.current !== commandSessionId) return;
 					if (result.copiedText) await navigator.clipboard.writeText(result.copiedText);
 					setDrafts((current) => ({ ...current, [agentId]: "" }));
 					if (result.sessionReset) setTranscripts((current) => ({ ...current, [agentId]: [] }));
@@ -5211,7 +5235,10 @@ export function App() {
 					void refreshAgentSessionSnapshot(locator);
 				} catch (caught) {
 					const message = clientErrorMessage(caught, `执行 /${name} 失败`);
-					if (name === "compact" && isCompactionCancellationError(message)) {
+					const cancelledCompaction = name === "compact" && isCompactionCancellationError(message);
+					if (selectedPiSessionIdRef.current !== commandSessionId) {
+						if (!cancelledCompaction) showSettingsToast(message, "error");
+					} else if (cancelledCompaction) {
 						setDrafts((current) => ({ ...current, [agentId]: "" }));
 						updateTranscript(agentId, (items) => [
 							...items,
@@ -5310,7 +5337,6 @@ export function App() {
 			};
 			setAbortingAgents((current) => ({ ...current, [agentId]: true }));
 			setError(null);
-			updateAgentActivity(agentId, null);
 			const assistantId = activeAssistantIds.current.get(agentId);
 			if (assistantId) {
 				updateTranscript(agentId, (items) => finalizeAssistantTranscript(items, assistantId, undefined, "aborted"));
@@ -5348,7 +5374,6 @@ export function App() {
 			project,
 			refreshAgentSessionSnapshot,
 			selectedWorkItem,
-			updateAgentActivity,
 			updateAgentStatus,
 			updateTranscript,
 		],
@@ -5532,13 +5557,9 @@ export function App() {
 			);
 			setAgentActivities((current) => {
 				const next = { ...current };
-				if (activityState === "running") {
-					next[locator.agentInstanceId] = { label: "Pi 正在处理", kind: "working", queued: 0 };
-				} else if (activityState === "waiting") {
-					next[locator.agentInstanceId] = { label: "等待 Pi 确认", kind: "waiting", queued: 0 };
-				} else {
-					delete next[locator.agentInstanceId];
-				}
+				const nextActivity = agentActivityForSessionState(activityState);
+				if (nextActivity) next[locator.agentInstanceId] = nextActivity;
+				else delete next[locator.agentInstanceId];
 				return next;
 			});
 			if (pendingRequest) {
@@ -7510,7 +7531,7 @@ export function App() {
 					recentSessions={sidebarCatalog.recentSessions}
 					projectGroups={sidebarCatalog.projectGroups}
 					expandedProjectKeys={expandedSidebarProjectKeys}
-					busy={busy || piSessionBusy || Boolean(piSessionSwitchingId)}
+					busy={sessionExplorerInteractionBusy(piSessionBusy, piSessionSwitchingId)}
 					onToggleProject={toggleSidebarProject}
 					onSelectSession={selectSidebarSession}
 					onNewSession={() => void createPiSession()}

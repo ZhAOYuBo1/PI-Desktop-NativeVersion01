@@ -511,10 +511,10 @@ button { color: inherit; }
 
 .message-system {
   padding: var(--cp-space-md) var(--cp-space-md);
-  border: 1px solid color-mix(in oklab, var(--cp-danger) 10%, transparent);
+  border: 1px solid var(--cp-surface-inset);
   border-radius: var(--cp-radius-md);
   background: var(--cp-surface-secondary);
-  color: var(--cp-danger);
+  color: var(--cp-ink-secondary);
 }
 
 .tool-block {
@@ -6481,12 +6481,22 @@ body {
 
 .message-system {
   border: 0;
-  background: color-mix(in oklab, var(--cp-danger) 8%, transparent);
+  background: color-mix(in oklab, var(--cp-ink) 6%, transparent);
+  color: var(--cp-ink-secondary);
+}
+
+.message-system.message-system-warning {
+  background: color-mix(in oklab, var(--cp-warning) 11%, transparent);
+  color: var(--cp-warning);
+}
+
+.message-system.message-system-error {
+  background: color-mix(in oklab, var(--cp-danger) 9%, transparent);
   color: var(--cp-danger);
 }
 
 .message-system .message-role-label strong {
-  color: var(--cp-danger);
+  color: inherit;
 }
 
 .tool-status.running .tool-glyph {
@@ -8382,6 +8392,7 @@ body {
 }
 
 .session-explorer-dot.activity-running { background: var(--cp-success-vivid); }
+.session-explorer-dot.activity-compacting { background: var(--cp-accent); }
 .session-explorer-dot.activity-waiting { background: var(--cp-warning-vivid); }
 .session-explorer-dot.activity-failed { background: var(--cp-danger-vivid); }
 

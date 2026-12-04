@@ -230,7 +230,7 @@ export interface PiSessionSummary {
 	cwdExists: boolean;
 }
 
-export type PiSessionActivity = "idle" | "running" | "waiting" | "failed";
+export type PiSessionActivity = "idle" | "running" | "compacting" | "waiting" | "failed";
 
 export interface ListPiSessionsInput {
 	projectRoot: string;
