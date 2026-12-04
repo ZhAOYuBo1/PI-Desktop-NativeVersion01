@@ -5,7 +5,7 @@
 ## 如何续接
 
 1. 读 [PRODUCT.md](../../PRODUCT.md)、[DESIGN.md](../../DESIGN.md)、[ui-component-rules.md](./ui-component-rules.md)。
-2. 读 [pi-1.7.0-client-audit.md](./pi-1.7.0-client-audit.md)，确认当前 Pi 版本和兼容边界。
+2. 读 [pi-1.8.0-client-audit.md](./pi-1.8.0-client-audit.md)，确认当前 Pi 版本和兼容边界。
 3. 做消息页改动时读 [desktop-transcript-optimization.md](./desktop-transcript-optimization.md)。
 4. 做视觉对齐时读 [reference-pi-desktop.md](./reference-pi-desktop.md)、[reference-dsh-effort-dial.md](./reference-dsh-effort-dial.md)、[reference-dsh-workbench.md](./reference-dsh-workbench.md)。
 5. 先运行 `git status`；多个 session 可能同时修改仓库，只提交本 session 明确修改的文件。
@@ -13,8 +13,8 @@
 ## 当前基线
 
 - 客户端版本：`v0.3.1`。
-- 内置 Pi runtime：`1.7.0`。
-- Pi 1.2-1.7 的桌面客户端影响项已完成审计，最新兼容补漏见 `pi-1.7.0-client-audit.md`。
+- 内置 Pi runtime：`1.8.0`。
+- Pi 1.2-1.8 的桌面客户端影响项已完成审计，最新兼容补漏见 `pi-1.8.0-client-audit.md`。
 - 主参考项目是 PI-Desktop；只迁移界面结构和交互原则，不复制 Pi core 行为。
 - 文件搜索和终端多标签已取消，不再推进。
 - T15 长会话窗口化 + minimap 继续搁置，当前不阻塞发布。
@@ -30,7 +30,8 @@
 
 ## 已实现
 
-- Pi runtime 1.7、Provider 无损保存、`!command` Key、特殊模型只读目录、全量模型目录刷新。
+- Pi runtime 1.8、Provider 无损保存、`!command` Key、特殊模型只读目录、全量模型目录刷新。
+- MCP `auto` / `2026-07-28` 协议配置与无损写回。
 - Session 新建 / 切换 / 删除 / Fork / 分享、缺失工作目录 Continue / Fork / Cancel、后台运行状态。
 - Transcript 过程组、thinking 显示、流式跟随、token 速率、Provider 实付 / 估算成本、`responseModel`。
 - Codemode 脚本、工具调用、耗时、图片结果、完整输出路径和 `fullOutputError`。

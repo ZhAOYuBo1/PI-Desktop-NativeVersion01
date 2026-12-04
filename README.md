@@ -13,7 +13,7 @@
 <p align="center">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows-2563eb?style=flat-square" />
   <img alt="Electron" src="https://img.shields.io/badge/client-Electron-334155?style=flat-square" />
-  <img alt="Runtime" src="https://img.shields.io/badge/runtime-Pi_1.7.0-111827?style=flat-square" />
+  <img alt="Runtime" src="https://img.shields.io/badge/runtime-Pi_1.8.0-111827?style=flat-square" />
   <img alt="Release" src="https://img.shields.io/github/v/release/ZhAOYuBo1/PI-Desktop-NativeVersion01?style=flat-square" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-16a34a?style=flat-square" />
 </p>
@@ -63,6 +63,7 @@ CodePIddy 不重新实现 Agent loop，也不是 Pi TUI 的终端外壳。它把
 
 - Provider、模型、认证、模型范围和特殊模型目录都通过 GUI 管理。
 - 支持 Pi 原生 MCP、Skill、Prompt 模板、Pi Package 与 extension 启用状态。
+- MCP 支持 `auto` 与 `2026-07-28` 无状态协议，并继续写入 Pi 原生 `mcp.json`。
 - 修改继续写入 Pi 的 `models.json`、`settings.json`、`mcp.json` 和 Session 目录。
 - runtime diagnostics、Package changelog、扩展请求和配置错误会直接显示在客户端中。
 

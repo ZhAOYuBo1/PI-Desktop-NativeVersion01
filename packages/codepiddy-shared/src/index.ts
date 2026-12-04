@@ -871,6 +871,8 @@ export interface PiPackageExtensionInput {
 export type McpTransport = "stdio" | "http";
 export const MCP_EXPOSURES = ["codemode", "deferred", "direct", "hidden"] as const;
 export type McpExposure = (typeof MCP_EXPOSURES)[number];
+export const MCP_PROTOCOLS = ["auto", "2026-07-28"] as const;
+export type McpProtocol = (typeof MCP_PROTOCOLS)[number];
 export const MCP_CLIENT_REGISTRATIONS = ["dcr", "cimd"] as const;
 export type McpClientRegistration = (typeof MCP_CLIENT_REGISTRATIONS)[number];
 
@@ -922,6 +924,7 @@ export interface McpServerSummary {
 	env: Record<string, string>;
 	headers: Record<string, string>;
 	enabled: boolean;
+	protocol: McpProtocol;
 	exposure: McpExposure;
 	toolExposure: Record<string, McpExposure>;
 	description: string | null;
@@ -940,6 +943,7 @@ export interface McpServerInput {
 	env?: Record<string, string>;
 	headers?: Record<string, string>;
 	enabled?: boolean;
+	protocol?: McpProtocol;
 	exposure?: McpExposure;
 	toolExposure?: Record<string, McpExposure>;
 	description?: string;

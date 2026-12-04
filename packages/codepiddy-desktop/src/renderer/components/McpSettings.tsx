@@ -3,6 +3,7 @@ import type {
 	McpClientRegistration,
 	McpExposure,
 	McpProjectOverrideInput,
+	McpProtocol,
 	McpRuntimeSnapshot,
 	McpServerInput,
 	McpServerSummary,
@@ -24,6 +25,11 @@ const EXPOSURE_OPTIONS: Array<{ value: McpExposure; label: string; description: 
 	{ value: "hidden", label: "hidden", description: "注册但不可调用" },
 ];
 
+const PROTOCOL_OPTIONS: Array<{ value: McpProtocol; label: string; description: string }> = [
+	{ value: "auto", label: "自动", description: "先使用 initialize，服务端拒绝时再使用无状态协议" },
+	{ value: "2026-07-28", label: "2026-07-28", description: "只使用无状态 MCP 协议" },
+];
+
 const DEMO_SERVERS: McpServerSummary[] = [
 	{
 		name: "filesystem",
@@ -34,6 +40,7 @@ const DEMO_SERVERS: McpServerSummary[] = [
 		env: {},
 		headers: {},
 		enabled: true,
+		protocol: "auto",
 		exposure: "codemode",
 		toolExposure: {},
 		description: "Filesystem access tools",
@@ -51,6 +58,7 @@ const DEMO_SERVERS: McpServerSummary[] = [
 		env: {},
 		headers: {},
 		enabled: true,
+		protocol: "auto",
 		exposure: "codemode",
 		toolExposure: {},
 		description: "Browser inspection and automation tools",
@@ -106,6 +114,7 @@ interface ServerDraft {
 	envText: string;
 	headersText: string;
 	enabled: boolean;
+	protocol: McpProtocol;
 	exposure: McpExposure;
 	toolExposureText: string;
 	description: string;
@@ -142,6 +151,7 @@ function emptyDraft(): ServerDraft {
 		envText: "",
 		headersText: "",
 		enabled: true,
+		protocol: "auto",
 		exposure: "codemode",
 		toolExposureText: "",
 		description: "",
@@ -182,6 +192,7 @@ function draftFrom(server: McpServerSummary): ServerDraft {
 		envText: formatKeyValueLines(server.env),
 		headersText: formatKeyValueLines(server.headers),
 		enabled: server.enabled,
+		protocol: server.protocol,
 		exposure: server.exposure,
 		toolExposureText: formatToolExposureLines(server.toolExposure),
 		description: server.description ?? "",
@@ -351,6 +362,7 @@ export function McpSettings({
 					}
 				: { url: draft.url, headers: parseKeyValueLines(draft.headersText) }),
 			enabled: draft.enabled,
+			protocol: draft.protocol,
 			exposure: draft.exposure,
 			toolExposure: parseToolExposureLines(draft.toolExposureText),
 			description: draft.description,
@@ -383,6 +395,7 @@ export function McpSettings({
 					env: input.env ?? {},
 					headers: input.headers ?? {},
 					enabled: input.enabled !== false,
+					protocol: input.protocol ?? "auto",
 					exposure: input.exposure ?? "codemode",
 					toolExposure: input.toolExposure ?? {},
 					description: input.description?.trim() || null,
@@ -646,6 +659,7 @@ export function McpSettings({
 							</span>
 							<span className="mcp-server-badges">
 								<span className="mcp-server-badge">{server.transport === "http" ? "HTTP" : "stdio"}</span>
+								{server.protocol === "2026-07-28" ? <span className="mcp-server-badge">2026-07-28</span> : null}
 								<span className="mcp-server-badge">{effectiveExposure}</span>
 								{!effectiveEnabled ? <span className="mcp-server-badge is-muted">禁用</span> : null}
 								{override ? <span className="mcp-server-badge is-project">项目覆盖</span> : null}
@@ -798,6 +812,19 @@ export function McpSettings({
 									onChange={(event) => setDraft({ ...draft, timeoutText: event.target.value })}
 								/>
 							</label>
+						</div>
+						<div className="settings-field">
+							<span>协议</span>
+							<SelectMenu
+								label="MCP 协议"
+								value={draft.protocol}
+								options={PROTOCOL_OPTIONS.map((option) => ({
+									value: option.value,
+									label: option.label,
+									description: option.description,
+								}))}
+								onChange={(value) => setDraft({ ...draft, protocol: value as McpProtocol })}
+							/>
 						</div>
 						<div className="settings-field">
 							<span>默认 exposure</span>

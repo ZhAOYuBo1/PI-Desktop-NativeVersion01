@@ -1,5 +1,7 @@
 # Pi 1.7.0 客户端适配审计
 
+> 历史审计。当前内置 runtime 与最新兼容边界见 [pi-1.8.0-client-audit.md](./pi-1.8.0-client-audit.md)。
+
 审计日期：2026-12-02（2026-12-03 线上复核）
 
 审计对象：`@earendil-works/pi-coding-agent` 1.7.0

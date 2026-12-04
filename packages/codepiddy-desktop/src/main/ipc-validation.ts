@@ -30,6 +30,7 @@ import type {
 	McpOAuthInput,
 	McpProjectOverrideInput,
 	McpProjectOverrideLocator,
+	McpProtocol,
 	McpServerInput,
 	PiNoticesSettings,
 	PiPackageActionInput,
@@ -641,6 +642,11 @@ function mcpExposure(value: unknown, label: string): McpExposure {
 	throw new Error(`${label}无效`);
 }
 
+function mcpProtocol(value: unknown, label: string): McpProtocol {
+	if (value === "auto" || value === "2026-07-28") return value;
+	throw new Error(`${label} 无效`);
+}
+
 function mcpToolExposure(value: unknown, label: string): Record<string, McpExposure> {
 	const input = record(value, label);
 	return Object.fromEntries(
@@ -715,6 +721,7 @@ export function parseMcpServerInput(value: unknown): McpServerInput {
 		...(input.env === undefined ? {} : { env: stringRecordInput(input.env, "MCP env ") }),
 		...(input.headers === undefined ? {} : { headers: stringRecordInput(input.headers, "MCP headers ") }),
 		...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+		...(input.protocol === undefined ? {} : { protocol: mcpProtocol(input.protocol, "MCP protocol") }),
 		...(input.exposure === undefined ? {} : { exposure: mcpExposure(input.exposure, "MCP exposure") }),
 		...(toolExposure === undefined ? {} : { toolExposure }),
 		...(input.description === undefined

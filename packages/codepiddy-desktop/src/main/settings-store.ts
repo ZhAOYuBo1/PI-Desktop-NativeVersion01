@@ -21,6 +21,7 @@ import type {
 	McpProjectOverride,
 	McpProjectOverrideInput,
 	McpProjectOverrideLocator,
+	McpProtocol,
 	McpServerInput,
 	McpServerSummary,
 	PiBuiltinToolName,
@@ -218,6 +219,10 @@ function stringRecord(value: unknown): Record<string, string> {
 
 function isMcpExposure(value: unknown): value is McpExposure {
 	return value === "codemode" || value === "deferred" || value === "direct" || value === "hidden";
+}
+
+function isMcpProtocol(value: unknown): value is McpProtocol {
+	return value === "auto" || value === "2026-07-28";
 }
 
 function isMcpClientRegistration(value: unknown): value is McpClientRegistration {
@@ -480,6 +485,7 @@ function normalizeMcpServer(
 		env: stringRecord(value.env),
 		headers: stringRecord(value.headers),
 		enabled: value.enabled !== false,
+		protocol: isMcpProtocol(value.protocol) ? value.protocol : "auto",
 		exposure: isMcpExposure(value.exposure) ? value.exposure : "codemode",
 		toolExposure: normalizeToolExposure(value.toolExposure),
 		description: typeof value.description === "string" && value.description.trim() ? value.description.trim() : null,
@@ -1391,6 +1397,10 @@ export class AppSettingsStore {
 		}
 		if (input.enabled === false) entry.enabled = false;
 		else if (input.enabled === true) delete entry.enabled;
+		if (input.protocol !== undefined) {
+			if (input.protocol === "auto") delete entry.protocol;
+			else entry.protocol = input.protocol;
+		}
 		if (input.exposure !== undefined) {
 			if (input.exposure === "codemode") delete entry.exposure;
 			else entry.exposure = input.exposure;
