@@ -83,6 +83,21 @@ export function writeTranscriptDisclosure(
 	} catch {}
 }
 
+export function clearTranscriptDisclosurePrefix(
+	sessionId: string,
+	disclosureKeyPrefix: string,
+	storage: TranscriptViewStorage | null = browserStorage(),
+): void {
+	if (!storage || !sessionId || !disclosureKeyPrefix) return;
+	try {
+		const state = readDisclosures(sessionId, storage);
+		const remaining = Object.entries(state.values).filter(([key]) => !key.startsWith(disclosureKeyPrefix));
+		if (remaining.length === Object.keys(state.values).length) return;
+		state.values = Object.fromEntries(remaining);
+		storage.setItem(disclosureStorageKey(sessionId), JSON.stringify(state));
+	} catch {}
+}
+
 export function readTranscriptScrollState(
 	agentId: string,
 	sessionId: string,

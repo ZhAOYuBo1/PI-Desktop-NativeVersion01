@@ -256,6 +256,18 @@ async function verifyTranscriptUi(page) {
   await page.locator(".tool-activity-header").first().waitFor({ state: "visible", timeout: 6000 });
   await expandProcessGroups(page);
   assert(await page.locator('.tool-activity-header[aria-expanded="true"]').count() > 0, "\u8FC7\u7A0B\u7EC4\u5E94\u80FD\u5C31\u5730\u5C55\u5F00");
+  const cascadeToolSummary = page.locator(".tool-block", { hasText: "npm run check" }).locator(".tool-summary").first();
+  await cascadeToolSummary.waitFor({ state: "visible", timeout: 6000 });
+  await cascadeToolSummary.evaluate((element) => element.closest(".process-activity-group")?.setAttribute("data-verify-cascade", "true"));
+  const cascadeGroup = page.locator('[data-verify-cascade="true"]');
+  const cascadeHeader = cascadeGroup.locator(".tool-activity-header");
+  if (await cascadeHeader.getAttribute("aria-expanded") === "false") await cascadeHeader.click();
+  if (await cascadeToolSummary.getAttribute("aria-expanded") === "false") await cascadeToolSummary.click();
+  assert(await cascadeToolSummary.getAttribute("aria-expanded") === "true", "过程组子工具卡应能手动展开");
+  await cascadeHeader.click();
+  assert(await cascadeGroup.locator(".tool-block .tool-summary").count() === 0, "父过程组折叠时应卸载并隐藏全部子卡");
+  await cascadeHeader.click();
+  assert(await cascadeGroup.locator(".tool-block .tool-summary").first().getAttribute("aria-expanded") === "false", "父过程组重新展开后，之前展开的子工具卡应保持折叠");
   await visibleText(page, ".message-assistant .message-rich-text", "\u6211\u4F1A\u5148\u68C0\u67E5\u73B0\u6709\u5DE5\u4F5C\u533A\u9762\u677F\u5B9E\u73B0", "\u4E2D\u95F4\u6B63\u6587\u6309\u539F\u987A\u5E8F\u6E32\u67D3");
   const finalText = page.locator(".message-assistant .message-rich-text", { hasText: "\u5DE5\u4F5C\u533A\u9762\u677F\u5DF2\u8865\u9F50" }).first();
   const finalTextBox = await finalText.boundingBox();
@@ -270,6 +282,8 @@ async function verifyTranscriptUi(page) {
     await bashRow.locator(".tool-summary").click();
   }
   await visibleText(page, ".tool-details .state-block", "\u5B8C\u6574\u8F93\u51FA\u672A\u80FD\u4FDD\u5B58", "Pi fullOutputError");
+  const toolOutputFont = await page.locator(".tool-details pre").first().evaluate((element) => getComputedStyle(element).fontFamily);
+  assert(toolOutputFont.includes("IBM Plex Mono") && toolOutputFont.includes("Microsoft YaHei UI"), "工具卡片输出字体应与消息代码卡片使用同一字体栈");
   const codemodeRow = visibleTranscript.locator(".tool-block", { hasText: "codemode" }).first();
   await codemodeRow.waitFor({ state: "visible", timeout: 6000 });
   assert(await codemodeRow.locator(".tool-summary-text").count() === 0, "T1 codemode \u4E0D\u5E94\u51FA\u73B0\u539F\u751F\u5DE5\u5177\u6458\u8981");
@@ -310,6 +324,8 @@ async function verifyTranscriptUi(page) {
   const codeBlock = page.locator(".message-code-block").first();
   await codeBlock.waitFor({ state: "visible", timeout: 6000 });
   assert(await codeBlock.locator(".hljs-keyword").count() > 0, "T4 \u4EE3\u7801\u5757\u5E94\u7ECF\u8FC7 highlight.js \u9AD8\u4EAE");
+  const codeFont = await codeBlock.locator("pre code").evaluate((element) => getComputedStyle(element).fontFamily);
+  assert(codeFont.includes("IBM Plex Mono") && codeFont.includes("Microsoft YaHei UI"), "卡片代码字体应统一使用 IBM Plex Mono，并为中文使用微软雅黑 UI 回退");
   await page.locator('.message-rich-text a[href="https://example.com/pi"]').first().waitFor({ state: "visible", timeout: 6000 });
   const boundedLink = page.locator('.message-rich-text a[href="https://example.com/boundary"]').first();
   await boundedLink.waitFor({ state: "visible", timeout: 6000 });
@@ -635,7 +651,7 @@ async function verifyTranscriptUi(page) {
   else await page.locator(".agent-row").filter({ hasText: "Pi Session" }).first().click();
   await page.waitForTimeout(250);
   await expandProcessGroups(page);
-  assert(await page.locator(".message-assistant .assistant-thinking-part").first().getAttribute("open") !== null, "T12 \u8BE6\u7EC6\u6A21\u5F0F\u5E94\u9ED8\u8BA4\u5C55\u5F00 thinking");
+  assert(await page.locator(".message-assistant .assistant-thinking-part .thinking-summary").first().getAttribute("aria-expanded") === "true", "T12 \u8BE6\u7EC6\u6A21\u5F0F\u5E94\u9ED8\u8BA4\u5C55\u5F00 thinking");
   await page.evaluate(() => localStorage.setItem("codepiddy.transcript.smoothStreaming", "false"));
   assert(await page.evaluate(() => localStorage.getItem("codepiddy.transcript.smoothStreaming")) === "false", "T13 \u5E73\u6ED1\u6D41\u5F0F\u504F\u597D\u53EF\u6301\u4E45\u5316");
   await page.evaluate(() => window.__emitAgentEvent({ type: "extension_ui_request", id: "extension-first", method: "confirm", title: "First extension request" }));

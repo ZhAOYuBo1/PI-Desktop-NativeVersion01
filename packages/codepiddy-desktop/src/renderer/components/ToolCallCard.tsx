@@ -1,5 +1,6 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useContext, useEffect, useState } from "react";
 import { CodemodeDetailsView } from "./CodemodeDetailsView.tsx";
+import { ProcessDetailViewContext } from "./process-detail-view.ts";
 import { StateBlock } from "./state-block.tsx";
 import { formatElapsed } from "./stream-stats.ts";
 import { resolveToolExpanded, type ToolPinMode, toggleToolPin } from "./tool-collapse.ts";
@@ -84,12 +85,17 @@ export const ToolCallCard = memo(function ToolCallCard({
 		const stored = readTranscriptDisclosure(sessionId, disclosureKey);
 		setPin(stored === undefined ? "auto" : stored ? "pinned-open" : "pinned-closed");
 	}, [disclosureKey, sessionId]);
+	const processDetailView = useContext(ProcessDetailViewContext);
 	const showAllDisclosureKey = `${disclosureKey}:show-all`;
 	const [showAll, setShowAll] = useState(() => readTranscriptDisclosure(sessionId, showAllDisclosureKey) === true);
 	useEffect(() => {
 		setShowAll(readTranscriptDisclosure(sessionId, showAllDisclosureKey) === true);
 	}, [sessionId, showAllDisclosureKey]);
 	const expanded = revealSearchMatch || resolveToolExpanded(pin, item.status);
+	useEffect(() => {
+		processDetailView?.reportExpanded(disclosureKey, expanded, pin === "pinned-open");
+		return () => processDetailView?.reportExpanded(disclosureKey, false);
+	}, [disclosureKey, expanded, pin, processDetailView]);
 	const friendlyText = item.text;
 	const truncated = friendlyText.length > OUTPUT_PREVIEW_LIMIT;
 	const failureKind = item.isError ? classifyToolFailure(friendlyText) : null;

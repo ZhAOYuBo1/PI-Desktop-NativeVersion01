@@ -150,6 +150,18 @@ export function buildInlineTranscriptBlocks<T>(items: T[], options: TranscriptBl
 
 	const flushProcess = (): void => {
 		if (processEntries.length === 0) return;
+		const firstEntry = processEntries[0];
+		const firstItem =
+			firstEntry && typeof firstEntry.item === "object" && firstEntry.item !== null
+				? (firstEntry.item as { id?: unknown; entryId?: unknown })
+				: undefined;
+		const firstItemId =
+			typeof firstItem?.entryId === "string" && firstItem.entryId
+				? firstItem.entryId
+				: typeof firstItem?.id === "string" && firstItem.id
+					? firstItem.id
+					: undefined;
+		const stableId = firstItemId ?? String(firstEntry?.index ?? 0);
 		const timed = processEntries
 			.map((entry) => options.timing?.(entry.item))
 			.filter((timing): timing is TranscriptEntryTiming => timing !== undefined);
@@ -163,7 +175,7 @@ export function buildInlineTranscriptBlocks<T>(items: T[], options: TranscriptBl
 		const errorCount = processEntries.filter((entry) => options.isProcessError?.(entry.item) === true).length;
 		blocks.push({
 			kind: "process",
-			id: `process-${processEntries[0]?.index ?? 0}`,
+			id: `process-${stableId}`,
 			entries: processEntries,
 			...(startedAt !== undefined ? { startedAt } : {}),
 			...(ends.length > 0 ? { endedAt: Math.max(...ends) } : {}),
@@ -230,10 +242,39 @@ export function formatTurnElapsed(ms: number): string {
 	return restMinutes === 0 ? `${hours}小时` : `${hours}小时${restMinutes}分钟`;
 }
 
-/** 与参考项目一致：运行中展开，已完成收起，失败过程保持展开，手动状态优先。 */
-export function resolveProcessCollapsed(
-	manual: boolean | undefined,
-	options: { active: boolean; errorCount: number },
-): boolean {
-	return manual ?? !(options.active || options.errorCount > 0);
+export type ProcessDetailHoldAction = "none" | "open" | "closed";
+
+export interface ProcessDisclosureState {
+	manualCollapsed?: boolean;
+	active: boolean;
+	errorCount: number;
+	detailHoldOpen: boolean;
+	expandedDetails: ReadonlyMap<string, boolean>;
+}
+
+export interface ProcessDisclosureDecision {
+	collapsed: boolean;
+	detailHoldAction: ProcessDetailHoldAction;
+}
+
+/**
+ * 父过程组展开状态优先级：
+ * 1. 用户手动展开/收起；
+ * 2. 运行中或失败过程自动展开；
+ * 3. 已持久化的子卡查看状态继续托住父组；
+ * 4. 当前任一子卡展开时托住父组；
+ * 5. 其余完成态自动收起。
+ */
+export function resolveProcessDisclosure(state: ProcessDisclosureState): ProcessDisclosureDecision {
+	const hasExpandedDetail = state.expandedDetails.size > 0;
+	const hasPersistedDetail = [...state.expandedDetails.values()].some(Boolean);
+	let detailHoldAction: ProcessDetailHoldAction = "none";
+	if (state.manualCollapsed === undefined && !state.active) {
+		if (hasPersistedDetail) detailHoldAction = "open";
+		else if (state.detailHoldOpen && !hasExpandedDetail) detailHoldAction = "closed";
+	}
+	const effectiveDetailHold = state.detailHoldOpen && detailHoldAction !== "closed";
+	const collapsed =
+		state.manualCollapsed ?? !(state.active || state.errorCount > 0 || effectiveDetailHold || hasExpandedDetail);
+	return { collapsed, detailHoldAction };
 }

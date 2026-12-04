@@ -42,6 +42,7 @@ import {
 	type Ref,
 	Suspense,
 	useCallback,
+	useContext,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -61,6 +62,12 @@ import {
 	thinkingActivityPreview,
 } from "./components/activity-summary.ts";
 import { AppIcon, type AppIconName } from "./components/app-icon.tsx";
+import {
+	type AssistantMessageStatus,
+	assistantMessageStatus,
+	assistantTextOrTerminalFallback,
+	shouldKeepHistoryMessage,
+} from "./components/assistant-message-status.ts";
 import { assistantModelRouteLabel, formatUsageCost, sumTurnUsage } from "./components/assistant-turn-summary.ts";
 import { CodemodeSettingsPanel } from "./components/CodemodeSettingsPanel.tsx";
 import { CompactionSettingsPanel } from "./components/CompactionSettingsPanel.tsx";
@@ -84,6 +91,7 @@ import { PanelResizeHandle } from "./components/panel-resize-handle.tsx";
 import { PiFlipLoader } from "./components/pi-flip-loader.tsx";
 import { PiMark } from "./components/pi-mark.tsx";
 import { PiReadyScreen } from "./components/pi-ready-screen.tsx";
+import { ProcessDetailViewContext } from "./components/process-detail-view.ts";
 import { ProviderIcon } from "./components/provider-icon.tsx";
 import { SessionShareDialog } from "./components/SessionShareDialog.tsx";
 import { SessionStatsDialog } from "./components/SessionStatsDialog.tsx";
@@ -131,6 +139,7 @@ import {
 import { findTranscriptSearchMatches, transcriptItemMatches } from "./components/transcript-search.ts";
 import { transcriptSearchRanges } from "./components/transcript-search-dom.ts";
 import {
+	clearTranscriptDisclosurePrefix,
 	readTranscriptDisclosure,
 	readTranscriptScrollState,
 	type TranscriptScrollState,
@@ -147,7 +156,7 @@ import {
 	groupTranscriptIntoTurns,
 	hideLeadingSessionConfigurationEvents,
 	processGroupElapsedMs,
-	resolveProcessCollapsed,
+	resolveProcessDisclosure,
 	shouldShowTurnUsageFooter,
 	type TranscriptBlockOptions,
 	type TranscriptBlockProcess,
@@ -267,8 +276,6 @@ interface ExtensionDialogState {
 	placeholder: string;
 	value: string;
 }
-
-type AssistantMessageStatus = "streaming" | "complete" | "aborted" | "error";
 
 type TranscriptItem =
 	| {
@@ -520,13 +527,6 @@ async function imageAttachmentFromFile(file: File): Promise<AgentImageAttachment
 	};
 }
 
-function assistantMessageStatus(value: unknown): Exclude<AssistantMessageStatus, "streaming"> {
-	if (!isRecord(value)) return "complete";
-	if (value.stopReason === "aborted") return "aborted";
-	if (value.stopReason === "error") return "error";
-	return "complete";
-}
-
 /** Pi 的 AssistantMessage 带 provider / model；存下来逐条展示，而不是回落到当前模型。 */
 function assistantModelRef(value: unknown): { modelProvider?: string; modelId?: string; responseModel?: string } {
 	if (!isRecord(value)) return {};
@@ -585,9 +585,7 @@ function finalizeAssistantTranscript(
 				...(thinkingLevel ? { thinkingLevel } : {}),
 				completedAt: messageTimestamp,
 				...(finalParts.length > 0 ? { parts: finalParts } : {}),
-				text:
-					text ||
-					(status === "aborted" ? "本轮已中断。" : status === "error" ? errorMessage || "本轮回复失败。" : ""),
+				text: assistantTextOrTerminalFallback(text, status, errorMessage),
 				...(thinking ? { thinking } : {}),
 				status,
 				...(statsTokens > 0
@@ -877,11 +875,17 @@ function normalizeHistory(values: unknown[]): TranscriptItem[] {
 		const role = message.role;
 		const thinking = role === "assistant" ? extractThinkingText(message.content) : "";
 		const assistantParts = role === "assistant" ? assistantTranscriptParts(message.content) : [];
+		const assistantStatus = role === "assistant" ? assistantMessageStatus(message) : "complete";
+		const errorMessage = typeof message.errorMessage === "string" ? message.errorMessage : "";
 		if (
-			!text &&
-			!(role === "user" && images.length > 0) &&
-			!(role === "toolResult" && images.length > 0) &&
-			!thinking
+			!shouldKeepHistoryMessage({
+				role: typeof role === "string" ? role : "",
+				text,
+				thinking,
+				hasUserImages: role === "user" && images.length > 0,
+				hasToolImages: role === "toolResult" && images.length > 0,
+				status: assistantStatus,
+			})
 		)
 			continue;
 		const createdAt = historyEntryTimestamp(entry) ?? historyTimestamp(message);
@@ -922,10 +926,10 @@ function normalizeHistory(values: unknown[]): TranscriptItem[] {
 				type: "assistant",
 				...(entryId ? { entryId } : {}),
 				...(parentId !== undefined ? { parentId } : {}),
-				text,
+				text: assistantTextOrTerminalFallback(text, assistantStatus, errorMessage),
 				...(thinking ? { thinking } : {}),
 				...(assistantParts.length > 0 ? { parts: assistantParts } : {}),
-				status: assistantMessageStatus(message),
+				status: assistantStatus,
 				...(createdAt ? { createdAt } : {}),
 				...(createdAt ? { completedAt: Date.parse(createdAt) } : {}),
 				...(usage ? { usage } : {}),
@@ -1137,28 +1141,38 @@ function AssistantThinkingPart({
 	sessionId: string;
 	stateKey: string;
 }) {
-	const [open, setOpen] = useState(() => readTranscriptDisclosure(sessionId, stateKey) ?? mode === "detailed");
+	const processDetailView = useContext(ProcessDetailViewContext);
+	const [manualOpen, setManualOpen] = useState<boolean | undefined>(() =>
+		readTranscriptDisclosure(sessionId, stateKey),
+	);
 	useEffect(() => {
-		setOpen(readTranscriptDisclosure(sessionId, stateKey) ?? mode === "detailed");
-	}, [mode, sessionId, stateKey]);
+		setManualOpen(readTranscriptDisclosure(sessionId, stateKey));
+	}, [sessionId, stateKey]);
+	const open = manualOpen ?? mode === "detailed";
+	useEffect(() => {
+		processDetailView?.reportExpanded(stateKey, open, manualOpen === true);
+		return () => processDetailView?.reportExpanded(stateKey, false);
+	}, [manualOpen, open, processDetailView, stateKey]);
 	const preview = thinkingActivityPreview(text);
 	return (
-		<details
-			className="thinking-block assistant-thinking-part"
-			open={open}
-			onToggle={(event) => {
-				const next = event.currentTarget.open;
-				writeTranscriptDisclosure(sessionId, stateKey, next);
-				setOpen(next);
-			}}
-		>
-			<summary title={preview}>
+		<div className={`thinking-block assistant-thinking-part${open ? " open" : ""}`}>
+			<button
+				type="button"
+				className="thinking-summary"
+				aria-expanded={open}
+				title={preview}
+				onClick={() => {
+					const next = !open;
+					writeTranscriptDisclosure(sessionId, stateKey, next);
+					setManualOpen(next);
+				}}
+			>
 				<PiMark className="pi-inline-mark" />
 				<span>思考</span>
 				<small aria-live={streaming ? "polite" : undefined}>{preview}</small>
-			</summary>
-			<p>{text}</p>
-		</details>
+			</button>
+			{open ? <p>{text}</p> : null}
+		</div>
 	);
 }
 
@@ -1589,6 +1603,23 @@ function transcriptBlockOptions(finalAssistantIds: ReadonlySet<string>): Transcr
 	};
 }
 
+function processDetailDisclosureKeys(block: TranscriptBlockProcess<TranscriptItem>): string[] {
+	const keys = new Set<string>();
+	for (const entry of block.entries) {
+		const item = entry.item;
+		if (item.type === "tool") {
+			keys.add(`${item.id}:tool`);
+			continue;
+		}
+		if (item.type !== "assistant") continue;
+		for (const part of item.parts ?? []) {
+			if (part.type === "thinking") keys.add(`${item.id}:thinking:${part.key}`);
+		}
+		if (item.thinking) keys.add(`${item.id}:thinking-fallback`);
+	}
+	return [...keys];
+}
+
 function InlineStatus({ activity }: { activity?: AgentActivity }) {
 	const label = activity?.label ?? "Pi 正在运行";
 	const kind = activity?.kind ?? "working";
@@ -1619,10 +1650,53 @@ function InlineProcessGroup({
 	renderEntry(entry: TurnEntry<TranscriptItem>): ReactNode;
 }) {
 	const disclosureKey = `process:${block.id}`;
+	const detailHoldKey = `${disclosureKey}:detail-open`;
 	const [manual, setManual] = useState<boolean | undefined>(() => readTranscriptDisclosure(sessionId, disclosureKey));
+	const [detailHoldOpen, setDetailHoldOpen] = useState(
+		() => readTranscriptDisclosure(sessionId, detailHoldKey) === true,
+	);
+	const [expandedDetails, setExpandedDetails] = useState<Map<string, boolean>>(
+		() =>
+			new Map(
+				processDetailDisclosureKeys(block)
+					.filter((key) => readTranscriptDisclosure(sessionId, key) === true)
+					.map((key) => [key, true]),
+			),
+	);
 	useEffect(() => {
 		setManual(readTranscriptDisclosure(sessionId, disclosureKey));
 	}, [disclosureKey, sessionId]);
+	const reportExpanded = useCallback((key: string, expanded: boolean, persistParentOpen = false): void => {
+		setExpandedDetails((current) => {
+			if (!expanded) {
+				if (!current.has(key)) return current;
+				const next = new Map(current);
+				next.delete(key);
+				return next;
+			}
+			if (current.get(key) === persistParentOpen) return current;
+			const next = new Map(current);
+			next.set(key, persistParentOpen);
+			return next;
+		});
+	}, []);
+	const processDetailView = useMemo(() => ({ reportExpanded }), [reportExpanded]);
+	const disclosureDecision = resolveProcessDisclosure({
+		manualCollapsed: manual,
+		active,
+		errorCount: block.errorCount,
+		detailHoldOpen,
+		expandedDetails,
+	});
+	useEffect(() => {
+		if (disclosureDecision.detailHoldAction === "open" && !detailHoldOpen) {
+			writeTranscriptDisclosure(sessionId, detailHoldKey, true);
+			setDetailHoldOpen(true);
+		} else if (disclosureDecision.detailHoldAction === "closed" && detailHoldOpen) {
+			writeTranscriptDisclosure(sessionId, detailHoldKey, false);
+			setDetailHoldOpen(false);
+		}
+	}, [detailHoldKey, detailHoldOpen, disclosureDecision.detailHoldAction, sessionId]);
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		if (!active) return;
@@ -1630,7 +1704,18 @@ function InlineProcessGroup({
 		const timer = window.setInterval(() => setNow(Date.now()), 1000);
 		return () => window.clearInterval(timer);
 	}, [active]);
-	const collapsed = forceOpen ? false : resolveProcessCollapsed(manual, { active, errorCount: block.errorCount });
+	const collapsed = forceOpen ? false : disclosureDecision.collapsed;
+	useEffect(() => {
+		if (!collapsed) return;
+		const keys = new Set([...processDetailDisclosureKeys(block), ...expandedDetails.keys()]);
+		for (const key of keys) writeTranscriptDisclosure(sessionId, key, false);
+		for (const entry of block.entries) clearTranscriptDisclosurePrefix(sessionId, `${entry.item.id}:`);
+		if (detailHoldOpen) {
+			writeTranscriptDisclosure(sessionId, detailHoldKey, false);
+			setDetailHoldOpen(false);
+		}
+		if (expandedDetails.size > 0) setExpandedDetails(new Map());
+	}, [block, collapsed, detailHoldKey, detailHoldOpen, expandedDetails, sessionId]);
 	const startedAt = block.startedAt;
 	const recordedEnd = block.endedAt;
 	const elapsedMs = processGroupElapsedMs(active, now, startedAt, recordedEnd);
@@ -1647,7 +1732,10 @@ function InlineProcessGroup({
 	const toolCount = tools.length;
 	const thinkingCount = block.entries.filter((entry) => entry.item.type === "assistant").length;
 	return (
-		<div className={`process-activity-group grouped${collapsed ? "" : " open"}${active ? " active" : ""}`}>
+		<div
+			className={`process-activity-group grouped${collapsed ? "" : " open"}${active ? " active" : ""}`}
+			data-process-block-id={block.id}
+		>
 			<button
 				type="button"
 				className="tool-activity-header"
@@ -1699,7 +1787,11 @@ function InlineProcessGroup({
 					<AppIcon name="caret" size={12} />
 				</span>
 			</button>
-			{collapsed ? null : <div className="process-activity-body">{block.entries.map(renderEntry)}</div>}
+			{collapsed ? null : (
+				<ProcessDetailViewContext.Provider value={processDetailView}>
+					<div className="process-activity-body">{block.entries.map(renderEntry)}</div>
+				</ProcessDetailViewContext.Provider>
+			)}
 		</div>
 	);
 }

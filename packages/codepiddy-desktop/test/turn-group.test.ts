@@ -8,12 +8,13 @@ import {
 	groupTranscriptIntoTurns,
 	hideLeadingSessionConfigurationEvents,
 	processGroupElapsedMs,
-	resolveProcessCollapsed,
+	resolveProcessDisclosure,
 	shouldShowTurnUsageFooter,
 } from "../src/renderer/components/turn-group.ts";
 
 type TestItem = {
 	id: string;
+	entryId?: string;
 	type: string;
 	createdAt?: string;
 };
@@ -71,21 +72,75 @@ describe("in-place transcript blocks", () => {
 		]);
 	});
 
-	it("keeps failed process rows automatically visible", () => {
-		const blocks = buildInlineTranscriptBlocks(
+	it("resolves process disclosure without letting completed auto-open state leak", () => {
+		const resolve = (overrides: Partial<Parameters<typeof resolveProcessDisclosure>[0]> = {}) =>
+			resolveProcessDisclosure({
+				active: false,
+				errorCount: 0,
+				detailHoldOpen: false,
+				expandedDetails: new Map(),
+				...overrides,
+			});
+
+		expect(resolve({ active: true })).toEqual({ collapsed: false, detailHoldAction: "none" });
+		expect(resolve({ errorCount: 1 })).toEqual({ collapsed: false, detailHoldAction: "none" });
+		expect(resolve()).toEqual({ collapsed: true, detailHoldAction: "none" });
+		expect(resolve({ expandedDetails: new Map([["tool:auto", false]]) })).toEqual({
+			collapsed: false,
+			detailHoldAction: "none",
+		});
+		expect(resolve({ expandedDetails: new Map([["tool:manual", true]]) })).toEqual({
+			collapsed: false,
+			detailHoldAction: "open",
+		});
+		expect(resolve({ manualCollapsed: false })).toEqual({ collapsed: false, detailHoldAction: "none" });
+		expect(
+			resolve({
+				manualCollapsed: true,
+				detailHoldOpen: true,
+				expandedDetails: new Map([["tool:manual", true]]),
+			}),
+		).toEqual({ collapsed: true, detailHoldAction: "none" });
+	});
+
+	it("restores a child-held parent and closes it after the child is closed", () => {
+		const restored = resolveProcessDisclosure({
+			active: false,
+			errorCount: 0,
+			detailHoldOpen: true,
+			expandedDetails: new Map([["tool:manual", true]]),
+		});
+		expect(restored).toEqual({ collapsed: false, detailHoldAction: "open" });
+
+		const afterChildClose = resolveProcessDisclosure({
+			active: false,
+			errorCount: 0,
+			detailHoldOpen: true,
+			expandedDetails: new Map(),
+		});
+		expect(afterChildClose).toEqual({ collapsed: true, detailHoldAction: "closed" });
+	});
+
+	it("keeps process disclosure ids stable when earlier rows change", () => {
+		const before = buildInlineTranscriptBlocks(
 			[
-				{ id: "user", type: "user" },
-				{ id: "bad-tool", type: "tool" },
+				{ id: "tool-local", entryId: "entry-tool", type: "tool" },
 				{ id: "answer", type: "assistant" },
 			],
 			blockOptions,
 		);
-		const process = blocks.find((block) => block.kind === "process");
-		expect(process?.kind === "process" ? process.errorCount : 0).toBe(1);
-		expect(resolveProcessCollapsed(undefined, { active: false, errorCount: 1 })).toBe(false);
-		expect(resolveProcessCollapsed(undefined, { active: true, errorCount: 0 })).toBe(false);
-		expect(resolveProcessCollapsed(undefined, { active: false, errorCount: 0 })).toBe(true);
-		expect(resolveProcessCollapsed(false, { active: true, errorCount: 0 })).toBe(false);
+		const after = buildInlineTranscriptBlocks(
+			[
+				{ id: "model-event", type: "model_change" },
+				{ id: "tool-local", entryId: "entry-tool", type: "tool" },
+				{ id: "answer", type: "assistant" },
+			],
+			blockOptions,
+		);
+		const beforeProcess = before.find((block) => block.kind === "process");
+		const afterProcess = after.find((block) => block.kind === "process");
+		expect(beforeProcess?.id).toBe("process-entry-tool");
+		expect(afterProcess?.id).toBe(beforeProcess?.id);
 	});
 
 	it("groups by user prompt but never reorders source rows", () => {
@@ -153,7 +208,7 @@ describe("in-place transcript blocks", () => {
 			],
 			blockOptions,
 		);
-		expect(findActiveTranscriptProcessBlockId(blocks, 0, true)).toBe("process-1");
+		expect(findActiveTranscriptProcessBlockId(blocks, 0, true)).toBe("process-tool");
 		expect(findActiveTranscriptProcessBlockId(blocks, 0, false)).toBeNull();
 		expect(findActiveTranscriptProcessBlockId(blocks, 2, true)).toBeNull();
 	});

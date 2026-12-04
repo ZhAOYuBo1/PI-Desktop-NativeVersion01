@@ -8,7 +8,7 @@
 
 :root {
   --cp-font-ui: "OPPO Sans 4.0", "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
-  --cp-font-mono: "IBM Plex Mono", "Cascadia Mono", "Segoe UI Mono", Consolas, ui-monospace, monospace;
+  --cp-font-mono: "IBM Plex Mono", "Cascadia Mono", "Segoe UI Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", ui-monospace, monospace;
 
   font-family: var(--cp-font-ui);
   font-variant-numeric: tabular-nums;
@@ -547,7 +547,14 @@ button { color: inherit; }
   margin: var(--cp-space-sm) 0 0;
   padding-top: var(--cp-space-sm);
   border-top: 1px solid var(--cp-surface-secondary);
+  font-family: var(--cp-font-mono);
   white-space: pre-wrap;
+}
+
+.tool-block pre code,
+.message-code-block pre code,
+.message-rich-text pre code {
+  font: inherit;
 }
 
 .composer textarea {
@@ -2426,6 +2433,13 @@ button { color: inherit; }
   tab-size: 2;
   white-space: pre;
 }
+.message-rich-text pre,
+.transcript-event-disclosure pre,
+.system-output-content pre,
+.diff-output,
+.terminal-output {
+  font-family: var(--cp-font-mono);
+}
 .message-user .message-actions {
   align-self: flex-end;
   margin-right: 0;
@@ -2577,22 +2591,28 @@ button { color: inherit; }
   background: transparent;
   color: var(--cp-ink-secondary);
 }
-.thinking-block summary {
+.thinking-block .thinking-summary {
   display: flex;
+  width: 100%;
   min-height: 28px;
   min-width: 0;
   align-items: center;
   gap: var(--cp-space-xs);
   padding: 0 var(--cp-space-xs);
+  border: 0;
   border-radius: var(--cp-radius-sm);
+  background: transparent;
+  color: inherit;
   cursor: pointer;
+  font-family: inherit;
   font-size: var(--cp-text-meta);
   font-weight: 600;
+  text-align: left;
 }
-.thinking-block summary:hover,
-.thinking-block summary:focus-visible { outline: 0; background: color-mix(in oklab, var(--cp-ink) 4.5%, transparent); }
-.thinking-block summary > span { flex: none; }
-.thinking-block summary > small { min-width: 0; overflow: hidden; color: var(--cp-ink-muted); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.thinking-block .thinking-summary:hover,
+.thinking-block .thinking-summary:focus-visible { outline: 0; background: color-mix(in oklab, var(--cp-ink) 4.5%, transparent); }
+.thinking-block .thinking-summary > span { flex: none; }
+.thinking-block .thinking-summary > small { min-width: 0; overflow: hidden; color: var(--cp-ink-muted); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 .thinking-block p {
   min-width: 0;
   margin: var(--cp-space-xs) 0 var(--cp-space-sm) var(--cp-space-lg);
@@ -8776,7 +8796,7 @@ body {
   color: currentColor;
 }
 
-.thinking-block summary > .pi-inline-mark,
+.thinking-block .thinking-summary > .pi-inline-mark,
 .transcript-event-rail .pi-inline-mark {
   width: 13px;
   height: 13px;
