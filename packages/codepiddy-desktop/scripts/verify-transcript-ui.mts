@@ -166,13 +166,37 @@ async function verifyTranscriptUi(page) {
   const expandedBefore = await page.locator(".session-explorer-project-sessions").count();
   const demoSession = page.locator(".session-explorer-row-main").filter({ hasText: "\u767B\u5F55\u5B9E\u73B0" }).first();
   if (await demoSession.count()) await demoSession.click();
-  else await page.locator(".agent-row").filter({ hasText: "Coding Agent" }).first().click();
+  else await page.locator(".agent-row").filter({ hasText: "Pi Session" }).first().click();
   await page.waitForFunction(() => document.querySelectorAll(".session-explorer-project .session-explorer-row").length === 3, void 0, { timeout: 6000 });
   const projectNamesAfter = await page.locator(".session-explorer-project-main span").allInnerTexts();
   const expandedAfter = await page.locator(".session-explorer-project-sessions").count();
   assert(JSON.stringify(projectNamesAfter) === JSON.stringify(projectNamesBefore), `\u5207\u6362 Session \u4E0D\u5E94\u628A\u5F53\u524D\u9879\u76EE\u79FB\u5230\u9876\u90E8\u6216\u91CD\u6392\u9879\u76EE\uFF1A${JSON.stringify(projectNamesBefore)} -> ${JSON.stringify(projectNamesAfter)}; errors: ${pageErrors.join(" | ")}`);
   assert(expandedAfter === expandedBefore, "\u5207\u6362 Session \u4E0D\u5E94\u6536\u8D77\u6240\u6709\u9879\u76EE");
   assert(await page.locator(".session-explorer-project.current .session-explorer-row.selected").count() === 1, "\u5F53\u524D\u9879\u76EE\u7684 Session \u5217\u8868\u4E2D\u5E94\u53EA\u6709\u4E00\u4E2A\u5F53\u524D\u9009\u4E2D\u9879");
+  await page.getByRole("button", { name: "Agent \u64CD\u4F5C" }).click();
+  await page.getByRole("menuitem", { name: "\u4F1A\u8BDD\u6811\u4E0E Fork" }).click();
+  const sessionTreeModal = page.locator(".session-tree-modal");
+  await sessionTreeModal.getByRole("heading", { name: "\u4F1A\u8BDD\u6811" }).waitFor({ state: "visible", timeout: 6000 });
+  const sessionTreeText = await sessionTreeModal.innerText();
+  assert(!sessionTreeText.includes("Coding Agent") && !sessionTreeText.includes("\u672A\u547D\u540D\u4F1A\u8BDD"), "\u4F1A\u8BDD\u6811\u4E0D\u5E94\u518D\u5C55\u793A\u65E7\u89D2\u8272\u540D\u6216\u5185\u90E8\u5360\u4F4D\u540D");
+
+  await sessionTreeModal.getByRole("button", { name: "\u4F1A\u8BDD\u7EDF\u8BA1", exact: true }).click();
+  const sessionStatsModal = page.locator(".session-stats-modal");
+  await sessionStatsModal.getByRole("heading", { name: "\u4F1A\u8BDD\u7EDF\u8BA1" }).waitFor({ state: "visible", timeout: 6000 });
+  const sessionStatsText = await sessionStatsModal.innerText();
+  assert(!sessionStatsText.includes("Coding Agent") && !sessionStatsText.includes("\u672A\u547D\u540D\u4F1A\u8BDD"), "\u4F1A\u8BDD\u7EDF\u8BA1\u4E0D\u5E94\u518D\u5C55\u793A\u65E7\u89D2\u8272\u540D\u6216\u5185\u90E8\u5360\u4F4D\u540D");
+  await page.keyboard.press("Escape");
+
+  await sessionTreeModal.getByRole("button", { name: "\u5206\u4EAB", exact: true }).click();
+  const sessionShareModal = page.locator(".session-share-modal");
+  await sessionShareModal.getByRole("heading", { name: "\u5206\u4EAB\u4F1A\u8BDD" }).waitFor({ state: "visible", timeout: 6000 });
+  const sessionShareText = await sessionShareModal.innerText();
+  assert(!sessionShareText.includes("Coding Agent") && !sessionShareText.includes("\u672A\u547D\u540D\u4F1A\u8BDD"), "\u5206\u4EAB\u5F39\u7A97\u4E0D\u5E94\u518D\u5C55\u793A\u65E7\u89D2\u8272\u540D\u6216\u5185\u90E8\u5360\u4F4D\u540D");
+  assert(await sessionShareModal.locator(".session-share-summary").count() === 0, "\u5206\u4EAB\u5F39\u7A97\u4E0D\u5E94\u4FDD\u7559\u65E7\u89D2\u8272\u6458\u8981\u5757");
+  await sessionShareModal.getByRole("button", { name: "\u5206\u4EAB\u4F1A\u8BDD", exact: true }).click();
+  await sessionShareModal.getByText("\u5206\u4EAB\u94FE\u63A5\u5DF2\u751F\u6210").waitFor({ state: "visible", timeout: 6000 });
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
   const selectedBackground = await page.locator(".session-explorer-row.selected").first().evaluate((element) => getComputedStyle(element).backgroundColor);
   const rgb = selectedBackground.match(/\d+/g)?.map(Number) ?? [];
   assert(rgb.length < 3 || !((rgb[2] ?? 0) > (rgb[0] ?? 0) + 12 && (rgb[2] ?? 0) > (rgb[1] ?? 0) + 12), "\u9009\u4E2D\u6001\u4E0D\u5E94\u662F\u84DD\u8272\u8C03");
@@ -536,6 +560,33 @@ async function verifyTranscriptUi(page) {
   await replayButton.click();
   const composer = page.locator(".composer textarea").first();
   assert((await composer.inputValue()).includes("\u6309\u7167\u4EA4\u63A5\u6587\u6863\u5B9E\u73B0\u767B\u5F55\u529F\u80FD"), "T14 \u91CD\u653E\u5E94\u56DE\u586B\u539F\u7528\u6237\u6D88\u606F");
+  await composer.fill("\u7B2C\u4E00\u884C caret\n\u7B2C\u4E8C\u884C https://example.com/path\n\u7B2C\u4E09\u884C");
+  await page.waitForTimeout(150);
+  const composerAlignment = await page.evaluate(() => {
+    const input = document.querySelector(".composer-textarea");
+    const echo = document.querySelector(".composer-textarea-echo");
+    if (!(input instanceof HTMLTextAreaElement) || !(echo instanceof HTMLElement)) return null;
+    const inputStyle = getComputedStyle(input);
+    const echoStyle = getComputedStyle(echo);
+    const inputBox = input.getBoundingClientRect();
+    const echoBox = echo.getBoundingClientRect();
+    return {
+      fontSizeMatches: inputStyle.fontSize === echoStyle.fontSize,
+      lineHeightMatches: inputStyle.lineHeight === echoStyle.lineHeight,
+      fontFamilyMatches: inputStyle.fontFamily === echoStyle.fontFamily,
+      heightDelta: Math.abs(inputBox.height - echoBox.height),
+      scrollDelta: Math.abs(input.scrollTop - echo.scrollTop),
+    };
+  });
+  assert(
+    composerAlignment !== null &&
+      composerAlignment.fontSizeMatches &&
+      composerAlignment.lineHeightMatches &&
+      composerAlignment.fontFamilyMatches &&
+      composerAlignment.heightDelta <= 0.5 &&
+      composerAlignment.scrollDelta <= 0.5,
+    "\u8F93\u5165\u6846 caret \u4E0E echo \u6587\u5B57\u5FC5\u987B\u4F7F\u7528\u76F8\u540C\u5B57\u4F53\u884C\u9AD8\uFF0C\u4E14\u6EDA\u52A8\u4F4D\u7F6E\u540C\u6B65",
+  );
   await page.evaluate(() => window.__emitAgentEvent({ type: "agent_status", status: "idle" }));
   await page.waitForTimeout(100);
   await page.evaluate(() => window.__emitAgentEvent({ type: "agent_history", entries: [{ id: "history-user", type: "message", timestamp: Date.now(), message: { role: "user", content: "\u91CD\u65B0\u8FDB\u5165\u540E\u7684\u5386\u53F2" } }, { id: "history-thinking", type: "message", timestamp: Date.now() + 1, message: { role: "assistant", content: [{ type: "thinking", thinking: "\u91CD\u65B0\u52A0\u8F7D\u540E\u4ECD\u4FDD\u7559\u7684\u601D\u8003" }], stopReason: "stop" } }, { id: "history-answer", type: "message", timestamp: Date.now() + 2, message: { role: "assistant", content: [{ type: "text", text: "\u5386\u53F2\u56DE\u7B54\u6B63\u6587" }], provider: "deepseek", model: "deepseek-flash", responseModel: "deepseek-flash-2026-11-01", thinkingLevel: "high", usage: { input: 3337, output: 3126, cacheRead: 222e3, cacheWrite: 0, reasoning: 1710, totalTokens: 228463, cost: { input: 0.001, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.003, totalFromProvider: true } }, stopReason: "stop" } }, { id: "history-model-after-answer", type: "model_change", timestamp: Date.now() + 3, provider: "history", modelId: "deepseek-after-answer" }, { id: "history-thinking-after-answer", type: "thinking_level_change", timestamp: Date.now() + 4, thinkingLevel: "max" }, { id: "history-context-after-answer", type: "context_edit", timestamp: Date.now() + 5, targetId: "history-context-after-answer", replacement: "\u56DE\u7B54\u540E\u7684\u4E0A\u4E0B\u6587\u4E8B\u4EF6" }] }));
@@ -581,7 +632,7 @@ async function verifyTranscriptUi(page) {
   if (await trustLaterAgain.count() > 0) await trustLaterAgain.click();
   const demoSessionAgain = page.locator(".session-explorer-row-main").filter({ hasText: "\u767B\u5F55\u5B9E\u73B0" }).first();
   if (await demoSessionAgain.count()) await demoSessionAgain.click();
-  else await page.locator(".agent-row").filter({ hasText: "Coding Agent" }).first().click();
+  else await page.locator(".agent-row").filter({ hasText: "Pi Session" }).first().click();
   await page.waitForTimeout(250);
   await expandProcessGroups(page);
   assert(await page.locator(".message-assistant .assistant-thinking-part").first().getAttribute("open") !== null, "T12 \u8BE6\u7EC6\u6A21\u5F0F\u5E94\u9ED8\u8BA4\u5C55\u5F00 thinking");

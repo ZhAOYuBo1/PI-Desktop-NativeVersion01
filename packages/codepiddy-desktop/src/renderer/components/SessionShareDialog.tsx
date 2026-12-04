@@ -5,8 +5,6 @@ import { ModalShell } from "./modal-shell.tsx";
 import { StateBlock } from "./state-block.tsx";
 
 export function SessionShareDialog({
-	displayName,
-	sessionName,
 	busy,
 	result,
 	error,
@@ -14,8 +12,6 @@ export function SessionShareDialog({
 	onClose,
 	onOpenUrl,
 }: {
-	displayName: string;
-	sessionName: string | null;
 	busy: boolean;
 	result: ShareAgentSessionResult | null;
 	error: string | null;
@@ -98,10 +94,6 @@ export function SessionShareDialog({
 					<StateBlock tone="warning" icon="warning" title="分享前请确认内容">
 						会话可能包含代码、文件路径、命令输出和凭据片段。分享链接可能被拿到链接的人查看。
 					</StateBlock>
-					<div className="session-share-summary">
-						<span>{displayName}</span>
-						<strong>{sessionName || "未命名会话"}</strong>
-					</div>
 					{error ? (
 						<StateBlock tone="error" title="分享失败">
 							{error}

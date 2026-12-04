@@ -229,19 +229,15 @@ interface SessionPanelState {
 	projectId: string;
 	workItemId: string;
 	role: AgentRole;
-	displayName: string;
 	snapshot: AgentSessionSnapshot;
 }
 
 interface SessionStatsDialogState {
 	locator: AgentInstanceLocator;
-	displayName: string;
 }
 
 interface SessionShareDialogState {
 	locator: AgentInstanceLocator;
-	displayName: string;
-	sessionName: string | null;
 	result: ShareAgentSessionResult | null;
 	error: string | null;
 }
@@ -5081,12 +5077,12 @@ export function App() {
 				}
 				if (name === "session") {
 					setDrafts((current) => ({ ...current, [agentId]: "" }));
-					await openSessionStats(locator, slot.displayName);
+					await openSessionStats(locator);
 					return;
 				}
 				if (name === "share") {
 					setDrafts((current) => ({ ...current, [agentId]: "" }));
-					await openSessionShare(locator, slot.displayName);
+					await openSessionShare(locator);
 					return;
 				}
 				if (name === "fork" || name === "tree") {
@@ -5276,7 +5272,6 @@ export function App() {
 				projectId: project.id,
 				workItemId: workItem.id,
 				role: slot.role,
-				displayName: slot.displayName,
 				snapshot: demoSessionSnapshot,
 			});
 			return;
@@ -5293,7 +5288,6 @@ export function App() {
 			const snapshot = await window.codepiddy.getAgentSessionSnapshot(locator);
 			setSessionPanel({
 				...locator,
-				displayName: slot.displayName,
 				snapshot,
 			});
 			setAgentSessionSnapshots((current) => ({ ...current, [slot.currentInstanceId!]: snapshot }));
@@ -5607,8 +5601,8 @@ export function App() {
 		}
 	}
 
-	async function openSessionStats(locator: AgentInstanceLocator, displayName: string): Promise<void> {
-		setSessionStatsDialog({ locator, displayName });
+	async function openSessionStats(locator: AgentInstanceLocator): Promise<void> {
+		setSessionStatsDialog({ locator });
 		setSessionStatsLoading(true);
 		setSessionStats(demoMode ? demoSessionStats : null);
 		if (demoMode || !("codepiddy" in window)) {
@@ -5625,15 +5619,9 @@ export function App() {
 		}
 	}
 
-	async function openSessionShare(
-		locator: AgentInstanceLocator,
-		displayName: string,
-		sessionName?: string | null,
-	): Promise<void> {
+	async function openSessionShare(locator: AgentInstanceLocator): Promise<void> {
 		setSessionShareDialog({
 			locator,
-			displayName,
-			sessionName: sessionName ?? agentSessionSnapshots[locator.agentInstanceId]?.sessionName ?? null,
 			result: null,
 			error: null,
 		});
@@ -6796,7 +6784,7 @@ export function App() {
 													setResetAgentDialog({ workItem: selectedWorkItem, slot });
 												}}
 											>
-												重置 Agent
+												重置运行实例
 											</button>
 										</div>
 									) : null}
@@ -7195,15 +7183,12 @@ export function App() {
 												<ContextGauge
 													snapshot={sessionSnapshot}
 													onClick={() =>
-														void openSessionStats(
-															{
-																agentInstanceId: agentId,
-																projectId: project.id,
-																workItemId: selectedWorkItem.id,
-																role: slot.role,
-															},
-															slot.displayName,
-														)
+														void openSessionStats({
+															agentInstanceId: agentId,
+															projectId: project.id,
+															workItemId: selectedWorkItem.id,
+															role: slot.role,
+														})
 													}
 												/>
 											</div>
@@ -7269,8 +7254,8 @@ export function App() {
 								<div className="state-mark state-mark-muted">
 									<AppIcon name="plug" size={18} />
 								</div>
-								<h2>{slot.displayName}</h2>
-								<p>这个 Slot 尚未创建 Agent Instance。</p>
+								<h2>{selectedPiSession ? sessionDisplayName(selectedPiSession.name) : "Pi Session"}</h2>
+								<p>当前会话尚未创建运行实例。</p>
 							</div>
 							<div className="composer disabled-composer">
 								<span>创建 Agent 后即可开始对话</span>
@@ -7368,10 +7353,11 @@ export function App() {
 		setPiSessionDeleteTarget({ projectRoot, row });
 	};
 	const useWindowOverlay = "codepiddy" in window && window.codepiddy.platform === "win32";
+	const useWindowMaterial = useWindowOverlay && window.codepiddy.windowMaterial === "acrylic";
 	const selectedAuthProvider = authProviders.find((provider) => provider.id === authProviderId) ?? null;
 	return (
 		<div
-			className={`app-shell${useWindowOverlay ? " windows-overlay" : ""}${sidebarVisible ? "" : " sidebar-collapsed"}`}
+			className={`app-shell${useWindowOverlay ? " windows-overlay" : ""}${useWindowMaterial ? " window-material" : ""}${sidebarVisible ? "" : " sidebar-collapsed"}`}
 			style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}
 		>
 			{useWindowOverlay ? (
@@ -7576,8 +7562,8 @@ export function App() {
 			) : null}
 			{sessionPanel ? (
 				<ModalShell
-					title={`${sessionPanel.displayName} 会话树`}
-					description={`当前会话：${sessionPanel.snapshot.sessionName || "未命名会话"}`}
+					title="会话树"
+					description="查看当前 Pi Session 的消息节点和分支。"
 					onClose={() => setSessionPanel(null)}
 					closeDisabled={sessionPanelLoading}
 					width="xl"
@@ -7591,16 +7577,12 @@ export function App() {
 								type="button"
 								disabled={sessionPanelLoading}
 								onClick={() =>
-									void openSessionShare(
-										{
-											agentInstanceId: sessionPanel.agentInstanceId,
-											projectId: sessionPanel.projectId,
-											workItemId: sessionPanel.workItemId,
-											role: sessionPanel.role,
-										},
-										sessionPanel.displayName,
-										sessionPanel.snapshot.sessionName ?? null,
-									)
+									void openSessionShare({
+										agentInstanceId: sessionPanel.agentInstanceId,
+										projectId: sessionPanel.projectId,
+										workItemId: sessionPanel.workItemId,
+										role: sessionPanel.role,
+									})
 								}
 							>
 								<AppIcon name="share" size={13} /> 分享
@@ -7610,15 +7592,12 @@ export function App() {
 								type="button"
 								disabled={sessionPanelLoading}
 								onClick={() =>
-									void openSessionStats(
-										{
-											agentInstanceId: sessionPanel.agentInstanceId,
-											projectId: sessionPanel.projectId,
-											workItemId: sessionPanel.workItemId,
-											role: sessionPanel.role,
-										},
-										sessionPanel.displayName,
-									)
+									void openSessionStats({
+										agentInstanceId: sessionPanel.agentInstanceId,
+										projectId: sessionPanel.projectId,
+										workItemId: sessionPanel.workItemId,
+										role: sessionPanel.role,
+									})
 								}
 							>
 								<AppIcon name="checklist" size={13} /> 会话统计
@@ -7704,7 +7683,6 @@ export function App() {
 						)}
 					</div>
 					<div className="session-tree-footer">
-						<code>{sessionPanel.snapshot.sessionName || `未命名会话 · ${sessionPanel.snapshot.sessionId}`}</code>
 						<button className="secondary-button" type="button" onClick={() => setSessionPanel(null)}>
 							关闭
 						</button>
@@ -7713,7 +7691,6 @@ export function App() {
 			) : null}
 			{sessionStatsDialog ? (
 				<SessionStatsDialog
-					displayName={sessionStatsDialog.displayName}
 					stats={sessionStats}
 					loading={sessionStatsLoading}
 					onClose={() => setSessionStatsDialog(null)}
@@ -7721,8 +7698,6 @@ export function App() {
 			) : null}
 			{sessionShareDialog ? (
 				<SessionShareDialog
-					displayName={sessionShareDialog.displayName}
-					sessionName={sessionShareDialog.sessionName}
 					busy={sessionShareBusy}
 					result={sessionShareDialog.result}
 					error={sessionShareDialog.error}
@@ -7881,8 +7856,8 @@ export function App() {
 			) : null}
 			{resetAgentDialog ? (
 				<ModalShell
-					title={`重置 ${resetAgentDialog.slot.displayName}？`}
-					description="当前会话会归档到本地运行目录，然后为这个 Slot 创建一个全新的 Agent Instance。项目文件不会被删除。"
+					title="重置当前会话？"
+					description="当前会话会归档到本地运行目录，然后创建新的运行实例。项目文件不会被删除。"
 					onClose={() => setResetAgentDialog(null)}
 					closeDisabled={busy}
 					width="sm"

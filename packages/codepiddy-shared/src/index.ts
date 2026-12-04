@@ -507,6 +507,7 @@ export interface AgentClientEvent {
 
 export interface CodePIddyClientApi extends ProjectClientApi {
 	platform: string;
+	windowMaterial: "acrylic" | "none";
 	createAgent(input: CreateAgentInput): Promise<ProjectSummary>;
 	activateAgent(input: AgentInstanceLocator): Promise<void>;
 	sendAgentPrompt(input: SendAgentPromptInput): Promise<void>;

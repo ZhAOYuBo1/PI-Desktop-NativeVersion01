@@ -82,7 +82,7 @@ async function captureDemoViews(): Promise<void> {
 		await page.goto(`${DEV_SERVER_URL}/?demo=1`, { waitUntil: "networkidle" });
 		await page.waitForTimeout(900);
 		await dismissProjectTrustPrompt(page);
-		await page.locator(".agent-row").filter({ hasText: "Coding Agent" }).first().click();
+		await page.locator(".session-explorer-row-main").filter({ hasText: "登录实现" }).first().click();
 		await page.waitForTimeout(800);
 		await ensureWorkPanelOpen(page);
 
@@ -143,7 +143,7 @@ async function captureElectronViews(): Promise<void> {
 		await page.getByRole("button", { name: "创建", exact: true }).click();
 		const workItem = page.locator(".work-item-row").filter({ hasText: "Pi Session" });
 		await workItem.waitFor();
-		const codingRow = page.locator(".agent-row").filter({ hasText: "Coding Agent" }).first();
+		const codingRow = page.locator(".agent-row").filter({ hasText: "Pi Session" }).first();
 		if (!(await codingRow.isVisible())) {
 			await workItem.locator(".chevron-button").click();
 			await codingRow.waitFor();

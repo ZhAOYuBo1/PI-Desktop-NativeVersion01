@@ -133,7 +133,7 @@ input.on("line", (line) => {
 		case "get_state":
 			reply("get_state", id, {
 				sessionId: "shot-session",
-				sessionName: "Coding Agent",
+				sessionName: "登录实现",
 				sessionFile: "shot-session.jsonl",
 				messageCount: messages.length,
 				pendingMessageCount: 0,

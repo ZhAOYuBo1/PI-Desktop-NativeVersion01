@@ -168,6 +168,7 @@ import { PromptTemplateManager } from "./prompt-templates.ts";
 import { RecentProjectStore } from "./recent-project-store.ts";
 import { AppSettingsStore, resolvePiAgentDir } from "./settings-store.ts";
 import { SingleFlightMap } from "./single-flight.ts";
+import { resolveWindowMaterial } from "./window-material.ts";
 import { readWindowsTerminalProfile, type TerminalCursorStyle } from "./windows-terminal.ts";
 
 const channels = {
@@ -2538,15 +2539,14 @@ function createWindow(stateStore: RecentProjectStore): BrowserWindow {
 			: null;
 	/**
 	 * Windows 11 22H2（build 22621）起才有系统背景材质。侧栏毛玻璃由这层材质提供，
-	 * 渲染层只叠 tint + sheen；旧系统退回实色白底，避免标题栏和主区颜色断层。
+	 * 渲染层只叠 tint + sheen；旧系统或关闭透明效果时退回实色 rail。
 	 */
-	function supportsWindowsBackgroundMaterial(): boolean {
-		if (process.platform !== "win32") return false;
-		const build = Number(process.getSystemVersion().split(".")[2] ?? "0");
-		return Number.isFinite(build) && build >= 22621;
-	}
-
-	const useBackgroundMaterial = supportsWindowsBackgroundMaterial();
+	const windowMaterial = resolveWindowMaterial({
+		platform: process.platform,
+		systemVersion: process.getSystemVersion(),
+		prefersReducedTransparency: nativeTheme.prefersReducedTransparency || nativeTheme.inForcedColorsMode,
+	});
+	const useBackgroundMaterial = windowMaterial === "acrylic";
 	const window = new BrowserWindow({
 		width: visibleBounds?.width ?? 1320,
 		height: visibleBounds?.height ?? 860,
@@ -2574,6 +2574,7 @@ function createWindow(stateStore: RecentProjectStore): BrowserWindow {
 			nodeIntegration: false,
 			preload: path.join(app.getAppPath(), "dist", "preload", "index.cjs"),
 			sandbox: true,
+			additionalArguments: [`--codepiddy-window-material=${windowMaterial}`],
 		},
 	});
 	window.once("ready-to-show", () => window.show());

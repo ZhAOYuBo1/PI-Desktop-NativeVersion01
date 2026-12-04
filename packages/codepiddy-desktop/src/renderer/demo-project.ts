@@ -19,7 +19,7 @@ export const demoProject: ProjectSummary = {
 					createdAt: "2026-09-16T02:00:00.000Z",
 					directoryPath: "C:\\Projects\\CodePIddy",
 					agentSlots: [
-						{ role: "coding", displayName: "Coding Agent", status: "running", currentInstanceId: "CODE-001" },
+						{ role: "coding", displayName: "Pi Session", status: "running", currentInstanceId: "CODE-001" },
 					],
 				},
 			],

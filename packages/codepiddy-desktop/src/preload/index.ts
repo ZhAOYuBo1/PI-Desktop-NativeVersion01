@@ -211,8 +211,10 @@ const channels = {
 	sendAgentPrompt: "codepiddy:agent:prompt",
 } as const;
 
+const windowMaterialArgument = process.argv.find((argument) => argument.startsWith("--codepiddy-window-material="));
 const api: CodePIddyClientApi = {
 	platform: process.platform,
+	windowMaterial: windowMaterialArgument === "--codepiddy-window-material=acrylic" ? "acrylic" : "none",
 	listRecentProjects: () => ipcRenderer.invoke(channels.listRecentProjects),
 	reorderRecentProjects: (projectRoots: string[]) => ipcRenderer.invoke(channels.reorderRecentProjects, projectRoots),
 	getStartupProject: () => ipcRenderer.invoke(channels.getStartupProject),

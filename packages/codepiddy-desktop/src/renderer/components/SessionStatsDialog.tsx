@@ -25,12 +25,10 @@ function cacheWarmingModeLabel(mode: "off" | "streaming" | "idle"): string {
 }
 
 export function SessionStatsDialog({
-	displayName,
 	stats,
 	loading,
 	onClose,
 }: {
-	displayName: string;
 	stats: AgentSessionStats | null;
 	loading: boolean;
 	onClose(): void;
@@ -42,7 +40,7 @@ export function SessionStatsDialog({
 			: (stats.contextUsage.tokens / stats.contextUsage.contextWindow) * 100);
 	return (
 		<ModalShell
-			title={`${displayName} 会话统计`}
+			title="会话统计"
 			description="统计覆盖当前 Session 的全部历史，包括已经压缩掉的上下文。"
 			onClose={onClose}
 			width="md"
