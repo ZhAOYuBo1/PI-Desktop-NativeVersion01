@@ -41,6 +41,14 @@ async function validateRuntime(packageRoot) {
 		"dist/index.js",
 		"dist/core/slash-commands.js",
 		"dist/bundle/cli.js",
+		"dist/bundle/index.js",
+		"dist/core/export-html/template.html",
+		"dist/core/export-html/template.css",
+		"dist/core/export-html/template.js",
+		"dist/core/export-html/vendor/marked.min.js",
+		"dist/core/export-html/vendor/highlight.min.js",
+		"dist/modes/interactive/theme/light.json",
+		"dist/modes/interactive/theme/dark.json",
 	];
 	for (const relative of required) {
 		if (!existsSync(path.join(packageRoot, relative))) throw new Error(`Missing runtime file: ${relative}`);
@@ -75,9 +83,10 @@ try {
 	const sourcePackageRoot = path.join(stagingRoot, "node_modules", ...officialPackage.split("/"));
 	await validateRuntime(sourcePackageRoot);
 
-	await rm(path.join(runtimeRoot, "dist", "bundle"), { recursive: true, force: true });
-	await cp(path.join(sourcePackageRoot, "dist", "bundle"), path.join(runtimeRoot, "dist", "bundle"), {
+	await rm(path.join(runtimeRoot, "dist"), { recursive: true, force: true });
+	await cp(path.join(sourcePackageRoot, "dist"), path.join(runtimeRoot, "dist"), {
 		recursive: true,
+		filter: (sourcePath) => !sourcePath.endsWith(".map") && !sourcePath.endsWith(".d.ts"),
 	});
 
 	const officialManifest = JSON.parse(await readFile(path.join(sourcePackageRoot, "package.json"), "utf8"));

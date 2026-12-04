@@ -1,13 +1,12 @@
 # Pi Coding Agent Runtime
 
-This directory is the fixed built-in Pi runtime used by CodePIddy. It is intentionally
-checked in and is not updated by `npm run build`.
+CodePIddy 的固定内置 Pi runtime。该目录不是另一套 Agent 实现，而是官方
+`@earendil-works/pi-coding-agent` 的版本锁定和打包入口。
 
-- Current version: `1.1.0`
-- Source package: `@earendil-works/pi-coding-agent@1.1.0`
-- Contents: `dist/bundle` and the package manifest
-- Update process: replace these files manually with the desired published package, update
-  the manifest, and verify the RPC smoke test before committing.
+- 版本与依赖以 `package.json` / `package-lock.json` 为准。
+- `dist` 必须镜像官方 runtime 的完整运行文件：bundle、core、theme、assets 和 HTML 导出模板。
+- 不提交 `.map`、`.d.ts` 等仅用于开发的文件。
+- 更新命令：`npm run update:pi-runtime -- <version>`。
+- 打包前运行：`npm run build:codepiddy-runtime`，缺失 runtime 资源会直接失败。
 
-The client build only copies this directory. It never installs or selects a newer Pi
-version during the build.
+客户端只使用这里的固定版本，不会在启动或构建时自动升级 Pi。

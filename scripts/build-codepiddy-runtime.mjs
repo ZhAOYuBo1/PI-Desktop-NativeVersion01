@@ -14,6 +14,21 @@ if (!existsSync(path.join(runtimeRoot, "node_modules"))) {
 		"coding-agent-runtime is not hydrated. Run: npm install --prefix packages/coding-agent-runtime --ignore-scripts --omit=dev",
 	);
 }
+for (const required of [
+	"dist/index.js",
+	"dist/core/slash-commands.js",
+	"dist/bundle/cli.js",
+	"dist/bundle/index.js",
+	"dist/core/export-html/template.html",
+	"dist/core/export-html/template.css",
+	"dist/core/export-html/template.js",
+	"dist/core/export-html/vendor/marked.min.js",
+	"dist/core/export-html/vendor/highlight.min.js",
+	"dist/modes/interactive/theme/light.json",
+	"dist/modes/interactive/theme/dark.json",
+]) {
+	if (!existsSync(path.join(runtimeRoot, required))) throw new Error(`Bundled Pi runtime is missing: ${required}`);
+}
 
 const runtimeHelperNames = (await readdir(desktopScriptsRoot, { withFileTypes: true }))
 	.filter((entry) => entry.isFile() && /^pi-.+-helper\.mjs$/.test(entry.name))
