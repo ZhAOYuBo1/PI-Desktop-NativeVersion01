@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	isToolPlaceholderText,
 	parseToolArgs,
 	toolDetailRows,
 	toolFullOutputError,
@@ -11,6 +12,16 @@ describe("tool display (Pi core native tools only)", () => {
 		expect(parseToolArgs('{"path":"src/a.ts"}')).toEqual({ path: "src/a.ts" });
 		expect(parseToolArgs("not json")).toBeNull();
 		expect(parseToolArgs("")).toBeNull();
+	});
+
+	it("recognizes transient stream placeholders without hiding real output", () => {
+		expect(isToolPlaceholderText("...")).toBe(true);
+		expect(isToolPlaceholderText("…\n")).toBe(true);
+		expect(isToolPlaceholderText("正在执行…")).toBe(true);
+		expect(isToolPlaceholderText("正在执行...")).toBe(true);
+		expect(isToolPlaceholderText("正在生成回复…")).toBe(true);
+		expect(isToolPlaceholderText("done...")).toBe(false);
+		expect(isToolPlaceholderText("正在执行命令\nresult")).toBe(false);
 	});
 
 	it("summarizes read / bash / edit / ls with native argument schemas", () => {

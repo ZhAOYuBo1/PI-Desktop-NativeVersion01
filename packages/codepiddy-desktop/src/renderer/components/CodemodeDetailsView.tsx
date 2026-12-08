@@ -1,4 +1,5 @@
 import { codemodeSourceFromArgs, parseCodemodeDetails } from "./codemode-details.ts";
+import { isToolPlaceholderText } from "./tool-display.ts";
 import { ToolIcon } from "./tool-icons.tsx";
 import type { ToolResultImage } from "./tool-result-images.ts";
 
@@ -61,8 +62,12 @@ export function CodemodeDetailsView({
 										</span>
 										{duration ? <small>{duration}</small> : null}
 									</div>
-									{call.args ? <code className="codemode-call-args">{call.args}</code> : null}
-									{call.error ? <pre className="codemode-call-error">{call.error}</pre> : null}
+									{call.args && !isToolPlaceholderText(call.args) ? (
+										<code className="codemode-call-args">{call.args}</code>
+									) : null}
+									{call.error && !isToolPlaceholderText(call.error) ? (
+										<pre className="codemode-call-error">{call.error}</pre>
+									) : null}
 								</div>
 							);
 						})}

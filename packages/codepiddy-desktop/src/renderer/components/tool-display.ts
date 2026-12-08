@@ -16,6 +16,8 @@ const NATIVE_TOOL_ACTIONS: Record<string, NativeToolAction> = {
 
 export type ToolArgs = Record<string, unknown>;
 
+const TOOL_PLACEHOLDER_TEXT = /^(?:\.{2,}|…|正在执行(?:中)?(?:\.{2,}|…)?|正在生成(?:回复)?(?:\.{2,}|…)?)$/u;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -29,6 +31,11 @@ export function parseToolArgs(raw: string): ToolArgs | null {
 	} catch {
 		return null;
 	}
+}
+
+/** 流式工具事件会短暂写入省略号占位；这类文本没有结果语义，不应出现在卡片里。 */
+export function isToolPlaceholderText(text: string): boolean {
+	return TOOL_PLACEHOLDER_TEXT.test(text.trim());
 }
 
 /** Pi 1.6.1+: truncated shell output could not be saved to a temp file. */

@@ -260,7 +260,7 @@ export interface ProcessDisclosureDecision {
 /**
  * 父过程组展开状态优先级：
  * 1. 用户手动展开/收起；
- * 2. 运行中或失败过程自动展开；
+ * 2. 运行中的过程自动展开；
  * 3. 已持久化的子卡查看状态继续托住父组；
  * 4. 当前任一子卡展开时托住父组；
  * 5. 其余完成态自动收起。
@@ -274,7 +274,7 @@ export function resolveProcessDisclosure(state: ProcessDisclosureState): Process
 		else if (state.detailHoldOpen && !hasExpandedDetail) detailHoldAction = "closed";
 	}
 	const effectiveDetailHold = state.detailHoldOpen && detailHoldAction !== "closed";
-	const collapsed =
-		state.manualCollapsed ?? !(state.active || state.errorCount > 0 || effectiveDetailHold || hasExpandedDetail);
+	// 失败数量只用于状态摘要。轮次结束后仍要自动折叠，避免一次失败让整组永久展开。
+	const collapsed = state.manualCollapsed ?? !(state.active || effectiveDetailHold || hasExpandedDetail);
 	return { collapsed, detailHoldAction };
 }

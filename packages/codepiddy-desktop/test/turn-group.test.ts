@@ -83,7 +83,7 @@ describe("in-place transcript blocks", () => {
 			});
 
 		expect(resolve({ active: true })).toEqual({ collapsed: false, detailHoldAction: "none" });
-		expect(resolve({ errorCount: 1 })).toEqual({ collapsed: false, detailHoldAction: "none" });
+		expect(resolve({ errorCount: 1 })).toEqual({ collapsed: true, detailHoldAction: "none" });
 		expect(resolve()).toEqual({ collapsed: true, detailHoldAction: "none" });
 		expect(resolve({ expandedDetails: new Map([["tool:auto", false]]) })).toEqual({
 			collapsed: false,
@@ -119,6 +119,27 @@ describe("in-place transcript blocks", () => {
 			expandedDetails: new Map(),
 		});
 		expect(afterChildClose).toEqual({ collapsed: true, detailHoldAction: "closed" });
+	});
+
+	it("auto-collapses a failed process group once the turn finishes", () => {
+		const blocks = buildInlineTranscriptBlocks(
+			[
+				{ id: "user", type: "user" },
+				{ id: "bad-tool", type: "tool" },
+				{ id: "answer", type: "assistant" },
+			],
+			blockOptions,
+		);
+		const process = blocks.find((block) => block.kind === "process");
+		expect(process?.kind === "process" ? process.errorCount : 0).toBe(1);
+		expect(
+			resolveProcessDisclosure({
+				active: false,
+				errorCount: 1,
+				detailHoldOpen: false,
+				expandedDetails: new Map(),
+			}),
+		).toEqual({ collapsed: true, detailHoldAction: "none" });
 	});
 
 	it("keeps process disclosure ids stable when earlier rows change", () => {

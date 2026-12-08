@@ -77,6 +77,7 @@ import { resolveDesktopSettingsCommand } from "./components/desktop-settings-com
 import { FileMentionMenu } from "./components/FileMentionMenu.tsx";
 import { isAbsoluteFilePath } from "./components/file-path.ts";
 import { ImageAttachmentEditor } from "./components/ImageAttachmentEditor.tsx";
+import { cachedImageUrl } from "./components/image-resource-cache.ts";
 import { McpSettings } from "./components/McpSettings.tsx";
 import { ModelCatalogSettings } from "./components/ModelCatalogSettings.tsx";
 import { ModelScopeSettings } from "./components/ModelScopeSettings.tsx";
@@ -147,6 +148,11 @@ import {
 	writeTranscriptDisclosure,
 	writeTranscriptScrollState,
 } from "./components/transcript-view-state.ts";
+import {
+	nextTranscriptVisibleLimit,
+	TRANSCRIPT_RENDER_PAGE_SIZE,
+	transcriptRenderStart,
+} from "./components/transcript-window.ts";
 import {
 	buildInlineTranscriptBlocks,
 	buildTranscriptTurnRows,
@@ -1372,17 +1378,12 @@ const TranscriptMessage = memo(function TranscriptMessage({
 									aria-label={`预览图片 ${image.name}`}
 									onClick={() => setImagePreviewIndex(index)}
 								>
-									<img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name} />
+									<img src={cachedImageUrl(image)} alt={image.name} loading="lazy" decoding="async" />
 								</button>
 							))}
 						</div>
 					) : null}
-					{item.type === "assistant" && item.status === "streaming" && !item.text && !item.thinking ? (
-						<output className="message-streaming-placeholder" aria-live="polite">
-							<span className="sr-only">Pi 正在生成回复</span>
-							<ActivitySpark />
-						</output>
-					) : item.type === "assistant" && hasRenderableAssistantParts(item) ? null : systemOutputIsLong ? (
+					{item.type === "assistant" && hasRenderableAssistantParts(item) ? null : systemOutputIsLong ? (
 						<details className="system-output-fold">
 							<summary>
 								<span>系统输出</span>
@@ -1514,10 +1515,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							}
 						>
 							<div className="message-image-preview">
-								<img
-									src={`data:${previewImage.mimeType};base64,${previewImage.data}`}
-									alt={previewImage.name}
-								/>
+								<img src={cachedImageUrl(previewImage)} alt={previewImage.name} decoding="async" />
 							</div>
 						</ModalShell>,
 						document.body,
@@ -1958,6 +1956,8 @@ const TranscriptTurns = memo(function TranscriptTurns({
 	const activeBlockId = keepsActivityWithLatestTurn
 		? findActiveTranscriptProcessBlockId(blocks, latestTurnStartIndex, running)
 		: null;
+	const inlineActivity = activity && activity.kind !== "working" && activity.kind !== "tool" ? activity : undefined;
+
 	const hasActiveFinalAssistant = Boolean(
 		keepsActivityWithLatestTurn &&
 			running &&
@@ -1983,7 +1983,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 						finalAssistantIds.has(block.entry.item.id);
 					return (
 						<div className={`transcript-row row-${block.entry.item.type}`} key={block.id}>
-							{activeFinalAssistant ? <InlineStatus activity={activity} /> : null}
+							{activeFinalAssistant && inlineActivity ? <InlineStatus activity={inlineActivity} /> : null}
 							{renderEntry(block.entry, block.entry.item.type === "assistant")}
 							{renderFooter(turn)}
 						</div>
@@ -2009,7 +2009,9 @@ const TranscriptTurns = memo(function TranscriptTurns({
 					</div>
 				);
 			})}
-			{running && activeBlockId === null && !hasActiveFinalAssistant ? <InlineStatus activity={activity} /> : null}
+			{running && activeBlockId === null && !hasActiveFinalAssistant && inlineActivity ? (
+				<InlineStatus activity={inlineActivity} />
+			) : null}
 		</>
 	);
 });
@@ -2082,6 +2084,7 @@ function ContextGauge({ snapshot, onClick }: { snapshot?: AgentSessionSnapshot; 
 		? `${usage.tokens === null ? "—" : formatTokenCount(usage.tokens)} / ${formatTokenCount(usage.contextWindow)}`
 		: "正在读取";
 	const roundedPercent = percent === null ? null : Math.min(100, Math.max(0, percent));
+	const percentLabel = roundedPercent === null ? "—" : String(Math.round(roundedPercent));
 	const tooltip = usage
 		? `上下文 ${label} · ${roundedPercent === null ? "等待下一次回复" : `已使用 ${Math.round(roundedPercent)}%`}`
 		: "正在读取上下文容量";
@@ -2097,8 +2100,8 @@ function ContextGauge({ snapshot, onClick }: { snapshot?: AgentSessionSnapshot; 
 				style={{ background: `conic-gradient(var(--context-gauge-color) ${roundedPercent ?? 0}%, #d9ded9 0)` }}
 				aria-hidden="true"
 			/>
-			<span className="context-gauge-value" aria-hidden="true">
-				{roundedPercent === null ? "—" : Math.round(roundedPercent)}
+			<span className={`context-gauge-value${percentLabel.length > 2 ? " is-compact" : ""}`} aria-hidden="true">
+				{percentLabel}
 			</span>
 			<span className="context-gauge-tooltip" role="tooltip">
 				<strong>上下文容量</strong>
@@ -2391,7 +2394,7 @@ function TranscriptMinimap({
 						<span className="transcript-minimap-preview" role="tooltip">
 							<strong>第 {marker.turn} 轮 · 你的消息</strong>
 							<span>{marker.preview}</span>
-							<small>点击跳到这条消息</small>
+							<small>点击平滑滚动到这条消息</small>
 						</span>
 					</button>
 				);
@@ -2685,7 +2688,13 @@ const TranscriptPane = memo(function TranscriptPane({
 	onScrollPosition(offset: number, pinnedToBottom: boolean): void;
 	onElement(agentId: string, element: HTMLDivElement | null): void;
 	onShowJumpChange(showJump: boolean): void;
-	onController(controller: { runJump: (position: () => void) => void; jumpToLatest: () => void } | null): void;
+	onController(
+		controller: {
+			runJump: (position: () => void) => void;
+			jumpToLatest: () => void;
+			jumpToEntry: (entryId: string) => void;
+		} | null,
+	): void;
 	searchOpen: boolean;
 	searchQuery: string;
 	onSearchQueryChange(query: string): void;
@@ -2693,10 +2702,35 @@ const TranscriptPane = memo(function TranscriptPane({
 	thinkingDisplayMode: ThinkingDisplayMode;
 	smoothStreaming: boolean;
 }) {
+	const windowLimitBySessionRef = useRef(new Map<string, number>());
+	const windowSessionRef = useRef(resetKey);
+	const [renderLimit, setRenderLimit] = useState(TRANSCRIPT_RENDER_PAGE_SIZE);
+	const activeRenderLimit =
+		windowSessionRef.current === resetKey
+			? renderLimit
+			: (windowLimitBySessionRef.current.get(resetKey) ?? TRANSCRIPT_RENDER_PAGE_SIZE);
+	const renderStart = useMemo(() => transcriptRenderStart(items, activeRenderLimit), [activeRenderLimit, items]);
+	const renderedItems = useMemo(() => items.slice(renderStart), [items, renderStart]);
+
+	useEffect(() => {
+		if (windowSessionRef.current === resetKey) return;
+		windowSessionRef.current = resetKey;
+		setRenderLimit(windowLimitBySessionRef.current.get(resetKey) ?? TRANSCRIPT_RENDER_PAGE_SIZE);
+	}, [resetKey]);
+
+	const updateRenderLimit = useCallback(
+		(nextLimit: number): void => {
+			const clamped = Math.min(items.length, Math.max(TRANSCRIPT_RENDER_PAGE_SIZE, nextLimit));
+			windowLimitBySessionRef.current.set(resetKey, clamped);
+			setRenderLimit(clamped);
+		},
+		[items.length, resetKey],
+	);
+
 	const scroll = useTranscriptScroll({
 		initialOffset,
 		isRunning: running,
-		contentLength: items.length,
+		contentLength: renderedItems.length,
 		visible,
 		resetKey,
 		onScrollPosition,
@@ -2708,10 +2742,34 @@ const TranscriptPane = memo(function TranscriptPane({
 	useEffect(() => {
 		onShowJumpChange(scroll.showJump);
 	}, [onShowJumpChange, scroll.showJump]);
+	const revealEntry = useCallback(
+		(entryId: string): void => {
+			const entryIndex = items.findIndex((item) => item.id === entryId);
+			if (entryIndex >= 0 && entryIndex < renderStart) updateRenderLimit(items.length - entryIndex);
+			const attempt = (remainingFrames: number): void => {
+				window.requestAnimationFrame(() => {
+					const root = scroll.scrollRef.current;
+					const target = root?.querySelector<HTMLElement>(`[data-transcript-entry-id="${CSS.escape(entryId)}"]`);
+					if (target && root) {
+						scroll.runJump(() => {
+							const baseTop = root.getBoundingClientRect().top;
+							const offset = target.getBoundingClientRect().top - baseTop + root.scrollTop;
+							const top = Math.max(0, offset - Math.min(24, root.clientHeight * 0.12));
+							root.scrollTo({ top, behavior: "smooth" });
+						});
+					} else if (remainingFrames > 0) {
+						attempt(remainingFrames - 1);
+					}
+				});
+			};
+			attempt(4);
+		},
+		[items, renderStart, scroll.runJump, scroll.scrollRef, updateRenderLimit],
+	);
 	useEffect(() => {
-		onController({ runJump: scroll.runJump, jumpToLatest: scroll.jumpToLatest });
+		onController({ runJump: scroll.runJump, jumpToLatest: scroll.jumpToLatest, jumpToEntry: revealEntry });
 		return () => onController(null);
-	}, [onController, scroll.runJump, scroll.jumpToLatest]);
+	}, [onController, revealEntry, scroll.runJump, scroll.jumpToLatest]);
 
 	const searchMatches = useMemo(
 		() => (searchQuery.trim() ? findTranscriptSearchMatches(items, searchQuery) : []),
@@ -2749,11 +2807,16 @@ const TranscriptPane = memo(function TranscriptPane({
 	}, [activeSearchItemId, searchMatches, searchOpen, searchQuery, scroll.scrollRef, visible]);
 	useEffect(() => {
 		if (!searchOpen || !activeSearchItemId) return;
+		const entryIndex = items.findIndex((item) => item.id === activeSearchItemId);
+		if (entryIndex >= 0 && entryIndex < renderStart) {
+			updateRenderLimit(items.length - entryIndex);
+			return;
+		}
 		const root = scroll.scrollRef.current;
 		const target = root?.querySelector<HTMLElement>(`[data-transcript-entry-id="${CSS.escape(activeSearchItemId)}"]`);
 		if (!target) return;
 		scroll.runJump(() => target.scrollIntoView({ block: "center", behavior: "auto" }));
-	}, [activeSearchItemId, scroll.runJump, searchOpen, scroll.scrollRef]);
+	}, [activeSearchItemId, items, renderStart, scroll.runJump, scroll.scrollRef, searchOpen, updateRenderLimit]);
 
 	return (
 		<div
@@ -2829,25 +2892,46 @@ const TranscriptPane = memo(function TranscriptPane({
 					{items.length === 0 ? (
 						<div className="transcript-placeholder compact" aria-hidden="true" />
 					) : (
-						<TranscriptTurns
-							sessionId={resetKey}
-							items={items}
-							assistantModel={assistantModel}
-							modelLabels={modelLabels}
-							activity={activity}
-							running={running}
-							forkEntryIds={forkEntryIds}
-							forkingEntryId={forkingEntryId}
-							onFork={onFork}
-							onOpenFile={onOpenFile}
-							onResolveFile={onResolveFile}
-							onReplay={onReplay}
-							onEditImage={onEditImage}
-							searchQuery={searchQuery}
-							activeSearchItemId={activeSearchItemId}
-							thinkingDisplayMode={thinkingDisplayMode}
-							smoothStreaming={smoothStreaming}
-						/>
+						<>
+							{renderStart > 0 ? (
+								<button
+									className="transcript-load-earlier"
+									type="button"
+									onClick={() => {
+										const root = scroll.scrollRef.current;
+										const previousHeight = root?.scrollHeight ?? 0;
+										const previousTop = root?.scrollTop ?? 0;
+										updateRenderLimit(
+											nextTranscriptVisibleLimit(items, activeRenderLimit, TRANSCRIPT_RENDER_PAGE_SIZE),
+										);
+										window.requestAnimationFrame(() => {
+											if (root) root.scrollTop = previousTop + (root.scrollHeight - previousHeight);
+										});
+									}}
+								>
+									加载更早消息 · 还有 {renderStart} 条
+								</button>
+							) : null}
+							<TranscriptTurns
+								sessionId={resetKey}
+								items={renderedItems}
+								assistantModel={assistantModel}
+								modelLabels={modelLabels}
+								activity={activity}
+								running={running}
+								forkEntryIds={forkEntryIds}
+								forkingEntryId={forkingEntryId}
+								onFork={onFork}
+								onOpenFile={onOpenFile}
+								onResolveFile={onResolveFile}
+								onReplay={onReplay}
+								onEditImage={onEditImage}
+								searchQuery={searchQuery}
+								activeSearchItemId={activeSearchItemId}
+								thinkingDisplayMode={thinkingDisplayMode}
+								smoothStreaming={smoothStreaming}
+							/>
+						</>
 					)}
 				</div>
 			</div>
@@ -3458,12 +3542,23 @@ export function App() {
 		if (agentId === activeAgentIdRef.current) activeTranscriptRef.current = element;
 	}, []);
 	const paneControllersRef = useRef(
-		new Map<string, { runJump: (position: () => void) => void; jumpToLatest: () => void }>(),
+		new Map<
+			string,
+			{
+				runJump: (position: () => void) => void;
+				jumpToLatest: () => void;
+				jumpToEntry: (entryId: string) => void;
+			}
+		>(),
 	);
 	const handlePaneController = useCallback(
 		(
 			agentId: string,
-			controller: { runJump: (position: () => void) => void; jumpToLatest: () => void } | null,
+			controller: {
+				runJump: (position: () => void) => void;
+				jumpToLatest: () => void;
+				jumpToEntry: (entryId: string) => void;
+			} | null,
 		): void => {
 			if (controller) paneControllersRef.current.set(agentId, controller);
 			else paneControllersRef.current.delete(agentId);
@@ -4839,10 +4934,16 @@ export function App() {
 	// 按条目 id 跳转：优先使用 pane ref，布局尚未回填时直接找当前可见转录视口。
 	function jumpToTranscriptMarker(entryId: string): void {
 		const agentId = activeAgentId;
+		if (!agentId) return;
+		const controller = paneControllersRef.current.get(agentId);
+		if (controller) {
+			controller.jumpToEntry(entryId);
+			return;
+		}
 		const element =
 			activeTranscriptRef.current ??
 			document.querySelector<HTMLDivElement>('.transcript-pane[data-visible="true"] .transcript');
-		if (!agentId || !element) return;
+		if (!element) return;
 		const scrollToTarget = (): void => {
 			const entry = element.querySelector<HTMLElement>(`[data-minimap-id="${CSS.escape(entryId)}"]`);
 			if (!entry) return;
@@ -4851,10 +4952,7 @@ export function App() {
 			const top = Math.max(0, offset - 24);
 			element.scrollTo({ top, behavior: "smooth" });
 		};
-		// 先解除贴底，避免程序滚动后被 follow 逻辑拉回底部。
-		const controller = paneControllersRef.current.get(agentId);
-		if (controller) controller.runJump(scrollToTarget);
-		else requestAnimationFrame(scrollToTarget);
+		requestAnimationFrame(scrollToTarget);
 	}
 
 	async function openProject(): Promise<void> {
@@ -7101,10 +7199,7 @@ export function App() {
 															title="打开图片编辑器"
 															onClick={() => setEditingImageAttachment({ agentId, image })}
 														>
-															<img
-																src={`data:${image.mimeType};base64,${image.data}`}
-																alt={image.name}
-															/>
+															<img src={cachedImageUrl(image)} alt={image.name} decoding="async" />
 															<span className="composer-image-edit-overlay">
 																<AppIcon name="edit" size={13} />
 																编辑

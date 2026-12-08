@@ -191,7 +191,14 @@ export const TerminalPane = memo(function TerminalPane({ projectRoot }: { projec
 					<Trash2 size={14} strokeWidth={2} />
 				</PanelIconButton>
 			</div>
-			<div className="terminal-host" ref={hostRef} />
+			<div className="terminal-stage">
+				<div className="terminal-host" ref={hostRef} />
+				{status === "starting" ? (
+					<output className="terminal-loading" aria-live="polite">
+						正在启动终端…
+					</output>
+				) : null}
+			</div>
 			{error ? <StateBlock compact tone="error" title={error} /> : null}
 		</div>
 	);

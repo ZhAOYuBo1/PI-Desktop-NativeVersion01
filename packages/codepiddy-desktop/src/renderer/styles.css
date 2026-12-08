@@ -485,6 +485,25 @@ button { color: inherit; }
   align-self: center;
 }
 
+.transcript-load-earlier {
+  display: block;
+  width: fit-content;
+  margin: 0 auto var(--cp-space-lg);
+  padding: var(--cp-space-xs) var(--cp-space-md);
+  border: 1px solid var(--cp-line-subtle);
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-surface-secondary);
+  color: var(--cp-ink-secondary);
+  font-size: var(--cp-text-meta);
+  cursor: pointer;
+}
+
+.transcript-load-earlier:hover,
+.transcript-load-earlier:focus-visible {
+  border-color: var(--cp-accent-ring);
+  color: var(--cp-accent);
+}
+
 .transcript-placeholder.compact {
   min-height: 100%;
 }
@@ -2707,7 +2726,6 @@ button { color: inherit; }
   to { opacity: 1; transform: translateY(0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .message-streaming-placeholder span { animation: none; opacity: .65; }
   .message-assistant,
   .message-user,
   .tool-block { animation: none; }
@@ -2833,16 +2851,6 @@ button { color: inherit; }
 .message-aborted .message-body,
 .message-error .message-body { color: var(--cp-ink-secondary); }
 
-.message-streaming-placeholder {
-  display: flex;
-  width: fit-content;
-  align-items: center;
-  gap: var(--cp-space-xxs);
-  min-height: 22px;
-  padding: var(--cp-space-xs) var(--cp-space-sm);
-  border-radius: var(--cp-radius-md);
-  background: var(--cp-surface-secondary);
-}
 .sr-only {
   position: absolute;
   width: 1px;
@@ -2853,11 +2861,6 @@ button { color: inherit; }
   white-space: nowrap;
   border: 0;
 }
-.message-streaming-placeholder > span[aria-hidden="true"] {
-  width: 5px;
-  height: 5px;
-}
-
 /* Collapsible runtime output and keyboard model navigation */
 .system-output-fold {
   overflow: hidden;
@@ -3905,6 +3908,7 @@ textarea:focus-visible,
 }
 
 .terminal-pane {
+  position: relative;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -3914,13 +3918,26 @@ textarea:focus-visible,
 }
 
 .terminal-loading {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
   display: flex;
-  min-height: 0;
-  flex: 1;
   align-items: center;
   justify-content: center;
+  gap: var(--cp-space-sm);
+  background: var(--cp-surface);
   color: var(--cp-ink-muted);
   font-size: var(--cp-text-meta);
+  pointer-events: none;
+}
+
+.terminal-loading::before {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--cp-radius-full);
+  background: var(--cp-warning-vivid);
+  content: "";
+  animation: codepiddy-state-pulse 1.2s ease-in-out infinite;
 }
 
 .terminal-toolbar {
@@ -3975,12 +3992,28 @@ textarea:focus-visible,
   background: var(--cp-surface);
 }
 
-.terminal-host .xterm {
-  height: 100%;
+.terminal-stage {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  background: var(--cp-surface);
 }
 
-.terminal-host .xterm-viewport {
-  background: transparent;
+.terminal-host .xterm {
+  height: 100%;
+  background: var(--cp-surface);
+}
+
+.terminal-host .xterm .xterm-screen,
+.terminal-host .xterm .xterm-screen canvas {
+  background: var(--cp-surface);
+}
+
+.terminal-host .xterm .xterm-viewport {
+  background: var(--cp-surface);
   scrollbar-color: var(--cp-ink-muted) transparent;
   scrollbar-width: thin;
 }
@@ -4895,20 +4928,25 @@ textarea:focus-visible,
 .context-critical { --context-gauge-color: var(--cp-danger); }
 .context-gauge-ring {
   position: absolute;
-  inset: var(--cp-space-micro);
+  inset: 3px;
   border-radius: var(--cp-radius-full);
   mask: radial-gradient(farthest-side, transparent calc(100% - 2.6px), #000 calc(100% - 2.2px));
 }
 .context-gauge-value {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   color: var(--cp-ink-secondary);
   font-size: var(--cp-text-meta);
   font-weight: 750;
   font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: center;
 }
+.context-gauge-value.is-compact { font-size: 8px; letter-spacing: -0.02em; }
 .context-critical .context-gauge-value { color: var(--cp-danger); }
 .context-gauge-tooltip {
   position: absolute;
@@ -5699,20 +5737,6 @@ textarea:focus-visible,
   background: var(--cp-accent);
   content: "";
   animation: codepiddy-state-pulse 1.2s ease-in-out infinite;
-}
-
-.message-streaming-placeholder {
-  gap: var(--cp-space-xxs);
-  min-height: 26px;
-  padding: var(--cp-space-xs) var(--cp-space-sm);
-  background: transparent;
-}
-
-.message-streaming-placeholder::after {
-  margin-left: var(--cp-space-micro);
-  color: var(--cp-ink-muted);
-  content: "正在生成";
-  font-size: var(--cp-text-meta);
 }
 
 @keyframes codepiddy-state-pulse {

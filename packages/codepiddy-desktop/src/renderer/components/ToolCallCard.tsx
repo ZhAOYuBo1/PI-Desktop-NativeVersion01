@@ -6,6 +6,7 @@ import { formatElapsed } from "./stream-stats.ts";
 import { resolveToolExpanded, type ToolPinMode, toggleToolPin } from "./tool-collapse.ts";
 import {
 	isNativeTool,
+	isToolPlaceholderText,
 	nativeToolAction,
 	parseToolArgs,
 	toolActionLabel,
@@ -43,7 +44,7 @@ export function ToolCallOutput({ item, showAll }: { item: ToolCallCardItem; show
 	const name = item.name.toLowerCase();
 	const terminal = name === "bash" || name === "powershell";
 	const diff = name === "edit" || name === "write";
-	const friendlyText = item.text;
+	const friendlyText = isToolPlaceholderText(item.text) ? "" : item.text;
 	const text =
 		showAll || friendlyText.length <= OUTPUT_PREVIEW_LIMIT
 			? friendlyText
@@ -171,7 +172,7 @@ export const ToolCallCard = memo(function ToolCallCard({
 							<pre>{item.args}</pre>
 						</details>
 					) : null}
-					{item.text ? (
+					{friendlyText ? (
 						<>
 							<small>结果</small>
 							<ToolCallOutput item={item} showAll={showAll} />

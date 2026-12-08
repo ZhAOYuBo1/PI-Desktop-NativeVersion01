@@ -89,12 +89,10 @@ type UndoEntry =
 
 const undoStacks = new Map<string, UndoEntry[]>();
 
-interface ContextMenuState {
-	x: number;
-	y: number;
-	relativePath: string;
-	kind: EntryKind | "blank";
-}
+type ContextMenuState =
+	| { scope: "tree"; x: number; y: number; relativePath: string; kind: EntryKind | "blank" }
+	| { scope: "tab"; x: number; y: number; path: string }
+	| { scope: "tab-bar"; x: number; y: number };
 
 type DialogState =
 	| { type: "create-file"; parent: string; value: string }
@@ -567,23 +565,63 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 		[projectRoot],
 	);
 
+	const replaceTabs = useCallback(
+		(nextTabs: string[], preferredActive?: string | null) => {
+			const currentActive = activePathRef.current;
+			const resolvedActive =
+				preferredActive !== undefined
+					? preferredActive && nextTabs.includes(preferredActive)
+						? preferredActive
+						: null
+					: currentActive && nextTabs.includes(currentActive)
+						? currentActive
+						: (nextTabs[0] ?? null);
+			tabsRef.current = nextTabs;
+			setTabs(nextTabs);
+			persistTabs(projectRoot, nextTabs);
+			activePathRef.current = resolvedActive;
+			setActivePath(resolvedActive);
+			persistActivePath(projectRoot, resolvedActive);
+		},
+		[projectRoot],
+	);
+
 	const dropTab = useCallback(
 		(path: string) => {
 			const current = tabsRef.current;
 			const index = current.indexOf(path);
 			if (index < 0) return;
 			const next = current.filter((item) => item !== path);
-			tabsRef.current = next;
-			setTabs(next);
-			persistTabs(projectRoot, next);
-			const nextActive =
-				activePathRef.current === path ? (next[Math.min(index, next.length - 1)] ?? null) : activePathRef.current;
-			activePathRef.current = nextActive;
-			setActivePath(nextActive);
-			persistActivePath(projectRoot, nextActive);
+			const fallbackActive =
+				activePathRef.current === path ? (next[Math.min(index, next.length - 1)] ?? null) : undefined;
+			replaceTabs(next, fallbackActive);
 		},
-		[projectRoot],
+		[replaceTabs],
 	);
+
+	const closeOtherTabs = useCallback(
+		(path: string) => {
+			if (!tabsRef.current.includes(path)) return;
+			replaceTabs([path], path);
+		},
+		[replaceTabs],
+	);
+
+	const closeTabsToRight = useCallback(
+		(path: string) => {
+			const current = tabsRef.current;
+			const index = current.indexOf(path);
+			if (index < 0) return;
+			const next = current.slice(0, index + 1);
+			const currentActive = activePathRef.current;
+			replaceTabs(next, currentActive && next.includes(currentActive) ? currentActive : path);
+		},
+		[replaceTabs],
+	);
+
+	const closeAllTabs = useCallback(() => {
+		replaceTabs([], null);
+	}, [replaceTabs]);
 
 	const loadFile = useCallback(
 		async (requestedPath: string, force = false) => {
@@ -1424,7 +1462,13 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 						event.preventDefault();
 						event.stopPropagation();
 						setSelected((current) => (current[path] ? current : { [path]: entry.kind }));
-						setContextMenu({ x: event.clientX, y: event.clientY, relativePath: path, kind: entry.kind });
+						setContextMenu({
+							scope: "tree",
+							x: event.clientX,
+							y: event.clientY,
+							relativePath: path,
+							kind: entry.kind,
+						});
 					}}
 					onDragStart={(event) => {
 						const paths = selected[path] ? selectedPaths : [path];
@@ -1514,7 +1558,7 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 			onKeyDown={onTreeKeyDown}
 			onContextMenu={(event) => {
 				event.preventDefault();
-				setContextMenu({ x: event.clientX, y: event.clientY, relativePath: "", kind: "blank" });
+				setContextMenu({ scope: "tree", x: event.clientX, y: event.clientY, relativePath: "", kind: "blank" });
 			}}
 			onDragOver={(event) => {
 				if (dragPathsRef.current.length === 0) return;
@@ -1708,6 +1752,33 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 		{ label: string; danger?: boolean; disabled?: boolean; onClick(): void } | "divider"
 	> => {
 		if (!contextMenu) return [];
+		if (contextMenu.scope === "tab") {
+			const path = contextMenu.path;
+			const tabIndex = tabs.indexOf(path);
+			return [
+				{ label: "关闭", onClick: () => closeTab(path) },
+				{ label: "关闭其他标签页", disabled: tabs.length <= 1, onClick: () => closeOtherTabs(path) },
+				{
+					label: "关闭右侧标签页",
+					disabled: tabIndex < 0 || tabIndex >= tabs.length - 1,
+					onClick: () => closeTabsToRight(path),
+				},
+				"divider",
+				{ label: "关闭所有标签页", onClick: closeAllTabs },
+				"divider",
+				{ label: "复制路径", onClick: () => void copyValue(path, "相对路径已复制") },
+				{ label: "在资源管理器中显示", onClick: () => void revealEntry(path, "file") },
+			];
+		}
+		if (contextMenu.scope === "tab-bar") {
+			return [
+				{ label: "关闭所有标签页", disabled: tabs.length === 0, onClick: closeAllTabs },
+				"divider",
+				{ label: "新建文件", onClick: () => setDialog({ type: "create-file", parent: "", value: "" }) },
+				{ label: "新建文件夹", onClick: () => setDialog({ type: "create-dir", parent: "", value: "" }) },
+				{ label: "刷新", onClick: () => refreshFiles() },
+			];
+		}
 		const path = contextMenu.relativePath;
 		const kind = contextMenu.kind;
 		const singleDir =
@@ -1960,7 +2031,16 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 				{activePath ? (
 					<div className="workspace-file-preview-pane">
 						{tabs.length > 0 ? (
-							<div className="workspace-file-tabs" role="tablist" aria-label="打开的文件">
+							<div
+								className="workspace-file-tabs"
+								role="tablist"
+								aria-label="打开的文件"
+								onContextMenu={(event) => {
+									if (event.target instanceof Element && event.target.closest(".workspace-file-tab")) return;
+									event.preventDefault();
+									setContextMenu({ scope: "tab-bar", x: event.clientX, y: event.clientY });
+								}}
+							>
 								{tabs.map((path) => {
 									const state = files[path];
 									return (
@@ -1976,6 +2056,14 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 												draggable
 												onClick={() => setActivePath(path)}
 												title={path}
+												onContextMenu={(event) => {
+													event.preventDefault();
+													event.stopPropagation();
+													activePathRef.current = path;
+													setActivePath(path);
+													persistActivePath(projectRoot, path);
+													setContextMenu({ scope: "tab", x: event.clientX, y: event.clientY, path });
+												}}
 												onDragStart={(event) => {
 													draggedTabRef.current = path;
 													setDraggedTab(path);

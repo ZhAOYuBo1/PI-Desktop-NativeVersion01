@@ -96,6 +96,23 @@ async function verifyTranscriptUi(page) {
 					error: null,
 				},
 			}),
+			onTerminalEvent: () => () => {},
+			startTerminal: async () =>
+				new Promise((resolve) =>
+					setTimeout(
+						() =>
+							resolve({
+								shell: "PowerShell",
+								fontFamily: "Cascadia Mono",
+								fontSize: 12.5,
+								cursorStyle: "bar",
+							}),
+						500,
+					),
+				),
+			resizeTerminal: async () => undefined,
+			writeTerminal: async () => undefined,
+			killTerminal: async () => undefined,
 			getPendingExtensionUiRequest: async () => window.__pendingExtensionRequests[0] ?? null,
 			respondToExtensionUi: async (input) => {
 				window.__pendingExtensionRequests = window.__pendingExtensionRequests.filter(
@@ -203,6 +220,18 @@ async function verifyTranscriptUi(page) {
   assert(await page.locator(".process-activity-group").count() > 0, "\u8FDE\u7EED\u8FC7\u7A0B\u884C\u5E94\u5F62\u6210\u5C31\u5730\u8FC7\u7A0B\u7EC4");
   assert(await page.locator(".turn-process-toggle").count() === 0, "\u4E0D\u5E94\u5B58\u5728\u65E7\u7248\u5168\u5C40\u8FC7\u7A0B\u6298\u53E0\u5934");
   assert(await page.locator(".transcript-runtime-status").count() === 0, "\u8FD0\u884C\u63D0\u793A\u4E0D\u5E94\u56FA\u5B9A\u5728\u8F6C\u5F55\u6D41\u5E95\u90E8");
+  const contextGauge = page.locator(".context-gauge").first();
+  await contextGauge.waitFor({ state: "visible", timeout: 6000 });
+  const contextGaugeAlignment = await contextGauge.evaluate((button) => {
+    const ring = button.querySelector(".context-gauge-ring")?.getBoundingClientRect();
+    const value = button.querySelector(".context-gauge-value")?.getBoundingClientRect();
+    if (!ring || !value) return null;
+    return {
+      deltaX: Math.abs((ring.left + ring.width / 2) - (value.left + value.width / 2)),
+      deltaY: Math.abs((ring.top + ring.height / 2) - (value.top + value.height / 2)),
+    };
+  });
+  assert(contextGaugeAlignment !== null && contextGaugeAlignment.deltaX <= 0.75 && contextGaugeAlignment.deltaY <= 0.75, "\u4E0A\u4E0B\u6587\u767E\u5206\u6BD4\u5E94\u4F4D\u4E8E\u5706\u73AF\u6B63\u4E2D\u5FC3");
   const processHeaderText = await page.locator(".tool-activity-header").first().innerText();
   assert(!processHeaderText.includes("\u5DF2\u5904\u7406"), "\u5B8C\u6210\u540E\u7684\u8FC7\u7A0B\u884C\u5E94\u8BF4\u660E\u5177\u4F53\u52A8\u4F5C\uFF0C\u800C\u4E0D\u662F\u53EA\u663E\u793A\u201C\u5DF2\u5904\u7406\u201D");
   assert(processHeaderText.includes("\u8BFB\u53D6\u6587\u4EF6") && processHeaderText.includes("\u8FD0\u884C\u547D\u4EE4"), "\u8FC7\u7A0B\u6458\u8981\u5E94\u5305\u542B\u8BFB\u53D6\u6587\u4EF6\u548C\u8FD0\u884C\u547D\u4EE4");
@@ -232,7 +261,11 @@ async function verifyTranscriptUi(page) {
     await page.waitForTimeout(120);
   }
   assert(maximumSparkPixels > 40, "\u82B1\u706B\u52A8\u753B\u5E94\u7ED8\u5236\u51FA\u53EF\u89C1\u7684\u5F84\u5411\u7C92\u5B50\uFF0C\u800C\u4E0D\u662F\u53EA\u7ED8\u5236\u4E2D\u5FC3\u70B9");
-  const runningStatusBox = await page.locator(".inline-status").first().boundingBox();
+  assert(await page.locator(".inline-status").count() === 0, "普通生成状态不应在消息流里重复显示内联提示");
+  assert(await page.locator(".message-streaming-placeholder").count() === 0, "不应保留重复的粒子生成占位");
+  const activeProcessHeader = page.locator(".tool-activity-header").last();
+  await activeProcessHeader.waitFor({ state: "visible", timeout: 6000 });
+  const activeProcessHeaderBox = await activeProcessHeader.boundingBox();
   const visibleTranscript = page.locator('.transcript-pane[data-visible="true"] .transcript').first();
   const userTurnCount = await visibleTranscript.locator(".transcript-entry.entry-user").count();
   assert(userTurnCount === 1, "\u5F53\u524D\u9A8C\u8BC1\u573A\u666F\u5E94\u53EA\u6709\u4E00\u4E2A\u7528\u6237\u8F6E\u6B21");
@@ -271,7 +304,7 @@ async function verifyTranscriptUi(page) {
   await visibleText(page, ".message-assistant .message-rich-text", "\u6211\u4F1A\u5148\u68C0\u67E5\u73B0\u6709\u5DE5\u4F5C\u533A\u9762\u677F\u5B9E\u73B0", "\u4E2D\u95F4\u6B63\u6587\u6309\u539F\u987A\u5E8F\u6E32\u67D3");
   const finalText = page.locator(".message-assistant .message-rich-text", { hasText: "\u5DE5\u4F5C\u533A\u9762\u677F\u5DF2\u8865\u9F50" }).first();
   const finalTextBox = await finalText.boundingBox();
-  assert(runningStatusBox !== null && finalTextBox !== null && runningStatusBox.y < finalTextBox.y, "\u8FD0\u884C\u63D0\u793A\u5E94\u4F4D\u4E8E\u5F53\u524D\u56DE\u7B54\u4E0A\u65B9\uFF0C\u5185\u5BB9\u4ECE\u63D0\u793A\u4E0B\u65B9\u5411\u4E0B\u589E\u957F");
+  assert(activeProcessHeaderBox !== null && finalTextBox !== null && activeProcessHeaderBox.y < finalTextBox.y, "\u8FC7\u7A0B\u72B6\u6001\u5E94\u4F4D\u4E8E\u5F53\u524D\u56DE\u7B54\u4E0A\u65B9\uFF0C\u6B63\u6587\u5728\u5176\u540E\u7EE7\u7EED\u589E\u957F");
   await visibleText(page, ".tool-action", "\u8BFB\u53D6", "T1 read \u52A8\u4F5C");
   await visibleText(page, ".tool-summary-text", "WorkPanel.tsx", "T1 read \u6458\u8981");
   await visibleText(page, ".tool-elapsed", "2.5s", "Pi tool durationMs");
@@ -347,10 +380,48 @@ async function verifyTranscriptUi(page) {
   await missingAbsolutePath.waitFor({ state: "visible", timeout: 6000 });
   assert(await missingAbsolutePath.evaluate((element) => element.tagName) === "CODE" && await page.locator(".message-file-chip", { hasText: "D:\\Outside\\missing.md" }).count() === 0, "\u9879\u76EE\u5916\u7EDD\u5BF9\u8DEF\u5F84\u5E94\u4FDD\u6301\u666E\u901A\u8DEF\u5F84\u6587\u672C\uFF0C\u4E0D\u80FD\u9519\u8BEF\u56DE\u9000\u5230\u540C\u540D\u6587\u4EF6");
   assert(await page.locator(".message-file-chip", { hasText: "chunk-50EJBNHG.js" }).count() === 0 && await page.locator(".workspace-file-tab", { hasText: "chunk-50EJBNHG.js" }).count() === 0, "T5b \u7F3A\u5931\u6587\u4EF6\u4E0D\u5E94\u6E32\u67D3 chip \u6216\u6253\u5F00\u6807\u7B7E\u9875");
+  await workPanel.locator(".work-panel-tab", { hasText: "\u7EC8\u7AEF" }).first().click();
+  const terminalLoading = page.locator(".terminal-loading").first();
+  await terminalLoading.waitFor({ state: "visible", timeout: 6000 });
+  const terminalStartup = await terminalLoading.evaluate((overlay) => {
+    const stage = overlay.parentElement?.getBoundingClientRect();
+    const box = overlay.getBoundingClientRect();
+    return {
+      background: getComputedStyle(overlay).backgroundColor,
+      coversStage: stage !== null && Math.abs(stage.width - box.width) <= 1 && Math.abs(stage.height - box.height) <= 1,
+    };
+  });
+  assert(terminalStartup.coversStage && terminalStartup.background !== "rgb(0, 0, 0)", "\u9996\u6B21\u542F\u52A8\u7EC8\u7AEF\u65F6\u5E94\u7531\u6D45\u8272\u52A0\u8F7D\u6001\u5B8C\u6574\u906E\u4F4F xterm \u9ED1\u753B\u5E03");
+  await terminalLoading.waitFor({ state: "hidden", timeout: 6000 });
+  const terminalViewport = page.locator(".terminal-host .xterm-viewport").first();
+  await terminalViewport.waitFor({ state: "visible", timeout: 6000 });
+  assert(await terminalViewport.evaluate((element) => getComputedStyle(element).backgroundColor) !== "rgb(0, 0, 0)", "\u7EC8\u7AEF\u5C31\u7EEA\u540E viewport \u4E0D\u5E94\u95EA\u73B0\u9ED1\u8272\u80CC\u666F");
+  await workPanel.locator(".work-panel-tab", { hasText: "\u6587\u4EF6" }).first().click();
   const shorthandChip = page.locator(".message-file-chip", { hasText: "\u5C0F\u660E.txt" }).first();
   await shorthandChip.waitFor({ state: "visible", timeout: 6000 });
   await shorthandChip.click();
   await page.locator('.workspace-file-tab-main[title="notes/\u5C0F\u660E.txt"]').first().waitFor({ state: "visible", timeout: 6000 });
+  const fileTabTitlesBefore = await workPanel.locator(".workspace-file-tab-main").evaluateAll((tabs) =>
+    tabs.map((tab) => tab.getAttribute("title")),
+  );
+  const workPanelTabIndex = fileTabTitlesBefore.indexOf("WorkPanel.tsx");
+  assert(workPanelTabIndex >= 0, "验证场景应包含 WorkPanel.tsx 标签");
+  const firstFileTab = workPanel.locator('.workspace-file-tab-main[title="WorkPanel.tsx"]').first();
+  await firstFileTab.click({ button: "right" });
+  const fileTabMenu = page.locator(".workspace-context-menu");
+  await fileTabMenu.getByRole("menuitem", { name: "关闭右侧标签页" }).click();
+  assert(await workPanel.locator(".workspace-file-tab").count() === workPanelTabIndex + 1, "关闭右侧标签页后应只保留当前标签及其左侧标签");
+  await shorthandChip.click();
+  const shorthandFileTab = workPanel.locator('.workspace-file-tab-main[title="notes/\u5C0F\u660E.txt"]').first();
+  await shorthandFileTab.click({ button: "right" });
+  await fileTabMenu.getByRole("menuitem", { name: "关闭其他标签页" }).click();
+  assert(await workPanel.locator(".workspace-file-tab").count() === 1 && await workPanel.locator('.workspace-file-tab-main[title="notes/\u5C0F\u660E.txt"]').count() === 1, "关闭其他标签页后只应保留当前文件");
+  const tabStrip = workPanel.locator(".workspace-file-tabs");
+  const tabStripBox = await tabStrip.boundingBox();
+  assert(tabStripBox !== null, "文件标签栏应保持可见");
+  await tabStrip.click({ button: "right", position: { x: Math.max(4, tabStripBox.width - 12), y: tabStripBox.height / 2 } });
+  await fileTabMenu.getByRole("menuitem", { name: "关闭所有标签页" }).click();
+  assert(await workPanel.locator(".workspace-file-tab").count() === 0, "标签栏空白处菜单应支持关闭全部标签页");
   await visibleText(page, ".transcript-event-compaction", "\u538B\u7F29\u524D 12,480 tokens", "T6 compaction \u884C");
   const compactionRow = page.locator(".transcript-event-compaction").first();
   await compactionRow.locator("summary").click();
@@ -635,12 +706,54 @@ async function verifyTranscriptUi(page) {
   const compactionStatus = page.locator(".inline-status", { hasText: "\u6B63\u5728\u538B\u7F29\u4E0A\u4E0B\u6587" }).first();
   await compactionStatus.waitFor({ state: "visible", timeout: 6000 });
   const compactionStatusBox = await compactionStatus.boundingBox();
+  const historyAnswerBox = await page.locator(".message-assistant .message-rich-text", { hasText: "\u5386\u53F2\u56DE\u7B54\u6B63\u6587" }).first().boundingBox();
   assert(
-    compactionStatusBox !== null && finalTextBox !== null && compactionStatusBox.y > finalTextBox.y + finalTextBox.height,
+    compactionStatusBox !== null && historyAnswerBox !== null && compactionStatusBox.y > historyAnswerBox.y + historyAnswerBox.height,
     "\u624B\u52A8\u538B\u7F29\u72B6\u6001\u5E94\u4F5C\u4E3A\u65B0\u7684\u5E95\u90E8\u6D3B\u52A8\u663E\u793A\uFF0C\u4E0D\u80FD\u63D2\u5230\u5DF2\u5B8C\u6210\u56DE\u7B54\u7684\u5F00\u5934",
   );
   await page.evaluate(() => window.__emitAgentEvent({ type: "compaction_end", aborted: true, reason: "manual" }));
   await compactionStatus.waitFor({ state: "hidden", timeout: 6000 });
+  await page.evaluate(() => {
+    const startedAt = Date.now();
+    const entries = [];
+    for (let turn = 1; turn <= 24; turn += 1) {
+      entries.push({
+        id: `minimap-user-${turn}`,
+        type: "message",
+        timestamp: startedAt + turn * 10,
+        message: { role: "user", content: `快速定位测试第 ${turn} 轮` },
+      });
+      entries.push({
+        id: `minimap-answer-${turn}`,
+        type: "message",
+        timestamp: startedAt + turn * 10 + 1,
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: `第 ${turn} 轮回答。${"这是用于制造滚动高度的段落。".repeat(80)}` }],
+          stopReason: "stop",
+        },
+      });
+    }
+    window.__emitAgentEvent({ type: "agent_history", entries });
+  });
+  await page.waitForTimeout(500);
+  for (let attempt = 0; attempt < 3 && (await page.locator(".modal-backdrop").count()) > 0; attempt += 1) {
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(80);
+  }
+  const minimap = page.locator(".transcript-minimap").first();
+  await minimap.waitFor({ state: "visible", timeout: 6000 });
+  const transcriptScroller = page.locator('.transcript-pane[data-visible="true"] .transcript').first();
+  const scrollBeforeJump = await transcriptScroller.evaluate((element) => element.scrollTop);
+  await minimap.locator(".transcript-minimap-tick").first().click();
+  await page.waitForTimeout(60);
+  const scrollDuringJump = await transcriptScroller.evaluate((element) => element.scrollTop);
+  await page.waitForTimeout(700);
+  const scrollAfterJump = await transcriptScroller.evaluate((element) => element.scrollTop);
+  assert(
+    scrollAfterJump < scrollBeforeJump - 10 && scrollDuringJump > scrollAfterJump + 1 && scrollDuringJump < scrollBeforeJump - 1,
+    "点击左侧快速定位条应平滑滚动，而不是瞬间跳转",
+  );
   await page.evaluate(() => localStorage.setItem("codepiddy.transcript.thinkingDisplayMode", "detailed"));
   await page.goto(`${DEV_SERVER_URL}/?demo=1`, { waitUntil: "networkidle" });
   await page.waitForTimeout(500);
@@ -692,7 +805,7 @@ async function main() {
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: VIEWPORT });
     await verifyTranscriptUi(page);
-    console.log("transcript UI verification passed: T1 tool rows, T2 message meta, T3 copy entry, T4 markdown, T5 file chip (open + missing-file exclusion)", "T6-T8 native session entries, T10 in-session search, T11 ordered assistant parts, T12/T13 transcript preferences, T14 replay, reference in-place process groups and inline running status");
+    console.log("transcript UI verification passed: T1 tool rows, T2 message meta, T3 copy entry, T4 markdown, T5 file chip (open + missing-file exclusion)", "T6-T8 native session entries, T10 in-session search, T11 ordered assistant parts, T12/T13 transcript preferences, T14 replay, reference in-place process groups, compact activity status, context gauge, smooth minimap navigation, and file tab context actions");
   } finally {
     await browser?.close();
     vite?.kill();

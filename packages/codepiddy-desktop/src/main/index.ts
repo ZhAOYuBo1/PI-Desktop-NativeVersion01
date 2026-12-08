@@ -1,7 +1,18 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import {
+	appendFile,
+	copyFile,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	realpath,
+	rm,
+	stat,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -2631,6 +2642,12 @@ function createWindow(stateStore: RecentProjectStore): BrowserWindow {
 		}, 10_000);
 	});
 	window.webContents.on("render-process-gone", (_event, details) => {
+		const crashRecord = { at: new Date().toISOString(), reason: details.reason, exitCode: details.exitCode };
+		console.error(`[renderer-process-gone] ${JSON.stringify(crashRecord)}`);
+		void appendFile(
+			path.join(app.getPath("userData"), "renderer-crash.log"),
+			`${JSON.stringify(crashRecord)}\n`,
+		).catch(() => undefined);
 		if (details.reason === "clean-exit" || rendererRecoveryAttempts >= 2) return;
 		rendererRecoveryAttempts += 1;
 		setTimeout(() => {
