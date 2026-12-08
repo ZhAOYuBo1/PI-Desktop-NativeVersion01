@@ -88,8 +88,8 @@ CodePIddy 不重新实现 Agent loop，也不是 Pi TUI 的终端外壳。它把
 
 从 [GitHub Releases](https://github.com/ZhAOYuBo1/PI-Desktop-NativeVersion01/releases/latest) 下载最新版本：
 
-- `CodePIddy-0.3.2-x64.exe`：Windows 安装版。
-- `CodePIddy-0.3.2-portable-x64.exe`：免安装便携版。
+- `CodePIddy-0.3.3-x64.exe`：Windows 安装版。
+- `CodePIddy-0.3.3-portable-x64.exe`：免安装便携版。
 
 支持 Windows 10 / 11 x64。当前构建没有商业代码签名，Windows 可能显示“未知发布者”；请只从本仓库 Release 下载。
 
