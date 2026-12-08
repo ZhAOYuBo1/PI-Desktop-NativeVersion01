@@ -1,43 +1,46 @@
 import {
-	Activity,
-	Archive,
-	ArchiveRestore,
 	ArrowUp,
 	Braces,
 	Brain,
 	Bug,
+	ChartColumn,
 	ChevronRight,
 	CircleCheck,
 	CircleX,
 	Clock,
-	Cloud,
 	Copy,
+	CornerDownLeft,
 	Cpu,
 	Ellipsis,
-	Eye,
 	FilePlus,
 	FileSearch,
+	FileText,
+	Flame,
 	Folder,
-	Gauge,
 	GitBranch,
 	Globe,
-	HardDrive,
+	ImagePlus,
+	Import,
+	Inbox,
 	List,
-	ListChecks,
 	type LucideIcon,
 	MessageCircleQuestion,
+	MessagesSquare,
 	Package,
 	PanelLeft,
 	PanelRight,
-	Paperclip,
 	Pencil,
 	Plug,
 	Plus,
+	Puzzle,
+	RefreshCw,
+	RotateCcw,
 	Search,
+	Server,
 	Settings,
 	Share2,
 	Shield,
-	Sparkles,
+	Shrink,
 	Square,
 	Terminal,
 	TextSearch,
@@ -52,98 +55,104 @@ import {
  * 「AI 拼出来」的第一眼来源。设计源文件见仓库根的 codepiddy-icons/。
  */
 export type AppIconName =
-	| "archive"
 	| "arrow-up"
 	| "braces"
 	| "branch"
 	| "bug"
 	| "chevron"
 	| "close"
+	| "compaction"
 	| "copy"
 	| "edit"
+	| "file-plus"
+	| "file-search"
+	| "flame"
 	| "folder"
+	| "globe"
+	| "image-plus"
+	| "import"
+	| "inbox"
+	| "insert"
+	| "list"
+	| "message-question"
+	| "messages"
+	| "model"
 	| "more"
-	| "paperclip"
+	| "package"
 	| "panel"
-	| "sidebar"
+	| "plug"
 	| "plus"
-	| "restore"
+	| "puzzle"
+	| "refresh"
+	| "replay"
 	| "search"
-	| "stop"
+	| "server"
 	| "settings"
 	| "share"
-	| "warning"
-	| "eye"
+	| "shield"
+	| "sidebar"
+	| "stats"
+	| "stop"
+	| "template"
 	| "terminal"
-	| "file-plus"
 	| "text-search"
-	| "file-search"
-	| "list"
-	| "sparkles"
-	| "plug"
-	| "checklist"
-	| "message-question"
-	| "package"
-	| "globe"
-	| "hard-drive"
+	| "thinking"
+	| "warning"
+	| "wrench"
 	| "clock"
 	| "check-circle"
 	| "x-circle"
-	| "caret"
-	| "shield"
-	| "cloud"
-	| "gauge"
-	| "wrench"
-	| "activity"
-	| "model"
-	| "thinking";
+	| "caret";
 
 const APP_ICONS: Record<AppIconName, LucideIcon> = {
-	archive: Archive,
 	"arrow-up": ArrowUp,
 	braces: Braces,
 	branch: GitBranch,
 	bug: Bug,
 	chevron: ChevronRight,
 	close: X,
+	compaction: Shrink,
 	copy: Copy,
 	edit: Pencil,
+	"file-plus": FilePlus,
+	"file-search": FileSearch,
+	flame: Flame,
 	folder: Folder,
+	globe: Globe,
+	"image-plus": ImagePlus,
+	import: Import,
+	inbox: Inbox,
+	insert: CornerDownLeft,
+	list: List,
+	"message-question": MessageCircleQuestion,
+	messages: MessagesSquare,
+	model: Cpu,
 	more: Ellipsis,
-	paperclip: Paperclip,
+	package: Package,
 	panel: PanelRight,
-	sidebar: PanelLeft,
+	plug: Plug,
 	plus: Plus,
-	restore: ArchiveRestore,
+	puzzle: Puzzle,
+	refresh: RefreshCw,
+	replay: RotateCcw,
 	search: Search,
-	stop: Square,
+	server: Server,
 	settings: Settings,
 	share: Share2,
-	warning: TriangleAlert,
-	eye: Eye,
+	shield: Shield,
+	sidebar: PanelLeft,
+	stats: ChartColumn,
+	stop: Square,
+	template: FileText,
 	terminal: Terminal,
-	"file-plus": FilePlus,
 	"text-search": TextSearch,
-	"file-search": FileSearch,
-	list: List,
-	sparkles: Sparkles,
-	plug: Plug,
-	checklist: ListChecks,
-	"message-question": MessageCircleQuestion,
-	package: Package,
-	globe: Globe,
-	"hard-drive": HardDrive,
+	thinking: Brain,
+	warning: TriangleAlert,
+	wrench: Wrench,
 	clock: Clock,
 	"check-circle": CircleCheck,
 	"x-circle": CircleX,
 	caret: ChevronRight,
-	shield: Shield,
-	cloud: Cloud,
-	gauge: Gauge,
-	wrench: Wrench,
-	activity: Activity,
-	model: Cpu,
-	thinking: Brain,
 };
 
 export function AppIcon({ name, size = 16, className = "" }: { name: AppIconName; size?: number; className?: string }) {

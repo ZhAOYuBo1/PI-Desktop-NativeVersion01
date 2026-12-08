@@ -1,10 +1,10 @@
 import {
+	BookOpen,
 	Braces,
 	ChevronRight,
 	CircleCheck,
 	CircleX,
 	Clock,
-	Eye,
 	FilePlus,
 	FileSearch,
 	List,
@@ -13,8 +13,8 @@ import {
 	MessageCircleQuestion,
 	Pencil,
 	Plug,
+	Puzzle,
 	Shield,
-	Sparkles,
 	Terminal,
 	TextSearch,
 } from "lucide-react";
@@ -23,7 +23,7 @@ import { PiMark } from "./pi-mark.tsx";
 
 /** 工具卡图标同样走 lucide-react，和应用图标共用一套几何语言。 */
 export type ToolIconName =
-	| "eye"
+	| "read"
 	| "braces"
 	| "terminal"
 	| "edit"
@@ -31,7 +31,7 @@ export type ToolIconName =
 	| "text-search"
 	| "file-search"
 	| "list"
-	| "sparkles"
+	| "puzzle"
 	| "pi"
 	| "plug"
 	| "checklist"
@@ -44,7 +44,7 @@ export type ToolIconName =
 
 export function toolIconForTool(toolName: string): ToolIconName {
 	const name = toolName.toLowerCase();
-	if (name === "read") return "eye";
+	if (name === "read") return "read";
 	if (name === "codemode") return "braces";
 	if (name === "bash" || name === "powershell") return "terminal";
 	if (name === "edit") return "edit";
@@ -52,7 +52,7 @@ export function toolIconForTool(toolName: string): ToolIconName {
 	if (name === "grep") return "text-search";
 	if (name === "find") return "file-search";
 	if (name === "ls") return "list";
-	if (name === "skill") return "pi";
+	if (name === "skill") return "puzzle";
 	if (name === "mcp") return "plug";
 	if (name === "todo") return "checklist";
 	if (name === "question") return "message-question";
@@ -61,7 +61,7 @@ export function toolIconForTool(toolName: string): ToolIconName {
 }
 
 const TOOL_ICONS: Record<Exclude<ToolIconName, "pi">, LucideIcon> = {
-	eye: Eye,
+	read: BookOpen,
 	braces: Braces,
 	terminal: Terminal,
 	edit: Pencil,
@@ -69,7 +69,7 @@ const TOOL_ICONS: Record<Exclude<ToolIconName, "pi">, LucideIcon> = {
 	"text-search": TextSearch,
 	"file-search": FileSearch,
 	list: List,
-	sparkles: Sparkles,
+	puzzle: Puzzle,
 	plug: Plug,
 	checklist: ListChecks,
 	"message-question": MessageCircleQuestion,

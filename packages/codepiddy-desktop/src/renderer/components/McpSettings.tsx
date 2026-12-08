@@ -9,7 +9,7 @@ import type {
 	McpServerSummary,
 	McpTransport,
 } from "@codepiddy/shared";
-import { Activity, Globe, LogIn, LogOut, Pencil, Plug, Plus, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Globe, LogIn, LogOut, Pencil, Plug, Plus, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { SelectMenu } from "./select-menu.tsx";
 import { SettingsCheckbox } from "./settings-checkbox.tsx";
@@ -584,7 +584,7 @@ export function McpSettings({
 						disabled={runtimeBusy}
 						onClick={() => void refreshRuntime()}
 					>
-						<Activity size={14} strokeWidth={2} /> 刷新状态
+						<RefreshCw size={14} strokeWidth={2} /> 刷新状态
 					</button>
 					<button
 						className="secondary-button"

@@ -13,6 +13,7 @@ import { AppIcon } from "./app-icon.tsx";
 import { SettingsCheckbox } from "./settings-checkbox.tsx";
 import { showSettingsToast } from "./settings-toast-store.ts";
 import { StateBlock } from "./state-block.tsx";
+import { ToolIcon, toolIconForTool } from "./tool-icons.tsx";
 
 const demoMode = import.meta.env.DEV && new URLSearchParams(window.location.search).has("demo");
 
@@ -367,9 +368,7 @@ export function ToolSettingsPanel({
 								{toolInventory.tools.map((tool) => (
 									<div className={`tool-catalog-row${tool.active ? "" : " is-disabled"}`} key={tool.name}>
 										<div className="tool-catalog-icon">
-											<AppIcon
-												name={tool.name === "mcp" ? "plug" : tool.name === "codemode" ? "braces" : "search"}
-											/>
+											<ToolIcon name={toolIconForTool(tool.name)} />
 										</div>
 										<div className="tool-catalog-copy">
 											<strong>{tool.name}</strong>

@@ -1437,7 +1437,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 								title="重放这轮用户消息"
 								onClick={() => onReplay?.(replayText)}
 							>
-								<AppIcon name="activity" size={14} />
+								<AppIcon name="replay" size={14} />
 								<span>重放</span>
 							</button>
 						) : null}
@@ -1532,7 +1532,7 @@ const TranscriptEventRow = memo(function TranscriptEventRow({
 }) {
 	const icon: AppIconName =
 		item.type === "compaction"
-			? "gauge"
+			? "compaction"
 			: item.type === "context_edit"
 				? "edit"
 				: item.type === "model_change"
@@ -2430,8 +2430,8 @@ const SETTINGS_NAV: { label: string; items: { id: SettingsSectionId; label: stri
 			{ id: "shell", label: "Shell", icon: "terminal" },
 			{ id: "tools", label: "工具", icon: "wrench" },
 			{ id: "codemode", label: "Codemode", icon: "braces" },
-			{ id: "cache-warming", label: "缓存预热", icon: "cloud" },
-			{ id: "compaction", label: "上下文压缩", icon: "gauge" },
+			{ id: "cache-warming", label: "缓存预热", icon: "flame" },
+			{ id: "compaction", label: "上下文压缩", icon: "compaction" },
 			{ id: "diagnostics", label: "诊断", icon: "bug" },
 		],
 	},
@@ -2439,7 +2439,7 @@ const SETTINGS_NAV: { label: string; items: { id: SettingsSectionId; label: stri
 		label: "集成",
 		items: [
 			{ id: "providers", label: "Provider 与模型", icon: "globe" },
-			{ id: "llama", label: "llama.cpp", icon: "hard-drive" },
+			{ id: "llama", label: "llama.cpp", icon: "server" },
 			{ id: "mcp", label: "MCP 服务", icon: "plug" },
 			{ id: "share", label: "分享", icon: "share" },
 		],
@@ -2447,10 +2447,10 @@ const SETTINGS_NAV: { label: string; items: { id: SettingsSectionId; label: stri
 	{
 		label: "Agent",
 		items: [
-			{ id: "skills", label: "Skills", icon: "sparkles" },
-			{ id: "prompts", label: "Prompt 模板", icon: "message-question" },
+			{ id: "skills", label: "Skills", icon: "puzzle" },
+			{ id: "prompts", label: "Prompt 模板", icon: "template" },
 			{ id: "packages", label: "Pi Packages", icon: "package" },
-			{ id: "transcript", label: "消息页", icon: "message-question" },
+			{ id: "transcript", label: "消息页", icon: "messages" },
 		],
 	},
 ];
@@ -7260,7 +7260,7 @@ export function App() {
 													title="添加图片，也可粘贴或拖入"
 													onClick={() => imageInputRef.current?.click()}
 												>
-													<AppIcon name="paperclip" size={15} />
+													<AppIcon name="image-plus" size={15} />
 												</button>
 												<div className="model-picker-anchor">
 													<button
@@ -7479,7 +7479,7 @@ export function App() {
 		return (
 			<div className="empty-state">
 				<div className="state-mark state-mark-muted">
-					<AppIcon name="message-question" size={18} />
+					<AppIcon name="messages" size={18} />
 				</div>
 				<h1>{project.name}</h1>
 				<p>从左侧选择一个 Pi Session，或新建一个会话。</p>
@@ -7808,7 +7808,7 @@ export function App() {
 									})
 								}
 							>
-								<AppIcon name="checklist" size={13} /> 会话统计
+								<AppIcon name="stats" size={13} /> 会话统计
 							</button>
 							<button
 								className="secondary-button"
@@ -7816,7 +7816,7 @@ export function App() {
 								disabled={sessionPanelLoading}
 								onClick={() => void importAgentSession()}
 							>
-								<AppIcon name="restore" size={13} /> 导入会话
+								<AppIcon name="import" size={13} /> 导入会话
 							</button>
 						</div>
 					</div>

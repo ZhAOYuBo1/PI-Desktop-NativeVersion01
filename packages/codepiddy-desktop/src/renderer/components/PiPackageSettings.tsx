@@ -417,7 +417,7 @@ export function PiPackageSettings({ projectRoot, onConfigChanged }: PiPackageSet
 						: "打开项目后可管理项目级包"}
 				</span>
 				<button className="secondary-button" type="button" disabled={loading} onClick={() => void loadPackages()}>
-					<AppIcon name="restore" size={13} />
+					<AppIcon name="refresh" size={13} />
 					刷新
 				</button>
 			</div>

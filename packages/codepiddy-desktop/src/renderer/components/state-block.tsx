@@ -5,7 +5,7 @@ import { PiFlipLoader } from "./pi-flip-loader.tsx";
 export type StateBlockTone = "neutral" | "success" | "warning" | "error" | "loading";
 
 const DEFAULT_ICONS: Record<StateBlockTone, AppIconName> = {
-	neutral: "folder",
+	neutral: "inbox",
 	success: "check-circle",
 	warning: "warning",
 	error: "x-circle",

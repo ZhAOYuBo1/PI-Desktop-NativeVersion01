@@ -319,7 +319,7 @@ export function PromptTemplateSettings({
 										onClick={() => onUseTemplate(template)}
 										title="插入到当前输入框"
 									>
-										<AppIcon name="arrow-up" size={13} />
+										<AppIcon name="insert" size={13} />
 									</button>
 								</div>
 							);
@@ -370,7 +370,7 @@ export function PromptTemplateSettings({
 					打开项目目录
 				</button>
 				<button className="secondary-button" type="button" disabled={loading} onClick={() => void loadTemplates()}>
-					<AppIcon name="restore" size={13} />
+					<AppIcon name="refresh" size={13} />
 					刷新
 				</button>
 			</div>
@@ -380,7 +380,7 @@ export function PromptTemplateSettings({
 					{loading ? <StateBlock tone="loading" title="正在读取 Prompt 模板" compact /> : null}
 					{error ? <StateBlock tone="error" title={error} compact /> : null}
 					{!loading && !error && templates.length === 0 ? (
-						<StateBlock tone="neutral" icon="message-question" title="还没有 Prompt 模板" compact>
+						<StateBlock tone="neutral" icon="template" title="还没有 Prompt 模板" compact>
 							新建后会在输入框的 / 命令菜单中出现。
 						</StateBlock>
 					) : null}
@@ -519,7 +519,7 @@ export function PromptTemplateSettings({
 							</div>
 						</>
 					) : (
-						<StateBlock tone="neutral" icon="message-question" title="选择一个模板" compact>
+						<StateBlock tone="neutral" icon="template" title="选择一个模板" compact>
 							编辑内容、参数提示和模板正文，或新建一个模板。
 						</StateBlock>
 					)}

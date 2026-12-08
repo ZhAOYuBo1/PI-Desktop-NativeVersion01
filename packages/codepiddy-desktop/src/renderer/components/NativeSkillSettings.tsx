@@ -1,5 +1,5 @@
 import type { AgentSkillSummary, PiResourceSnapshot } from "@codepiddy/shared";
-import { FolderOpen, RefreshCw, Sparkles } from "lucide-react";
+import { FolderOpen, Puzzle, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { showSettingsToast } from "./settings-toast-store.ts";
 import { StateBlock } from "./state-block.tsx";
@@ -87,12 +87,12 @@ export function NativeSkillSettings({ projectRoot }: { projectRoot: string | nul
 				</div>
 			</div>
 			{skills.length === 0 ? (
-				<StateBlock tone="neutral" title="未发现 Skill" compact />
+				<StateBlock tone="neutral" icon="puzzle" title="未发现 Skill" compact />
 			) : (
 				<div className="skill-native-list">
 					{skills.map((skill) => (
 						<div className="skill-native-row" key={skill.id}>
-							<Sparkles size={14} strokeWidth={2} aria-hidden="true" />
+							<Puzzle size={14} strokeWidth={2} aria-hidden="true" />
 							<span className="skill-native-copy">
 								<strong title={skill.name}>{skill.name}</strong>
 								<small title={skill.description || "无描述"}>{skill.description || "无描述"}</small>
