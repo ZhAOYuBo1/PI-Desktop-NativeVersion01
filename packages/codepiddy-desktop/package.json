@@ -14,8 +14,8 @@
     "capture:readme": "node --import tsx scripts/capture-readme-screenshots.mts",
     "verify:transcript": "node --import tsx scripts/verify-transcript-ui.mts",
     "package:dir": "electron-builder --dir --win --x64",
-    "package:win": "electron-builder --win portable --x64",
-    "package:installer": "electron-builder --win nsis --x64",
+    "package:win": "set ELECTRON_BUILDER_COMPRESSION_LEVEL=7&&electron-builder --win portable --x64",
+    "package:installer": "set ELECTRON_BUILDER_COMPRESSION_LEVEL=7&&electron-builder --win nsis --x64",
     "test": "vitest --run",
     "test:e2e": "npm run build && playwright test"
   },
