@@ -27,7 +27,7 @@ function assert(condition: boolean, message: string): void {
 }
 
 async function waitForPageTarget(): Promise<string> {
-	const deadline = Date.now() + 30_000;
+	const deadline = Date.now() + (portableMode ? 240_000 : 30_000);
 	while (Date.now() < deadline) {
 		try {
 			const response = await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`);
