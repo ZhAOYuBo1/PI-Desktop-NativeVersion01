@@ -109,6 +109,8 @@ interface WorkspaceFilesViewProps {
 	projectRoot: string;
 	projectId: string;
 	followPath: string | null;
+	/** Identifies one completed file operation; follow only fires for a new key. */
+	followKey?: string | null;
 	requestedPath: { path: string; nonce: number } | null;
 	onInsertMention(path: string): void;
 }
@@ -440,6 +442,7 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 	projectRoot,
 	projectId,
 	followPath,
+	followKey,
 	requestedPath,
 	onInsertMention,
 }: WorkspaceFilesViewProps) {
@@ -753,9 +756,21 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 		}
 	}, [loadFile, tabs]);
 
+	const followSeenKeyRef = useRef<string | null>(null);
+	const followProjectRef = useRef<string | null>(null);
 	useEffect(() => {
+		if (!followKey) return;
+		if (followProjectRef.current !== projectRoot) {
+			// First sighting in this project (mount or project switch): only remember
+			// the key. Reopening the panel must not resurrect a tab the user closed.
+			followProjectRef.current = projectRoot;
+			followSeenKeyRef.current = followKey;
+			return;
+		}
+		if (followSeenKeyRef.current === followKey) return;
+		followSeenKeyRef.current = followKey;
 		if (followPath) openTab(followPath);
-	}, [followPath, openTab]);
+	}, [followKey, followPath, openTab, projectRoot]);
 
 	useEffect(() => {
 		if (requestedPath?.path) openTab(requestedPath.path);

@@ -202,16 +202,11 @@ export function ImageAttachmentEditor({
 		pointerId: number;
 		startX: number;
 		startY: number;
-		scrollLeft: number;
-		scrollTop: number;
+		viewX: number;
+		viewY: number;
 	} | null>(null);
 	const zoomRef = useRef(100);
-	const zoomAnchorRef = useRef<{
-		ratioX: number;
-		ratioY: number;
-		viewportX: number;
-		viewportY: number;
-	} | null>(null);
+	const viewOffsetRef = useRef<Point | null>(null);
 	const requestZoomRef = useRef<(nextZoom: number, clientX: number, clientY: number) => void>(() => {});
 	const [panning, setPanning] = useState(false);
 	const [ready, setReady] = useState(false);
@@ -230,6 +225,11 @@ export function ImageAttachmentEditor({
 		text: string;
 	} | null>(null);
 	const [zoom, setZoom] = useState(100);
+	const [viewOffset, setViewOffset] = useState<Point | null>(null);
+	const updateViewOffset = useCallback((next: Point): void => {
+		viewOffsetRef.current = next;
+		setViewOffset(next);
+	}, []);
 	const [renderedSize, setRenderedSize] = useState({ width: 1, height: 1 });
 	const [stageSize, setStageSize] = useState({ width: 720, height: 480 });
 	const focusCommentInput = useCallback((element: HTMLInputElement | null): void => {
@@ -282,22 +282,37 @@ export function ImageAttachmentEditor({
 	const displayWidth = Math.max(1, renderedSize.width * displayScale);
 	const displayHeight = Math.max(1, renderedSize.height * displayScale);
 
+	// Center the fitted image initially and on stage resize while at fit zoom.
+	useLayoutEffect(() => {
+		if (!ready || !stageRef.current) return;
+		const stage = stageRef.current;
+		if (viewOffsetRef.current === null || zoomRef.current === 100) {
+			updateViewOffset({
+				x: (stage.clientWidth - displayWidth) / 2,
+				y: (stage.clientHeight - displayHeight) / 2,
+			});
+		}
+	}, [ready, displayHeight, displayWidth, updateViewOffset]);
+
 	const requestZoom = (nextZoom: number, clientX?: number, clientY?: number): void => {
 		const clamped = clamp(Math.round(nextZoom), MIN_ZOOM, MAX_ZOOM);
 		if (clamped === zoomRef.current) return;
 		const stage = stageRef.current;
-		const canvas = canvasRef.current;
-		if (stage && canvas) {
+		if (stage) {
 			const stageRect = stage.getBoundingClientRect();
-			const canvasRect = canvas.getBoundingClientRect();
-			const anchorX = clientX ?? stageRect.left + stage.clientWidth / 2;
-			const anchorY = clientY ?? stageRect.top + stage.clientHeight / 2;
-			zoomAnchorRef.current = {
-				ratioX: clamp((anchorX - canvasRect.left) / Math.max(1, canvasRect.width), 0, 1),
-				ratioY: clamp((anchorY - canvasRect.top) / Math.max(1, canvasRect.height), 0, 1),
-				viewportX: clamp(anchorX - stageRect.left, 0, stage.clientWidth),
-				viewportY: clamp(anchorY - stageRect.top, 0, stage.clientHeight),
+			const viewportX = clientX !== undefined ? clientX - stageRect.left : stage.clientWidth / 2;
+			const viewportY = clientY !== undefined ? clientY - stageRect.top : stage.clientHeight / 2;
+			const view = viewOffsetRef.current ?? {
+				x: (stage.clientWidth - displayWidth) / 2,
+				y: (stage.clientHeight - displayHeight) / 2,
 			};
+			const ratioX = clamp((viewportX - view.x) / Math.max(1, displayWidth), 0, 1);
+			const ratioY = clamp((viewportY - view.y) / Math.max(1, displayHeight), 0, 1);
+			const nextScale = fitScale * (clamped / 100);
+			const nextWidth = Math.max(1, renderedSize.width * nextScale);
+			const nextHeight = Math.max(1, renderedSize.height * nextScale);
+			// Keep the image point under the cursor fixed in the viewport.
+			updateViewOffset({ x: viewportX - ratioX * nextWidth, y: viewportY - ratioY * nextHeight });
 		}
 		zoomRef.current = clamped;
 		setZoom(clamped);
@@ -318,22 +333,6 @@ export function ImageAttachmentEditor({
 		return () => stage.removeEventListener("wheel", handleWheel);
 	}, []);
 
-	// 尺寸更新后再补偿滚动，确保 Ctrl+滚轮缩放锚定在鼠标位置。
-	useLayoutEffect(() => {
-		void zoom;
-		const anchor = zoomAnchorRef.current;
-		const stage = stageRef.current;
-		const canvas = canvasRef.current;
-		if (!anchor || !stage || !canvas) return;
-		zoomAnchorRef.current = null;
-		const stageRect = stage.getBoundingClientRect();
-		const canvasRect = canvas.getBoundingClientRect();
-		const desiredLeft = stageRect.left + anchor.viewportX - anchor.ratioX * canvasRect.width;
-		const desiredTop = stageRect.top + anchor.viewportY - anchor.ratioY * canvasRect.height;
-		stage.scrollLeft += desiredLeft - canvasRect.left;
-		stage.scrollTop += desiredTop - canvasRect.top;
-	}, [zoom]);
-
 	const beginPan = (event: ReactPointerEvent<HTMLDivElement>): void => {
 		const stage = stageRef.current;
 		if (!stage) return;
@@ -342,22 +341,24 @@ export function ImageAttachmentEditor({
 		if (!selectDrag && !middleDrag) return;
 		event.preventDefault();
 		stage.setPointerCapture(event.pointerId);
+		const view = viewOffsetRef.current ?? { x: 0, y: 0 };
 		panRef.current = {
 			pointerId: event.pointerId,
 			startX: event.clientX,
 			startY: event.clientY,
-			scrollLeft: stage.scrollLeft,
-			scrollTop: stage.scrollTop,
+			viewX: view.x,
+			viewY: view.y,
 		};
 		setPanning(true);
 	};
 
 	const movePan = (event: ReactPointerEvent<HTMLDivElement>): void => {
-		const stage = stageRef.current;
 		const pan = panRef.current;
-		if (!stage || !pan || pan.pointerId !== event.pointerId) return;
-		stage.scrollLeft = pan.scrollLeft - (event.clientX - pan.startX);
-		stage.scrollTop = pan.scrollTop - (event.clientY - pan.startY);
+		if (!pan || pan.pointerId !== event.pointerId) return;
+		updateViewOffset({
+			x: pan.viewX + (event.clientX - pan.startX),
+			y: pan.viewY + (event.clientY - pan.startY),
+		});
 	};
 
 	const endPan = (event: ReactPointerEvent<HTMLDivElement>): void => {
@@ -669,7 +670,12 @@ export function ImageAttachmentEditor({
 				>
 					<div
 						className={`image-editor-canvas-wrap tool-${tool}`}
-						style={{ width: `${displayWidth}px`, height: `${displayHeight}px` }}
+						style={{
+							width: `${displayWidth}px`,
+							height: `${displayHeight}px`,
+							left: `${viewOffset?.x ?? 0}px`,
+							top: `${viewOffset?.y ?? 0}px`,
+						}}
 						onPointerDown={beginPointer}
 						onPointerMove={movePointer}
 						onPointerUp={endPointer}

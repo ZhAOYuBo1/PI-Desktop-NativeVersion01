@@ -1589,6 +1589,7 @@ class AgentManager {
 		const process = await this.ensureProcess(agent);
 		const result = await process.newSession();
 		if (!result.cancelled) {
+			await this.rekeySessionProcess(agent, process);
 			await this.persistCurrentSession(agent, process);
 			this.broadcast({
 				agentInstanceId: agent.id,
@@ -1607,6 +1608,7 @@ class AgentManager {
 		const sessionFile = await this.resolveSessionFile(agent, input.sessionId);
 		const result = await process.switchSession(sessionFile);
 		if (!result.cancelled) {
+			await this.rekeySessionProcess(agent, process);
 			await this.persistCurrentSession(agent, process);
 			this.broadcast({
 				agentInstanceId: agent.id,
@@ -1644,6 +1646,7 @@ class AgentManager {
 				if (imported.copied) await rm(imported.destinationPath, { force: true });
 				return null;
 			}
+			await this.rekeySessionProcess(agent, process);
 			await this.persistCurrentSession(agent, process);
 			this.broadcast({
 				agentInstanceId: agent.id,
@@ -1770,6 +1773,7 @@ class AgentManager {
 		const process = await this.ensureProcess(agent);
 		const result = await process.forkAt(input.entryId);
 		if (!result.cancelled) {
+			await this.rekeySessionProcess(agent, process);
 			await this.persistCurrentSession(agent, process);
 			this.broadcast({
 				agentInstanceId: agent.id,
@@ -2131,6 +2135,28 @@ class AgentManager {
 		return this.processStarts.run(agent.id, () => this.startProcess(agent));
 	}
 
+	/**
+	 * Re-point the process maps at the process's actual current session file.
+	 * fork/new/switch run inside the same Pi process, so without this the map
+	 * keeps keying the process under the previous session's path.
+	 */
+	private async rekeySessionProcess(agent: StoredAgentInstance, process: PiRpcProcess): Promise<void> {
+		try {
+			const stateResponse = await process.getState();
+			const state = isRecord(stateResponse.data) ? stateResponse.data : {};
+			const sessionFile =
+				typeof state.sessionFile === "string" && state.sessionFile ? path.resolve(state.sessionFile) : "";
+			if (!sessionFile) return;
+			for (const [key, mapped] of [...this.sessionProcesses.entries()]) {
+				if (mapped === process) this.sessionProcesses.delete(key);
+			}
+			this.sessionProcesses.set(this.sessionProcessKey(agent.id, sessionFile), process);
+			this.activeSessionPaths.set(agent.id, sessionPathKey(sessionFile));
+		} catch {
+			// The verify-on-reuse path in ensureSessionProcess covers a failed rekey.
+		}
+	}
+
 	private async ensureSessionProcess(
 		agent: StoredAgentInstance,
 		sessionPath: string,
@@ -2138,8 +2164,20 @@ class AgentManager {
 	): Promise<PiRpcProcess> {
 		const key = this.sessionProcessKey(agent.id, sessionPath);
 		const existing = this.sessionProcesses.get(key);
-		if (existing?.isRunning) return existing;
-		if (existing) this.sessionProcesses.delete(key);
+		if (existing?.isRunning) {
+			// A Pi process can change its current session in place (fork / new /
+			// switch inside the same process), leaving this map key pointing at a
+			// process whose actual session file is a different one. Reusing it here
+			// would show the forked (truncated) history for the original session.
+			const stateResponse = await existing.getState().catch(() => null);
+			const state = isRecord(stateResponse?.data) ? stateResponse.data : {};
+			const actualPath =
+				typeof state.sessionFile === "string" && state.sessionFile ? path.resolve(state.sessionFile) : "";
+			if (!actualPath || sessionPathKey(actualPath) === sessionPathKey(sessionPath)) return existing;
+			this.sessionProcesses.delete(key);
+		} else if (existing) {
+			this.sessionProcesses.delete(key);
+		}
 		const startKey = cwdOverride ? `${key}\u0000cwd:${sessionPathKey(cwdOverride)}` : key;
 		return this.processStarts.run(startKey, () => this.startProcess(agent, sessionPath, cwdOverride));
 	}

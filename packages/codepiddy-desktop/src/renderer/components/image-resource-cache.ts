@@ -7,7 +7,20 @@ const MAX_CACHED_IMAGES = 128;
 const objectUrls = new Map<string, string>();
 
 function imageCacheKey(image: CachedImageInput): string {
-	return `${image.mimeType}:${image.data.length}:${image.data.slice(0, 48)}:${image.data.slice(-48)}`;
+	const data = image.data;
+	const mid = Math.floor(data.length / 2);
+	return [
+		image.mimeType,
+		data.length,
+		data.slice(0, 48),
+		data.slice(Math.max(0, mid - 24), mid + 24),
+		data.slice(-48),
+	].join(":");
+}
+
+/** Original data URL, only as a fallback when a blob URL is no longer usable. */
+export function imageDataUrl(image: CachedImageInput): string {
+	return `data:${image.mimeType};base64,${image.data}`;
 }
 
 function decodeBase64(value: string): ArrayBuffer {
@@ -36,8 +49,10 @@ export function cachedImageUrl(image: CachedImageInput): string {
 		while (objectUrls.size > MAX_CACHED_IMAGES) {
 			const oldest = objectUrls.entries().next().value as [string, string] | undefined;
 			if (!oldest) break;
+			// Only drop the cache entry; do not revoke. Rendered <img> elements may
+			// still reference this URL, and revoking it breaks on-screen images.
+			// The browser reclaims blobs on page unload.
 			objectUrls.delete(oldest[0]);
-			URL.revokeObjectURL(oldest[1]);
 		}
 		return url;
 	} catch {

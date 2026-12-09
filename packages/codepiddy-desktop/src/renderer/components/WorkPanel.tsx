@@ -421,17 +421,22 @@ export const WorkPanel = memo(function WorkPanel({
 		persistChangeEntries(projectRoot, workItemId, agentRole, turnId, changeEntries);
 	}, [agentRole, changeEntries, changeHistory.key, historyKey, projectRoot, turnId, workItemId]);
 
-	// 跟随：最近一条成功的文件工具决定自动打开的路径。
-	const followPath = useMemo(() => {
+	// 跟随：最近一条成功的文件工具决定自动打开的路径。key 绑定到具体的工具完成事件，
+	// 面板重开时不重复跟随，只对新完成的文件操作跟随。
+	const follow = useMemo(() => {
 		for (let index = toolItems.length - 1; index >= 0; index -= 1) {
 			const item = toolItems[index]!;
 			if (item.status !== "completed" || item.isError) continue;
 			const path = extractPanelPath(item.name, item.args);
 			const relativePath = path ? toProjectRelativePath(path, projectRoot) : null;
-			if (relativePath) return relativePath;
+			if (relativePath) {
+				return { path: relativePath, key: `${item.id}:${item.completedAt ?? item.startedAt ?? index}` };
+			}
 		}
 		return null;
 	}, [projectRoot, toolItems]);
+	const followPath = follow?.path ?? null;
+	const followKey = follow?.key ?? null;
 
 	const startResize = useCallback(
 		(event: ReactMouseEvent) => {
@@ -467,6 +472,7 @@ export const WorkPanel = memo(function WorkPanel({
 				projectRoot={projectRoot}
 				projectId={projectId}
 				followPath={followPath}
+				followKey={followKey}
 				requestedPath={effectiveFileRequest}
 				onInsertMention={onInsertMention}
 			/>

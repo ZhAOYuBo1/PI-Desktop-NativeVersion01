@@ -1025,14 +1025,12 @@ button { color: inherit; }
 }
 
 .image-editor-stage {
-  display: flex;
+  position: relative;
   width: 100%;
   height: 100%;
-  overflow: auto;
-  padding: var(--cp-space-xl) var(--cp-space-xl) calc(var(--cp-space-4xl) + var(--cp-space-xl));
+  overflow: hidden;
   background: var(--cp-surface-secondary);
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
 }
 
 .image-editor-stage[data-panning="true"] {
@@ -1044,10 +1042,8 @@ button { color: inherit; }
 }
 
 .image-editor-canvas-wrap {
-  position: relative;
+  position: absolute;
   display: block;
-  flex: 0 0 auto;
-  margin: auto;
   border-radius: 2px;
   background: #fff;
   box-shadow: 0 12px 42px rgb(23 24 26 / 14%), 0 0 0 0.5px rgb(23 24 26 / 10%);
@@ -5943,6 +5939,11 @@ body {
 .sidebar-reveal:hover { background: var(--cp-surface); color: var(--cp-ink); }
 .sidebar-reveal:focus-visible { outline: 2px solid var(--cp-accent); outline-offset: 1px; }
 .app-shell.sidebar-collapsed .content-header { padding-left: calc(var(--cp-space-xl) + var(--cp-space-xl)); }
+
+/* 收起时展开按钮浮在左上角，会压住设置导航第一项；导航顶部预留按钮高度（28px）+ 间距。 */
+.app-shell.sidebar-collapsed .settings-nav {
+  padding-top: calc(var(--cp-space-lg) + 28px + var(--cp-space-xs));
+}
 
 .sidebar-footer {
   width: var(--sidebar-width, 265px);

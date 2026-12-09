@@ -41,6 +41,7 @@ import {
 	type ReactNode,
 	type Ref,
 	Suspense,
+	type SyntheticEvent,
 	useCallback,
 	useContext,
 	useEffect,
@@ -71,13 +72,20 @@ import {
 import { assistantModelRouteLabel, formatUsageCost, sumTurnUsage } from "./components/assistant-turn-summary.ts";
 import { CodemodeSettingsPanel } from "./components/CodemodeSettingsPanel.tsx";
 import { CompactionSettingsPanel } from "./components/CompactionSettingsPanel.tsx";
+import {
+	appendComposerHistory,
+	type ComposerHistoryNavigation,
+	composerHistoryFromTexts,
+	EMPTY_COMPOSER_HISTORY_NAVIGATION,
+	navigateComposerHistory,
+} from "./components/composer-history.ts";
 import { ComposerTextarea } from "./components/composer-textarea.tsx";
 import { DiagnosticsSettings } from "./components/DiagnosticsSettings.tsx";
 import { resolveDesktopSettingsCommand } from "./components/desktop-settings-commands.ts";
 import { FileMentionMenu } from "./components/FileMentionMenu.tsx";
 import { isAbsoluteFilePath } from "./components/file-path.ts";
 import { ImageAttachmentEditor } from "./components/ImageAttachmentEditor.tsx";
-import { cachedImageUrl } from "./components/image-resource-cache.ts";
+import { cachedImageUrl, imageDataUrl } from "./components/image-resource-cache.ts";
 import { McpSettings } from "./components/McpSettings.tsx";
 import { ModelCatalogSettings } from "./components/ModelCatalogSettings.tsx";
 import { ModelScopeSettings } from "./components/ModelScopeSettings.tsx";
@@ -1281,6 +1289,15 @@ function AssistantParts({
 	);
 }
 
+/** blob URL 失效（如缓存驱逐）时回退到原始 data URL，避免图片直接看不到。 */
+function handleCachedImageError(image: AgentImageAttachment) {
+	return (event: SyntheticEvent<HTMLImageElement>): void => {
+		const img = event.currentTarget;
+		const fallback = imageDataUrl(image);
+		if (img.src !== fallback) img.src = fallback;
+	};
+}
+
 async function copyImageAttachment(image: AgentImageAttachment): Promise<void> {
 	if (!navigator.clipboard.write || typeof ClipboardItem === "undefined") {
 		throw new Error("当前环境不支持复制图片");
@@ -1378,7 +1395,13 @@ const TranscriptMessage = memo(function TranscriptMessage({
 									aria-label={`预览图片 ${image.name}`}
 									onClick={() => setImagePreviewIndex(index)}
 								>
-									<img src={cachedImageUrl(image)} alt={image.name} loading="lazy" decoding="async" />
+									<img
+										src={cachedImageUrl(image)}
+										alt={image.name}
+										loading="lazy"
+										decoding="async"
+										onError={handleCachedImageError(image)}
+									/>
 								</button>
 							))}
 						</div>
@@ -1515,7 +1538,12 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							}
 						>
 							<div className="message-image-preview">
-								<img src={cachedImageUrl(previewImage)} alt={previewImage.name} decoding="async" />
+								<img
+									src={cachedImageUrl(previewImage)}
+									alt={previewImage.name}
+									decoding="async"
+									onError={handleCachedImageError(previewImage)}
+								/>
 							</div>
 						</ModalShell>,
 						document.body,
@@ -3219,6 +3247,8 @@ export function App() {
 			: {},
 	);
 	const [drafts, setDrafts] = useState<Record<string, string>>({});
+	const [sentPromptHistory, setSentPromptHistory] = useState<Record<string, string[]>>({});
+	const composerHistoryNavRef = useRef<Record<string, ComposerHistoryNavigation>>({});
 	// 右侧工作区面板启动时始终收起；宽度记忆仍然保留，只有可见性不跨会话恢复。
 	const [workPanelVisible, setWorkPanelVisible] = useState(false);
 	// 消息里的文件 chip 把「打开这个文件」的请求交给工作区面板；nonce 保证同一路径
@@ -3844,26 +3874,6 @@ export function App() {
 		},
 		[],
 	);
-
-	/*
-	 * 输入框跟随内容增高。
-	 * 不能只靠 CSS：textarea 的滚动高度要先把 height 归零才量得准，否则会一路只增不减。
-	 * 超过上限后改为内部滚动，避免长消息把转录区挤没。
-	 */
-	useLayoutEffect(() => {
-		const element = composerInputRef.current;
-		if (!element) return;
-		const draftText = activeAgentId ? (drafts[activeAgentId] ?? "") : "";
-		const maxHeight = 240;
-		if (!draftText) {
-			element.style.height = "";
-			element.style.overflowY = "hidden";
-			return;
-		}
-		element.style.height = "auto";
-		element.style.height = `${Math.min(element.scrollHeight, maxHeight)}px`;
-		element.style.overflowY = element.scrollHeight > maxHeight ? "auto" : "hidden";
-	}, [activeAgentId, drafts]);
 
 	useEffect(() => {
 		if (
@@ -5217,6 +5227,13 @@ export function App() {
 		const message = explicitMessage?.trim() || drafts[agentId]?.trim() || "";
 		const images = imageAttachments[agentId] ?? [];
 		if (!message && images.length === 0) return;
+		if (message) {
+			setSentPromptHistory((current) => ({
+				...current,
+				[agentId]: appendComposerHistory(current[agentId] ?? [], message),
+			}));
+			composerHistoryNavRef.current[agentId] = EMPTY_COMPOSER_HISTORY_NAVIGATION;
+		}
 		const locator = {
 			agentInstanceId: agentId,
 			projectId: project.id,
@@ -7199,7 +7216,12 @@ export function App() {
 															title="打开图片编辑器"
 															onClick={() => setEditingImageAttachment({ agentId, image })}
 														>
-															<img src={cachedImageUrl(image)} alt={image.name} decoding="async" />
+															<img
+																src={cachedImageUrl(image)}
+																alt={image.name}
+																decoding="async"
+																onError={handleCachedImageError(image)}
+															/>
 															<span className="composer-image-edit-overlay">
 																<AppIcon name="edit" size={13} />
 																编辑
@@ -7232,6 +7254,52 @@ export function App() {
 											}}
 											onKeyDown={(event) => {
 												if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+												if (
+													(event.key === "ArrowUp" || event.key === "ArrowDown") &&
+													!event.altKey &&
+													!event.ctrlKey &&
+													!event.metaKey
+												) {
+													const element = event.currentTarget;
+													const caret = element.selectionStart ?? element.value.length;
+													const onFirstLine = !element.value.slice(0, caret).includes("\n");
+													const onLastLine = !element.value.slice(caret).includes("\n");
+													if (
+														(event.key === "ArrowUp" && onFirstLine) ||
+														(event.key === "ArrowDown" && onLastLine)
+													) {
+														let entries = composerHistoryFromTexts(
+															(transcripts[agentId] ?? []).flatMap((item) =>
+																item.type === "user" && item.text ? [item.text] : [],
+															),
+														);
+														for (const sent of sentPromptHistory[agentId] ?? []) {
+															entries = appendComposerHistory(entries, sent);
+														}
+														const navigation =
+															composerHistoryNavRef.current[agentId] ??
+															EMPTY_COMPOSER_HISTORY_NAVIGATION;
+														const result = navigateComposerHistory(
+															entries,
+															navigation,
+															event.key === "ArrowUp" ? "up" : "down",
+															element.value,
+														);
+														if (result) {
+															event.preventDefault();
+															composerHistoryNavRef.current[agentId] = result.navigation;
+															setDrafts((current) => ({
+																...current,
+																[agentId]: result.value,
+															}));
+															window.requestAnimationFrame(() => {
+																element.focus();
+																const end = element.value.length;
+																element.setSelectionRange(end, end);
+															});
+														}
+													}
+												}
 												if (event.key === "Enter" && !event.shiftKey) {
 													event.preventDefault();
 													void sendPrompt(slot);
