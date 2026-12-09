@@ -1507,26 +1507,63 @@ class AgentManager {
 			event: { type: "agent_status", status: targetStatus },
 		});
 		await this.broadcastHistory(agent, targetProcess, requestedSessionPath);
-		await this.retireIdleSessionProcesses(agent, targetProcess);
+		await this.retireIdleSessionProcesses(targetProcess);
 	}
 
-	private async retireIdleSessionProcesses(agent: StoredAgentInstance, keep: PiRpcProcess): Promise<void> {
-		const prefix = `${agent.id}\u0000`;
-		const idle: Array<{ key: string; process: PiRpcProcess }> = [];
-		for (const [key, process] of [...this.sessionProcesses.entries()]) {
-			if (!key.startsWith(prefix) || process === keep) continue;
-			const stateResponse = await process.getState().catch(() => null);
-			const state = isRecord(stateResponse?.data) ? stateResponse.data : {};
-			if (state.isStreaming === true || state.isCompacting === true) continue;
-			// An empty session has no conversation anchor. Restarting it makes Pi initialize
-			// model/thinking again, so keep that lightweight process alive across switches.
-			if (state.messageCount === 0) continue;
-			idle.push({ key, process });
+	/**
+	 * Bound the number of warm Pi processes kept alive across session switches.
+	 * Each kept process is a full Node runtime, so the budget is global rather
+	 * than per-agent: at most 2 non-empty idle processes per agent and 4 warm
+	 * processes in total. Empty sessions keep a smaller separate allowance
+	 * because restarting one makes Pi append another model/thinking init pair.
+	 * Map insertion order is oldest-first (the switch target is reinserted), so
+	 * eviction walks newest-first and keeps the most recently used runtimes.
+	 * Processes that are streaming/compacting or are any agent's current
+	 * process are never stopped here.
+	 */
+	private async retireIdleSessionProcesses(keep: PiRpcProcess): Promise<void> {
+		const MAX_WARM_PER_AGENT = 2;
+		const MAX_EMPTY_PER_AGENT = 2;
+		const MAX_WARM_TOTAL = 4;
+		const currentProcesses = new Set(this.processes.values());
+		const candidates = [...this.sessionProcesses.entries()].filter(
+			([, process]) => process !== keep && !currentProcesses.has(process),
+		);
+		if (candidates.length === 0) return;
+		const states = await Promise.all(
+			candidates.map(async ([key, process]) => {
+				const stateResponse = await process.getState().catch(() => null);
+				const state = isRecord(stateResponse?.data) ? stateResponse.data : {};
+				return {
+					key,
+					process,
+					busy: state.isStreaming === true || state.isCompacting === true,
+					empty: state.messageCount === 0,
+				};
+			}),
+		);
+		const keptPerAgent = new Map<string, number>();
+		const keptEmptyPerAgent = new Map<string, number>();
+		let keptTotal = 0;
+		const evicted: Array<{ key: string; process: PiRpcProcess }> = [];
+		for (let index = states.length - 1; index >= 0; index -= 1) {
+			const entry = states[index]!;
+			if (entry.busy) {
+				keptTotal += 1;
+				continue;
+			}
+			const agentId = entry.key.slice(0, entry.key.indexOf("\u0000"));
+			const counters = entry.empty ? keptEmptyPerAgent : keptPerAgent;
+			const limit = entry.empty ? MAX_EMPTY_PER_AGENT : MAX_WARM_PER_AGENT;
+			const used = counters.get(agentId) ?? 0;
+			if (used >= limit || keptTotal >= MAX_WARM_TOTAL) {
+				evicted.push(entry);
+				continue;
+			}
+			counters.set(agentId, used + 1);
+			keptTotal += 1;
 		}
-		// Keep recent session runtimes warm. Empty sessions otherwise look "new" on every
-		// switch and Pi appends another model/thinking initialization pair each time.
-		const keepIdleProcesses = 6;
-		for (const entry of idle.slice(0, Math.max(0, idle.length - keepIdleProcesses))) {
+		for (const entry of evicted) {
 			this.sessionProcesses.delete(entry.key);
 			await entry.process.stop().catch(() => undefined);
 		}

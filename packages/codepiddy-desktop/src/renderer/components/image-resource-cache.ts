@@ -18,6 +18,21 @@ function imageCacheKey(image: CachedImageInput): string {
 	].join(":");
 }
 
+/**
+ * Revoke blob URLs for images that are leaving the renderer (transcript evicted).
+ * Safe to call repeatedly; the data-URL fallback in <img onError> covers any
+ * other element still referencing the same image.
+ */
+export function releaseCachedImageUrls(images: Iterable<CachedImageInput>): void {
+	for (const image of images) {
+		const key = imageCacheKey(image);
+		const url = objectUrls.get(key);
+		if (!url) continue;
+		objectUrls.delete(key);
+		URL.revokeObjectURL(url);
+	}
+}
+
 /** Original data URL, only as a fallback when a blob URL is no longer usable. */
 export function imageDataUrl(image: CachedImageInput): string {
 	return `data:${image.mimeType};base64,${image.data}`;

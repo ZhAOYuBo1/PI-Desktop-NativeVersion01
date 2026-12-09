@@ -546,15 +546,20 @@ async function verifyTranscriptUi(page) {
     await imageEditor.getByRole("button", { name: "\u653E\u5927\u56FE\u7247" }).click();
   }
   await page.waitForTimeout(100);
-  const stageScrollBeforePan = await editorStage.evaluate((element) => ({ scrollLeft: element.scrollLeft, scrollTop: element.scrollTop }));
+  const canvasBeforePan = await editorCanvas.boundingBox();
+  assert(canvasBeforePan !== null, "放大后的画布应有可拖动区域");
   const panBox = await editorStage.boundingBox();
   assert(panBox !== null, "\u653E\u5927\u540E\u7684\u753B\u5E03\u5E94\u6709\u53EF\u62D6\u52A8\u533A\u57DF");
   await page.mouse.move(panBox.x + panBox.width / 2, panBox.y + panBox.height / 2);
   await page.mouse.down();
   await page.mouse.move(panBox.x + panBox.width / 2 - 120, panBox.y + panBox.height / 2 - 80, { steps: 8 });
   await page.mouse.up();
-  const stageScrollAfterPan = await editorStage.evaluate((element) => ({ scrollLeft: element.scrollLeft, scrollTop: element.scrollTop }));
-  assert(stageScrollAfterPan.scrollLeft > stageScrollBeforePan.scrollLeft && stageScrollAfterPan.scrollTop > stageScrollBeforePan.scrollTop, "\u56FE\u7247\u7F16\u8F91\u5668\u5E94\u652F\u6301\u5728\u753B\u5E03\u4E0A\u62D6\u52A8\u5E73\u79FB");
+  const canvasAfterPan = await editorCanvas.boundingBox();
+  assert(
+    canvasAfterPan !== null &&
+      canvasAfterPan.x < canvasBeforePan.x - 60 &&
+      canvasAfterPan.y < canvasBeforePan.y - 40,
+   "\u56FE\u7247\u7F16\u8F91\u5668\u5E94\u652F\u6301\u5728\u753B\u5E03\u4E0A\u62D6\u52A8\u5E73\u79FB");
   await imageEditor.getByRole("button", { name: "\u9002\u5E94\u7A97\u53E3" }).click();
   await page.waitForTimeout(100);
   const canvasBeforeRotate = await editorCanvas.evaluate((canvas) => ({ width: canvas.width, height: canvas.height }));

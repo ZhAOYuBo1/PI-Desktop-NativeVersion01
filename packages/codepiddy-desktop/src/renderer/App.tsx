@@ -70,8 +70,6 @@ import {
 	shouldKeepHistoryMessage,
 } from "./components/assistant-message-status.ts";
 import { assistantModelRouteLabel, formatUsageCost, sumTurnUsage } from "./components/assistant-turn-summary.ts";
-import { CodemodeSettingsPanel } from "./components/CodemodeSettingsPanel.tsx";
-import { CompactionSettingsPanel } from "./components/CompactionSettingsPanel.tsx";
 import {
 	appendComposerHistory,
 	type ComposerHistoryNavigation,
@@ -80,22 +78,13 @@ import {
 	navigateComposerHistory,
 } from "./components/composer-history.ts";
 import { ComposerTextarea } from "./components/composer-textarea.tsx";
-import { DiagnosticsSettings } from "./components/DiagnosticsSettings.tsx";
 import { resolveDesktopSettingsCommand } from "./components/desktop-settings-commands.ts";
 import { FileMentionMenu } from "./components/FileMentionMenu.tsx";
 import { isAbsoluteFilePath } from "./components/file-path.ts";
 import { ImageAttachmentEditor } from "./components/ImageAttachmentEditor.tsx";
-import { cachedImageUrl, imageDataUrl } from "./components/image-resource-cache.ts";
-import { McpSettings } from "./components/McpSettings.tsx";
-import { ModelCatalogSettings } from "./components/ModelCatalogSettings.tsx";
-import { ModelScopeSettings } from "./components/ModelScopeSettings.tsx";
+import { cachedImageUrl, imageDataUrl, releaseCachedImageUrls } from "./components/image-resource-cache.ts";
 import { MessageContent } from "./components/message-content.tsx";
 import { ModalShell } from "./components/modal-shell.tsx";
-import { NativeSkillSettings } from "./components/NativeSkillSettings.tsx";
-import { PiPackageSettings } from "./components/PiPackageSettings.tsx";
-import { ProjectTrustSettings } from "./components/ProjectTrustSettings.tsx";
-import { PromptTemplateSettings } from "./components/PromptTemplateSettings.tsx";
-import { ProviderSettings } from "./components/ProviderSettings.tsx";
 import { PageFade } from "./components/page-fade.tsx";
 import { PanelResizeHandle } from "./components/panel-resize-handle.tsx";
 import { PiFlipLoader } from "./components/pi-flip-loader.tsx";
@@ -105,7 +94,6 @@ import { ProcessDetailViewContext } from "./components/process-detail-view.ts";
 import { ProviderIcon } from "./components/provider-icon.tsx";
 import { SessionShareDialog } from "./components/SessionShareDialog.tsx";
 import { SessionStatsDialog } from "./components/SessionStatsDialog.tsx";
-import { ShareSettings } from "./components/ShareSettings.tsx";
 import { SlashCommandMenu } from "./components/SlashCommandMenu.tsx";
 import { StreamStats } from "./components/StreamStats.tsx";
 import { SelectMenu } from "./components/select-menu.tsx";
@@ -134,9 +122,9 @@ import {
 } from "./components/stream-stats.ts";
 import { ThinkingControl } from "./components/ThinkingControl.tsx";
 import { ToolCallCard } from "./components/ToolCallCard.tsx";
-import { ToolSettingsPanel } from "./components/ToolSettingsPanel.tsx";
 import { thinkingLevelLabel } from "./components/thinking-levels.ts";
 import { extractToolResultImages, type ToolResultImage } from "./components/tool-result-images.ts";
+import { transcriptHistorySignature } from "./components/transcript-history-signature.ts";
 import { buildTranscriptMarkers } from "./components/transcript-markers.ts";
 import {
 	normalizeThinkingDisplayMode,
@@ -188,6 +176,48 @@ import { WORKSPACE_FILES_DRAG_TYPE } from "./workspace-drag.ts";
 
 const LlamaCppSettings = lazy(() =>
 	import("./components/LlamaCppSettings.tsx").then((module) => ({ default: module.LlamaCppSettings })),
+);
+
+// Settings panels are only rendered on the settings page; keep them out of the
+// initial bundle and load their chunks on first settings open.
+const CodemodeSettingsPanel = lazy(() =>
+	import("./components/CodemodeSettingsPanel.tsx").then((module) => ({ default: module.CodemodeSettingsPanel })),
+);
+const CompactionSettingsPanel = lazy(() =>
+	import("./components/CompactionSettingsPanel.tsx").then((module) => ({ default: module.CompactionSettingsPanel })),
+);
+const DiagnosticsSettings = lazy(() =>
+	import("./components/DiagnosticsSettings.tsx").then((module) => ({ default: module.DiagnosticsSettings })),
+);
+const McpSettings = lazy(() =>
+	import("./components/McpSettings.tsx").then((module) => ({ default: module.McpSettings })),
+);
+const ModelCatalogSettings = lazy(() =>
+	import("./components/ModelCatalogSettings.tsx").then((module) => ({ default: module.ModelCatalogSettings })),
+);
+const ModelScopeSettings = lazy(() =>
+	import("./components/ModelScopeSettings.tsx").then((module) => ({ default: module.ModelScopeSettings })),
+);
+const NativeSkillSettings = lazy(() =>
+	import("./components/NativeSkillSettings.tsx").then((module) => ({ default: module.NativeSkillSettings })),
+);
+const PiPackageSettings = lazy(() =>
+	import("./components/PiPackageSettings.tsx").then((module) => ({ default: module.PiPackageSettings })),
+);
+const ProjectTrustSettings = lazy(() =>
+	import("./components/ProjectTrustSettings.tsx").then((module) => ({ default: module.ProjectTrustSettings })),
+);
+const PromptTemplateSettings = lazy(() =>
+	import("./components/PromptTemplateSettings.tsx").then((module) => ({ default: module.PromptTemplateSettings })),
+);
+const ProviderSettings = lazy(() =>
+	import("./components/ProviderSettings.tsx").then((module) => ({ default: module.ProviderSettings })),
+);
+const ShareSettings = lazy(() =>
+	import("./components/ShareSettings.tsx").then((module) => ({ default: module.ShareSettings })),
+);
+const ToolSettingsPanel = lazy(() =>
+	import("./components/ToolSettingsPanel.tsx").then((module) => ({ default: module.ToolSettingsPanel })),
 );
 
 const SIDEBAR_DEFAULT_WIDTH = 266;
@@ -2668,16 +2698,18 @@ const demoModelSelection: AgentModelSelection = {
  * 不会把这个滚动容器重指到别的会话数据，所以滚动位置天然保留。
  * 这是参考项目 PI-Desktop `SessionPane` 的做法。
  */
+const EMPTY_TRANSCRIPT_ITEMS: TranscriptItem[] = [];
+
 const TranscriptPane = memo(function TranscriptPane({
 	agentId,
-	items,
+	items: rawItems,
 	activity,
 	assistantModel,
-	modelLabels,
+	availableModels,
 	running,
 	visible,
 	resetKey,
-	forkEntryIds,
+	sessionSnapshot,
 	forkingEntryId,
 	onFork,
 	onOpenFile,
@@ -2700,12 +2732,12 @@ const TranscriptPane = memo(function TranscriptPane({
 	items: TranscriptItem[];
 	activity?: AgentActivity;
 	assistantModel?: string;
-	modelLabels?: Map<string, string>;
+	availableModels?: AgentModelSelection["availableModels"];
 	running: boolean;
 	visible: boolean;
 	/** 会话切换时变化，用于把滚动重置为贴底。 */
 	resetKey: string;
-	forkEntryIds: Map<string, string>;
+	sessionSnapshot?: AgentSessionSnapshot;
 	forkingEntryId: string | null;
 	onFork(entryId: string): void;
 	onOpenFile?(path: string): void;
@@ -2730,6 +2762,11 @@ const TranscriptPane = memo(function TranscriptPane({
 	thinkingDisplayMode: ThinkingDisplayMode;
 	smoothStreaming: boolean;
 }) {
+	// Derived from the raw (stable-identity) items array, so hidden panes do not
+	// recompute these on every App render during streaming.
+	const items = useMemo(() => hideLeadingSessionConfigurationEvents(rawItems), [rawItems]);
+	const modelLabels = useMemo(() => buildModelLabels(availableModels), [availableModels]);
+	const forkEntryIds = useMemo(() => buildTurnForkEntryMap(rawItems, sessionSnapshot), [rawItems, sessionSnapshot]);
 	const windowLimitBySessionRef = useRef(new Map<string, number>());
 	const windowSessionRef = useRef(resetKey);
 	const [renderLimit, setRenderLimit] = useState(TRANSCRIPT_RENDER_PAGE_SIZE);
@@ -3246,6 +3283,10 @@ export function App() {
 				}
 			: {},
 	);
+	const transcriptsRef = useRef(transcripts);
+	useEffect(() => {
+		transcriptsRef.current = transcripts;
+	}, [transcripts]);
 	const [drafts, setDrafts] = useState<Record<string, string>>({});
 	const [sentPromptHistory, setSentPromptHistory] = useState<Record<string, string[]>>({});
 	const composerHistoryNavRef = useRef<Record<string, ComposerHistoryNavigation>>({});
@@ -3402,6 +3443,8 @@ export function App() {
 	const sidebarResizeStartRef = useRef(sidebarWidth);
 	const sidebarResizeLatestRef = useRef(sidebarWidth);
 	const [retainedAgentIds, setRetainedAgentIds] = useState<string[]>([]);
+	const retainedAgentIdsRef = useRef<string[]>([]);
+	const lastHistorySignatureRef = useRef(new Map<string, string>());
 
 	const selectedWorkItem = useMemo(() => {
 		if (
@@ -3428,6 +3471,28 @@ export function App() {
 		if (!activeAgentId) return null;
 		return agentSessionSnapshots[activeAgentId]?.sessionId ?? selectedPiSessionId ?? null;
 	}, [activeAgentId, agentSessionSnapshots, selectedPiSessionId]);
+
+	const activeRawItems = activeAgentId
+		? (transcripts[activeAgentId] ?? EMPTY_TRANSCRIPT_ITEMS)
+		: EMPTY_TRANSCRIPT_ITEMS;
+	const activeItems = useMemo(() => hideLeadingSessionConfigurationEvents(activeRawItems), [activeRawItems]);
+	// Only the latest turn is consumed here; grouping just its tail avoids
+	// rescanning the whole transcript on every render.
+	const latestTurnInfo = useMemo(() => {
+		let tailStart = 0;
+		for (let index = activeItems.length - 1; index >= 0; index -= 1) {
+			if (activeItems[index]!.type === "user") {
+				tailStart = index;
+				break;
+			}
+		}
+		const latestTurn = groupTranscriptIntoTurns(activeItems.slice(tailStart)).at(-1);
+		const latestTurnToolItems =
+			latestTurn?.entries
+				.map((entry) => entry.item)
+				.filter((item): item is Extract<TranscriptItem, { type: "tool" }> => item.type === "tool") ?? [];
+		return { latestTurn, latestTurnToolItems };
+	}, [activeItems]);
 
 	const mainViewKey = useMemo(() => {
 		return selection.type === "settings" ? "settings" : "static";
@@ -3552,9 +3617,41 @@ export function App() {
 			activeTranscriptRef.current = null;
 			return;
 		}
-		setRetainedAgentIds((current) =>
-			current.includes(activeAgentId) ? current : [...current, activeAgentId].slice(-8),
-		);
+		const currentRetained = retainedAgentIdsRef.current;
+		if (!currentRetained.includes(activeAgentId)) {
+			const nextRetained = [...currentRetained, activeAgentId].slice(-8);
+			retainedAgentIdsRef.current = nextRetained;
+			setRetainedAgentIds(nextRetained);
+			// Evict dropped agents' transcript state with their pane; keeping every
+			// visited transcript (with base64 images) for the app lifetime grows
+			// memory without bound. Agents still streaming keep their transcript
+			// until a later drop, so an in-flight reply is never truncated.
+			// Returning to an evicted agent re-activates it and the backend
+			// broadcasts full history again.
+			const dropped = currentRetained.filter(
+				(id) => !nextRetained.includes(id) && !activeAssistantIds.current.has(id),
+			);
+			if (dropped.length > 0) {
+				setTranscripts((previous) => {
+					const copy = { ...previous };
+					const droppedImages: AgentImageAttachment[] = [];
+					for (const id of dropped) {
+						for (const item of copy[id] ?? []) {
+							if (item.type === "user") droppedImages.push(...(item.images ?? []));
+						}
+						delete copy[id];
+						lastHistorySignatureRef.current.delete(id);
+					}
+					if (droppedImages.length > 0) releaseCachedImageUrls(droppedImages);
+					return copy;
+				});
+				setAgentSessionSnapshots((previous) => {
+					const copy = { ...previous };
+					for (const id of dropped) delete copy[id];
+					return copy;
+				});
+			}
+		}
 		activeTranscriptRef.current = paneElementsRef.current.get(activeAgentId) ?? null;
 	}, [activeAgentId]);
 
@@ -4056,10 +4153,106 @@ export function App() {
 		[activeAgentId],
 	);
 
+	// Streamed text/thinking deltas arrive per token; coalesce them for up to
+	// 33ms per agent so a long reply does not churn transcript state (and every
+	// retained pane) on every token. Ordering-sensitive events flush first.
+	const pendingStreamSegmentsRef = useRef(new Map<string, Array<{ kind: "text" | "thinking"; text: string }>>());
+	const pendingStreamPartialsRef = useRef(new Map<string, unknown>());
+	const pendingStreamDeltaTimersRef = useRef(new Map<string, number>());
+
+	const flushPendingStreamDeltas = useCallback(
+		(agentInstanceId: string): void => {
+			const timer = pendingStreamDeltaTimersRef.current.get(agentInstanceId);
+			if (timer !== undefined) {
+				window.clearTimeout(timer);
+				pendingStreamDeltaTimersRef.current.delete(agentInstanceId);
+			}
+			const segments = pendingStreamSegmentsRef.current.get(agentInstanceId);
+			if (!segments || segments.length === 0) return;
+			pendingStreamSegmentsRef.current.delete(agentInstanceId);
+			const partial = pendingStreamPartialsRef.current.get(agentInstanceId);
+			pendingStreamPartialsRef.current.delete(agentInstanceId);
+			const snapshotParts = partialAssistantParts(partial);
+			const id = activeAssistantIds.current.get(agentInstanceId) ?? crypto.randomUUID();
+			if (!activeAssistantIds.current.has(agentInstanceId)) {
+				activeAssistantIds.current.set(agentInstanceId, id);
+			}
+			updateTranscript(agentInstanceId, (items) => {
+				const index = items.findIndex((item) => item.id === id);
+				if (index === -1) {
+					let text = "";
+					let thinking = "";
+					let parts = snapshotParts;
+					for (const segment of segments) {
+						if (segment.kind === "text") text += segment.text;
+						else thinking += segment.text;
+						if (!snapshotParts) parts = appendAssistantPart(parts, segment.kind, segment.text);
+					}
+					if (!parts) parts = [];
+					return [
+						...items,
+						{
+							id,
+							type: "assistant",
+							text,
+							thinking,
+							parts,
+							status: "streaming",
+							createdAt: new Date().toISOString(),
+							streamStartedAt: Date.now(),
+							...assistantModelRef(partial),
+						},
+					];
+				}
+				const existing = items[index]!;
+				if (existing.type !== "assistant") return items;
+				let item: Extract<TranscriptItem, { type: "assistant" }> = existing;
+				for (const segment of segments) {
+					item = {
+						...item,
+						text: segment.kind === "text" ? item.text + segment.text : item.text,
+						thinking: segment.kind === "thinking" ? (item.thinking ?? "") + segment.text : item.thinking,
+						parts: snapshotParts ?? appendAssistantPart(item.parts, segment.kind, segment.text),
+						status: "streaming",
+						...(typeof item.streamStartedAt === "number" ? {} : { streamStartedAt: Date.now() }),
+						...(item.modelId ? {} : assistantModelRef(partial)),
+					};
+				}
+				const next = [...items];
+				next[index] = item;
+				return next;
+			});
+		},
+		[updateTranscript],
+	);
+
+	const queueStreamDelta = useCallback(
+		(agentInstanceId: string, kind: "text" | "thinking", delta: string, partial: unknown): void => {
+			if (!activeAssistantIds.current.has(agentInstanceId)) {
+				activeAssistantIds.current.set(agentInstanceId, crypto.randomUUID());
+			}
+			let segments = pendingStreamSegmentsRef.current.get(agentInstanceId);
+			if (!segments) {
+				segments = [];
+				pendingStreamSegmentsRef.current.set(agentInstanceId, segments);
+			}
+			const last = segments.at(-1);
+			if (last?.kind === kind) last.text += delta;
+			else segments.push({ kind, text: delta });
+			pendingStreamPartialsRef.current.set(agentInstanceId, partial);
+			if (!pendingStreamDeltaTimersRef.current.has(agentInstanceId)) {
+				const timer = window.setTimeout(() => flushPendingStreamDeltas(agentInstanceId), 33);
+				pendingStreamDeltaTimersRef.current.set(agentInstanceId, timer);
+			}
+		},
+		[flushPendingStreamDeltas],
+	);
+
 	const handleAgentEvent = useCallback(
 		(clientEvent: AgentClientEvent): void => {
 			const { agentInstanceId, event } = clientEvent;
 			const type = event.type;
+			if (type !== "message_update") flushPendingStreamDeltas(agentInstanceId);
 			if (type === "runtime_diagnostic" && isRecord(event.diagnostic)) {
 				const diagnostic = event.diagnostic;
 				const level =
@@ -4276,6 +4469,18 @@ export function App() {
 				const historyValues = Array.isArray(event.entries)
 					? (event.entries as unknown[])
 					: (event.messages as unknown[]);
+				const signature = transcriptHistorySignature(historyValues);
+				// Skip re-applying an identical broadcast (entries are append-only, so
+				// an unchanged fingerprint means unchanged content). The decision is
+				// made here, not inside the state updater: updaters must stay pure
+				// because StrictMode double-invokes them in dev.
+				if (
+					(transcriptsRef.current[agentInstanceId]?.length ?? 0) > 0 &&
+					lastHistorySignatureRef.current.get(agentInstanceId) === signature
+				) {
+					return;
+				}
+				lastHistorySignatureRef.current.set(agentInstanceId, signature);
 				// 保留仍在流式的本地 assistant 条目，避免历史快照把回复抹掉。
 				setTranscripts((current) => ({
 					...current,
@@ -4326,8 +4531,6 @@ export function App() {
 				if (isRecord(assistantEvent)) {
 					const update = assistantEvent;
 					if (update.type === "text_delta" && typeof update.delta === "string") {
-						const delta = update.delta;
-						const snapshotParts = partialAssistantParts(update.partial);
 						updateAgentActivity(agentInstanceId, { label: "正在生成回复", kind: "working", queued: 0 });
 						pendingToolFailures.current.delete(agentInstanceId);
 						setToolRecoveryOffers((current) => {
@@ -4336,76 +4539,11 @@ export function App() {
 							delete next[agentInstanceId];
 							return next;
 						});
-						const id = activeAssistantIds.current.get(agentInstanceId) ?? crypto.randomUUID();
-						if (!activeAssistantIds.current.has(agentInstanceId))
-							activeAssistantIds.current.set(agentInstanceId, id);
-						updateTranscript(agentInstanceId, (items) => {
-							const index = items.findIndex((item) => item.id === id);
-							if (index === -1)
-								return [
-									...items,
-									{
-										id,
-										type: "assistant",
-										text: delta,
-										parts: snapshotParts ?? [{ type: "text", key: "text-0", text: delta }],
-										status: "streaming",
-										createdAt: new Date().toISOString(),
-										streamStartedAt: Date.now(),
-										...assistantModelRef(update.partial),
-									},
-								];
-							return items.map((item) =>
-								item.id === id && item.type === "assistant"
-									? {
-											...item,
-											text: item.text + delta,
-											parts: snapshotParts ?? appendAssistantPart(item.parts, "text", delta),
-											status: "streaming",
-											...(typeof item.streamStartedAt === "number" ? {} : { streamStartedAt: Date.now() }),
-											...(item.modelId ? {} : assistantModelRef(update.partial)),
-										}
-									: item,
-							);
-						});
+						queueStreamDelta(agentInstanceId, "text", update.delta, update.partial);
 					}
 					if (update.type === "thinking_delta" && typeof update.delta === "string") {
-						const delta = update.delta;
-						const snapshotParts = partialAssistantParts(update.partial);
-						const id = activeAssistantIds.current.get(agentInstanceId) ?? crypto.randomUUID();
-						if (!activeAssistantIds.current.has(agentInstanceId))
-							activeAssistantIds.current.set(agentInstanceId, id);
-						updateAgentActivity(agentInstanceId, { label: "Pi 正在思考", kind: "working", queued: 0 });
-						updateTranscript(agentInstanceId, (items) => {
-							const index = items.findIndex((item) => item.id === id);
-							if (index === -1)
-								return [
-									...items,
-									{
-										id,
-										type: "assistant",
-										text: "",
-										thinking: delta,
-										parts: snapshotParts ?? [{ type: "thinking", key: "thinking-0", text: delta }],
-										status: "streaming",
-										createdAt: new Date().toISOString(),
-										streamStartedAt: Date.now(),
-										...assistantModelRef(update.partial),
-									},
-								];
-							return items.map((item) =>
-								item.id === id && item.type === "assistant"
-									? {
-											...item,
-											thinking: (item.thinking ?? "") + delta,
-											parts: snapshotParts ?? appendAssistantPart(item.parts, "thinking", delta),
-											status: "streaming",
-											...(typeof item.streamStartedAt === "number" ? {} : { streamStartedAt: Date.now() }),
-											...(item.modelId ? {} : assistantModelRef(update.partial)),
-										}
-									: item,
-							);
-						});
+						updateAgentActivity(agentInstanceId, { label: "正在思考", kind: "working", queued: 0 });
+						queueStreamDelta(agentInstanceId, "thinking", update.delta, update.partial);
 					}
 				}
 				return;
@@ -4678,6 +4816,8 @@ export function App() {
 			updateAgentStatus,
 			updateTranscript,
 			markAgentUnread,
+			flushPendingStreamDeltas,
+			queueStreamDelta,
 		],
 	);
 
@@ -6561,326 +6701,330 @@ export function App() {
 	function renderMainContent() {
 		if (selection.type === "settings") {
 			return (
-				<div className="settings-page">
-					<aside className="settings-nav" aria-label="设置分类">
-						{SETTINGS_NAV.map((group) => (
-							<div className="settings-nav-group" key={group.label}>
-								<span className="settings-nav-label">{group.label}</span>
-								{group.items.map((item) => (
-									<button
-										key={item.id}
-										type="button"
-										className={`settings-nav-item${settingsSection === item.id ? " active" : ""}`}
-										onClick={() => {
-											settingsContentRef.current?.scrollTo({ top: 0 });
-											setSettingsSection(item.id);
-										}}
-									>
-										<AppIcon name={item.icon} size={14} />
-										<span>{item.label}</span>
-									</button>
-								))}
-							</div>
-						))}
-					</aside>
-					<div className="settings-content" ref={settingsContentRef}>
-						<section className="settings-card pi-runtime-card" hidden={settingsSection !== "runtime"}>
-							<div className="settings-card-heading">
-								<div>
-									<h2>Pi 运行时</h2>
+				<Suspense fallback={<StateBlock tone="loading" title="正在加载设置…" />}>
+					<div className="settings-page">
+						<aside className="settings-nav" aria-label="设置分类">
+							{SETTINGS_NAV.map((group) => (
+								<div className="settings-nav-group" key={group.label}>
+									<span className="settings-nav-label">{group.label}</span>
+									{group.items.map((item) => (
+										<button
+											key={item.id}
+											type="button"
+											className={`settings-nav-item${settingsSection === item.id ? " active" : ""}`}
+											onClick={() => {
+												settingsContentRef.current?.scrollTo({ top: 0 });
+												setSettingsSection(item.id);
+											}}
+										>
+											<AppIcon name={item.icon} size={14} />
+											<span>{item.label}</span>
+										</button>
+									))}
 								</div>
-							</div>
-							<div className="settings-runtime-grid">
-								<div>
-									<span>当前运行</span>
-									<strong>{piRuntimeStatus ? `v${piRuntimeStatus.runningVersion}` : "—"}</strong>
+							))}
+						</aside>
+						<div className="settings-content" ref={settingsContentRef}>
+							<section className="settings-card pi-runtime-card" hidden={settingsSection !== "runtime"}>
+								<div className="settings-card-heading">
+									<div>
+										<h2>Pi 运行时</h2>
+									</div>
 								</div>
-								<div>
-									<span>客户端内置</span>
-									<strong>{piRuntimeStatus ? `v${piRuntimeStatus.bundledVersion}` : "—"}</strong>
+								<div className="settings-runtime-grid">
+									<div>
+										<span>当前运行</span>
+										<strong>{piRuntimeStatus ? `v${piRuntimeStatus.runningVersion}` : "—"}</strong>
+									</div>
+									<div>
+										<span>客户端内置</span>
+										<strong>{piRuntimeStatus ? `v${piRuntimeStatus.bundledVersion}` : "—"}</strong>
+									</div>
 								</div>
-							</div>
-						</section>
-						{project ? (
-							<div className="settings-section-slot" hidden={settingsSection !== "runtime"}>
-								<ProjectTrustSettings
-									status={projectTrustStatus}
-									busy={projectTrustBusy}
-									onRefresh={() => void refreshProjectTrust()}
-									onSet={(decision, includeParent) => void setProjectTrust(decision, includeParent)}
-								/>
-							</div>
-						) : null}
-						<section className="settings-card" hidden={settingsSection !== "cache-warming"}>
-							<div className="settings-card-heading">
-								<div>
-									<h2>缓存预热</h2>
-								</div>
-								<div className="settings-status">{cacheWarmingSaving ? "保存中" : "已保存"}</div>
-							</div>
-							<div className="settings-field">
-								<span>预热模式</span>
-								<SelectMenu
-									label="缓存预热模式"
-									value={settingsStatus?.cacheWarming.mode ?? "streaming"}
-									options={[
-										{
-											value: "off",
-											label: "关闭",
-											description: "不主动预热，缓存过期后按正常 cache miss 计费",
-										},
-										{
-											value: "streaming",
-											label: "仅运行中",
-											description: "Agent 运行时续缓存，你空闲时不产生请求",
-										},
-										{
-											value: "idle",
-											label: "运行中 + 空闲",
-											description: "空闲时只要继续续缓存仍然划算就预热",
-										},
-									]}
-									onChange={(value) => void updateCacheWarmingSettings({ mode: value as CacheWarmingMode })}
-								/>
-							</div>
-							<div className="settings-field">
-								<span>转录通知</span>
-								<div className="cache-warming-checkbox-group">
-									<SettingsCheckbox
-										className="cache-warming-checkbox"
-										checked={settingsStatus?.notices.cacheMisses ?? false}
-										disabled={cacheWarmingSaving}
-										onChange={(checked) => void updatePiNoticesSettings({ cacheMisses: checked })}
-									>
-										缓存未命中
-									</SettingsCheckbox>
-									<SettingsCheckbox
-										className="cache-warming-checkbox"
-										checked={settingsStatus?.notices.cacheWarming ?? false}
-										disabled={cacheWarmingSaving}
-										onChange={(checked) => void updatePiNoticesSettings({ cacheWarming: checked })}
-									>
-										缓存预热成本
-									</SettingsCheckbox>
-									<SettingsCheckbox
-										className="cache-warming-checkbox"
-										checked={settingsStatus?.notices.compactionCosts ?? false}
-										disabled={cacheWarmingSaving}
-										onChange={(checked) => void updatePiNoticesSettings({ compactionCosts: checked })}
-									>
-										压缩与分支摘要成本
-									</SettingsCheckbox>
-									<SettingsCheckbox
-										className="cache-warming-checkbox"
-										checked={settingsStatus?.notices.reasoningDrops ?? false}
-										disabled={cacheWarmingSaving}
-										onChange={(checked) => void updatePiNoticesSettings({ reasoningDrops: checked })}
-									>
-										Provider 丢弃推理内容
-									</SettingsCheckbox>
-								</div>
-							</div>
-						</section>
-						<div className="settings-section-slot" hidden={settingsSection !== "compaction"}>
-							<CompactionSettingsPanel
-								settings={settingsStatus?.contextCompaction ?? null}
-								projectRoot={project?.rootPath ?? null}
-								onStatusChange={setSettingsStatus}
-							/>
-						</div>
-						<section className="settings-card" hidden={settingsSection !== "shell"}>
-							<div className="settings-card-heading">
-								<div>
-									<h2>Shell</h2>
-								</div>
-								<div className="settings-status">{settingsStatus?.shellPath ? "Bash 已配置" : "自动探测"}</div>
-							</div>
-							<form
-								className="settings-shell-block"
-								onSubmit={(event) => {
-									event.preventDefault();
-									if (shellPath.trim()) void saveShellPath(shellPath);
-								}}
-							>
-								<div>
-									<strong>Bash 可执行文件</strong>
-								</div>
-								{settingsStatus?.shellPath ? (
-									<code className="settings-shell-current">{settingsStatus.shellPath}</code>
-								) : null}
-								<input
-									type="text"
-									value={shellPath}
-									onChange={(event) => setShellPath(event.target.value)}
-									placeholder="留空自动探测，或填 bash.exe 完整路径"
-								/>
-								<div className="settings-actions">
-									<button className="primary-button" type="submit" disabled={shellPath.trim().length === 0}>
-										保存
-									</button>
-									<button
-										className="secondary-button"
-										type="button"
-										disabled={!settingsStatus?.shellPath}
-										onClick={() => void saveShellPath("")}
-									>
-										清除
-									</button>
-								</div>
-							</form>
-							<div className="settings-shell-block">
-								<div>
-									<strong>命令前缀</strong>
-								</div>
-								<div className="settings-field">
-									<span>shellCommandPrefix</span>
-									<textarea
-										rows={4}
-										spellCheck={false}
-										value={shellCommandPrefix}
-										onChange={(event) => {
-											setShellCommandPrefix(event.target.value);
-											setShellCommandPrefixError(null);
-										}}
-										onKeyDown={(event) => {
-											if (
-												event.key === "Enter" &&
-												(event.ctrlKey || event.metaKey) &&
-												!event.nativeEvent.isComposing &&
-												!shellCommandPrefixSaving &&
-												shellCommandPrefix.trim()
-											) {
-												event.preventDefault();
-												void saveShellCommandPrefix(shellCommandPrefix);
-											}
-										}}
-										placeholder={"例如：\nshopt -s expand_aliases\nsource ~/.bashrc"}
+							</section>
+							{project ? (
+								<div className="settings-section-slot" hidden={settingsSection !== "runtime"}>
+									<ProjectTrustSettings
+										status={projectTrustStatus}
+										busy={projectTrustBusy}
+										onRefresh={() => void refreshProjectTrust()}
+										onSet={(decision, includeParent) => void setProjectTrust(decision, includeParent)}
 									/>
 								</div>
-								<div className="settings-actions">
-									<button
-										className="primary-button"
-										type="button"
-										disabled={shellCommandPrefixSaving || shellCommandPrefix.trim().length === 0}
-										onClick={() => void saveShellCommandPrefix(shellCommandPrefix)}
-									>
-										{shellCommandPrefixSaving ? "保存中…" : "保存前缀"}
-									</button>
-									<button
-										className="secondary-button"
-										type="button"
-										disabled={shellCommandPrefixSaving || !settingsStatus?.shellCommandPrefix}
-										onClick={() => void saveShellCommandPrefix("")}
-									>
-										清除
-									</button>
+							) : null}
+							<section className="settings-card" hidden={settingsSection !== "cache-warming"}>
+								<div className="settings-card-heading">
+									<div>
+										<h2>缓存预热</h2>
+									</div>
+									<div className="settings-status">{cacheWarmingSaving ? "保存中" : "已保存"}</div>
 								</div>
-								{shellCommandPrefixError ? (
-									<StateBlock compact tone="error" title={shellCommandPrefixError} />
-								) : null}
-							</div>
-						</section>
-						<div className="settings-section-slot" hidden={settingsSection !== "codemode"}>
-							<CodemodeSettingsPanel
-								settings={settingsStatus?.codemode ?? null}
-								onStatusChange={setSettingsStatus}
-							/>
-						</div>
-						<div className="settings-section-slot" hidden={settingsSection !== "tools"}>
-							<ToolSettingsPanel
-								settings={settingsStatus?.tools ?? null}
-								projectRoot={project?.rootPath ?? null}
-								activeAgent={activeAgentLocator ?? lastActiveAgentLocatorRef.current}
-								onStatusChange={setSettingsStatus}
-								onOpenMcp={() => setSettingsSection("mcp")}
-								onSaved={refreshAfterToolChange}
-							/>
-						</div>
-						<div className="settings-section-slot" hidden={settingsSection !== "diagnostics"}>
-							<DiagnosticsSettings
-								projectRoot={project?.rootPath ?? null}
-								activeAgent={activeAgentLocator ?? lastActiveAgentLocatorRef.current}
-								uiError={error}
-							/>
-						</div>
-						<div className="settings-section-slot" hidden={settingsSection !== "skills"}>
-							<NativeSkillSettings projectRoot={project?.rootPath ?? null} />
-						</div>
-						<div className="settings-section-slot" hidden={settingsSection !== "prompts"}>
-							<PromptTemplateSettings
-								projectRoot={project?.rootPath ?? null}
-								onUseTemplate={insertPromptTemplate}
-								onConfigChanged={refreshAfterPromptTemplateChange}
-							/>
-						</div>
-						<div className="settings-section-slot" hidden={settingsSection !== "packages"}>
-							<PiPackageSettings
-								projectRoot={project?.rootPath ?? null}
-								onConfigChanged={refreshAfterPiPackageChange}
-							/>
-						</div>
-						<section className="settings-card" hidden={settingsSection !== "transcript"}>
-							<div className="settings-card-heading">
-								<div>
-									<h2>消息页</h2>
+								<div className="settings-field">
+									<span>预热模式</span>
+									<SelectMenu
+										label="缓存预热模式"
+										value={settingsStatus?.cacheWarming.mode ?? "streaming"}
+										options={[
+											{
+												value: "off",
+												label: "关闭",
+												description: "不主动预热，缓存过期后按正常 cache miss 计费",
+											},
+											{
+												value: "streaming",
+												label: "仅运行中",
+												description: "Agent 运行时续缓存，你空闲时不产生请求",
+											},
+											{
+												value: "idle",
+												label: "运行中 + 空闲",
+												description: "空闲时只要继续续缓存仍然划算就预热",
+											},
+										]}
+										onChange={(value) => void updateCacheWarmingSettings({ mode: value as CacheWarmingMode })}
+									/>
 								</div>
-								<div className="settings-status">本机设置</div>
-							</div>
-							<div className="settings-field">
-								<span>思考显示</span>
-								<SelectMenu
-									label="思考显示模式"
-									value={thinkingDisplayMode}
-									options={[
-										{ value: "compact", label: "简洁", description: "思考过程默认折叠，按需展开" },
-										{ value: "detailed", label: "详细", description: "思考过程默认展开显示" },
-									]}
-									onChange={(value) => setThinkingDisplayMode(normalizeThinkingDisplayMode(value))}
+								<div className="settings-field">
+									<span>转录通知</span>
+									<div className="cache-warming-checkbox-group">
+										<SettingsCheckbox
+											className="cache-warming-checkbox"
+											checked={settingsStatus?.notices.cacheMisses ?? false}
+											disabled={cacheWarmingSaving}
+											onChange={(checked) => void updatePiNoticesSettings({ cacheMisses: checked })}
+										>
+											缓存未命中
+										</SettingsCheckbox>
+										<SettingsCheckbox
+											className="cache-warming-checkbox"
+											checked={settingsStatus?.notices.cacheWarming ?? false}
+											disabled={cacheWarmingSaving}
+											onChange={(checked) => void updatePiNoticesSettings({ cacheWarming: checked })}
+										>
+											缓存预热成本
+										</SettingsCheckbox>
+										<SettingsCheckbox
+											className="cache-warming-checkbox"
+											checked={settingsStatus?.notices.compactionCosts ?? false}
+											disabled={cacheWarmingSaving}
+											onChange={(checked) => void updatePiNoticesSettings({ compactionCosts: checked })}
+										>
+											压缩与分支摘要成本
+										</SettingsCheckbox>
+										<SettingsCheckbox
+											className="cache-warming-checkbox"
+											checked={settingsStatus?.notices.reasoningDrops ?? false}
+											disabled={cacheWarmingSaving}
+											onChange={(checked) => void updatePiNoticesSettings({ reasoningDrops: checked })}
+										>
+											Provider 丢弃推理内容
+										</SettingsCheckbox>
+									</div>
+								</div>
+							</section>
+							<div className="settings-section-slot" hidden={settingsSection !== "compaction"}>
+								<CompactionSettingsPanel
+									settings={settingsStatus?.contextCompaction ?? null}
+									projectRoot={project?.rootPath ?? null}
+									onStatusChange={setSettingsStatus}
 								/>
 							</div>
-							<SettingsCheckbox checked={smoothStreaming} onChange={(checked) => setSmoothStreaming(checked)}>
-								<strong>平滑流式输出</strong>
-							</SettingsCheckbox>
-						</section>
+							<section className="settings-card" hidden={settingsSection !== "shell"}>
+								<div className="settings-card-heading">
+									<div>
+										<h2>Shell</h2>
+									</div>
+									<div className="settings-status">
+										{settingsStatus?.shellPath ? "Bash 已配置" : "自动探测"}
+									</div>
+								</div>
+								<form
+									className="settings-shell-block"
+									onSubmit={(event) => {
+										event.preventDefault();
+										if (shellPath.trim()) void saveShellPath(shellPath);
+									}}
+								>
+									<div>
+										<strong>Bash 可执行文件</strong>
+									</div>
+									{settingsStatus?.shellPath ? (
+										<code className="settings-shell-current">{settingsStatus.shellPath}</code>
+									) : null}
+									<input
+										type="text"
+										value={shellPath}
+										onChange={(event) => setShellPath(event.target.value)}
+										placeholder="留空自动探测，或填 bash.exe 完整路径"
+									/>
+									<div className="settings-actions">
+										<button className="primary-button" type="submit" disabled={shellPath.trim().length === 0}>
+											保存
+										</button>
+										<button
+											className="secondary-button"
+											type="button"
+											disabled={!settingsStatus?.shellPath}
+											onClick={() => void saveShellPath("")}
+										>
+											清除
+										</button>
+									</div>
+								</form>
+								<div className="settings-shell-block">
+									<div>
+										<strong>命令前缀</strong>
+									</div>
+									<div className="settings-field">
+										<span>shellCommandPrefix</span>
+										<textarea
+											rows={4}
+											spellCheck={false}
+											value={shellCommandPrefix}
+											onChange={(event) => {
+												setShellCommandPrefix(event.target.value);
+												setShellCommandPrefixError(null);
+											}}
+											onKeyDown={(event) => {
+												if (
+													event.key === "Enter" &&
+													(event.ctrlKey || event.metaKey) &&
+													!event.nativeEvent.isComposing &&
+													!shellCommandPrefixSaving &&
+													shellCommandPrefix.trim()
+												) {
+													event.preventDefault();
+													void saveShellCommandPrefix(shellCommandPrefix);
+												}
+											}}
+											placeholder={"例如：\nshopt -s expand_aliases\nsource ~/.bashrc"}
+										/>
+									</div>
+									<div className="settings-actions">
+										<button
+											className="primary-button"
+											type="button"
+											disabled={shellCommandPrefixSaving || shellCommandPrefix.trim().length === 0}
+											onClick={() => void saveShellCommandPrefix(shellCommandPrefix)}
+										>
+											{shellCommandPrefixSaving ? "保存中…" : "保存前缀"}
+										</button>
+										<button
+											className="secondary-button"
+											type="button"
+											disabled={shellCommandPrefixSaving || !settingsStatus?.shellCommandPrefix}
+											onClick={() => void saveShellCommandPrefix("")}
+										>
+											清除
+										</button>
+									</div>
+									{shellCommandPrefixError ? (
+										<StateBlock compact tone="error" title={shellCommandPrefixError} />
+									) : null}
+								</div>
+							</section>
+							<div className="settings-section-slot" hidden={settingsSection !== "codemode"}>
+								<CodemodeSettingsPanel
+									settings={settingsStatus?.codemode ?? null}
+									onStatusChange={setSettingsStatus}
+								/>
+							</div>
+							<div className="settings-section-slot" hidden={settingsSection !== "tools"}>
+								<ToolSettingsPanel
+									settings={settingsStatus?.tools ?? null}
+									projectRoot={project?.rootPath ?? null}
+									activeAgent={activeAgentLocator ?? lastActiveAgentLocatorRef.current}
+									onStatusChange={setSettingsStatus}
+									onOpenMcp={() => setSettingsSection("mcp")}
+									onSaved={refreshAfterToolChange}
+								/>
+							</div>
+							<div className="settings-section-slot" hidden={settingsSection !== "diagnostics"}>
+								<DiagnosticsSettings
+									projectRoot={project?.rootPath ?? null}
+									activeAgent={activeAgentLocator ?? lastActiveAgentLocatorRef.current}
+									uiError={error}
+								/>
+							</div>
+							<div className="settings-section-slot" hidden={settingsSection !== "skills"}>
+								<NativeSkillSettings projectRoot={project?.rootPath ?? null} />
+							</div>
+							<div className="settings-section-slot" hidden={settingsSection !== "prompts"}>
+								<PromptTemplateSettings
+									projectRoot={project?.rootPath ?? null}
+									onUseTemplate={insertPromptTemplate}
+									onConfigChanged={refreshAfterPromptTemplateChange}
+								/>
+							</div>
+							<div className="settings-section-slot" hidden={settingsSection !== "packages"}>
+								<PiPackageSettings
+									projectRoot={project?.rootPath ?? null}
+									onConfigChanged={refreshAfterPiPackageChange}
+								/>
+							</div>
+							<section className="settings-card" hidden={settingsSection !== "transcript"}>
+								<div className="settings-card-heading">
+									<div>
+										<h2>消息页</h2>
+									</div>
+									<div className="settings-status">本机设置</div>
+								</div>
+								<div className="settings-field">
+									<span>思考显示</span>
+									<SelectMenu
+										label="思考显示模式"
+										value={thinkingDisplayMode}
+										options={[
+											{ value: "compact", label: "简洁", description: "思考过程默认折叠，按需展开" },
+											{ value: "detailed", label: "详细", description: "思考过程默认展开显示" },
+										]}
+										onChange={(value) => setThinkingDisplayMode(normalizeThinkingDisplayMode(value))}
+									/>
+								</div>
+								<SettingsCheckbox checked={smoothStreaming} onChange={(checked) => setSmoothStreaming(checked)}>
+									<strong>平滑流式输出</strong>
+								</SettingsCheckbox>
+							</section>
 
-						<div className="settings-section-slot" hidden={settingsSection !== "providers"}>
-							<ProviderSettings
-								refreshToken={providerSettingsRefreshToken}
-								onOpenAuth={(mode, providerId) => void openAuthDialog(mode, providerId, "provider")}
-								onProvidersChanged={() => void refreshAfterProviderChange("Provider 配置已更新")}
-							/>
-							<ModelScopeSettings
-								projectRoot={project?.rootPath ?? null}
-								activeAgent={activeAgentLocator}
-								refreshToken={providerSettingsRefreshToken}
-								onSelectionChange={handleModelScopeSelectionChange}
-							/>
-							<ModelCatalogSettings
-								projectRoot={project?.rootPath ?? null}
-								refreshToken={providerSettingsRefreshToken}
-							/>
-						</div>
-						<div className="settings-section-slot" hidden={settingsSection !== "mcp"}>
-							<McpSettings
-								projectRoot={project?.rootPath ?? null}
-								activeAgent={activeAgentLocator}
-								onConfigChanged={refreshAfterMcpChange}
-							/>
-						</div>
-						<div className="settings-section-slot" hidden={settingsSection !== "llama"}>
-							<Suspense fallback={<div className="provider-empty">正在加载 llama.cpp 设置…</div>}>
-								<LlamaCppSettings activeAgent={activeAgentLocator ?? lastActiveAgentLocatorRef.current} />
-							</Suspense>
-						</div>
-						<div className="settings-section-slot" hidden={settingsSection !== "share"}>
-							<ShareSettings
-								refreshToken={providerSettingsRefreshToken}
-								onOpenAuth={(mode, providerId) => void openAuthDialog(mode, providerId, "share")}
-								onOpenUrl={openExternalLink}
-							/>
+							<div className="settings-section-slot" hidden={settingsSection !== "providers"}>
+								<ProviderSettings
+									refreshToken={providerSettingsRefreshToken}
+									onOpenAuth={(mode, providerId) => void openAuthDialog(mode, providerId, "provider")}
+									onProvidersChanged={() => void refreshAfterProviderChange("Provider 配置已更新")}
+								/>
+								<ModelScopeSettings
+									projectRoot={project?.rootPath ?? null}
+									activeAgent={activeAgentLocator}
+									refreshToken={providerSettingsRefreshToken}
+									onSelectionChange={handleModelScopeSelectionChange}
+								/>
+								<ModelCatalogSettings
+									projectRoot={project?.rootPath ?? null}
+									refreshToken={providerSettingsRefreshToken}
+								/>
+							</div>
+							<div className="settings-section-slot" hidden={settingsSection !== "mcp"}>
+								<McpSettings
+									projectRoot={project?.rootPath ?? null}
+									activeAgent={activeAgentLocator}
+									onConfigChanged={refreshAfterMcpChange}
+								/>
+							</div>
+							<div className="settings-section-slot" hidden={settingsSection !== "llama"}>
+								<Suspense fallback={<div className="provider-empty">正在加载 llama.cpp 设置…</div>}>
+									<LlamaCppSettings activeAgent={activeAgentLocator ?? lastActiveAgentLocatorRef.current} />
+								</Suspense>
+							</div>
+							<div className="settings-section-slot" hidden={settingsSection !== "share"}>
+								<ShareSettings
+									refreshToken={providerSettingsRefreshToken}
+									onOpenAuth={(mode, providerId) => void openAuthDialog(mode, providerId, "share")}
+									onOpenUrl={openExternalLink}
+								/>
+							</div>
 						</div>
 					</div>
-				</div>
+				</Suspense>
 			);
 		}
 
@@ -6906,7 +7050,7 @@ export function App() {
 			const slot = selectedWorkItem.agentSlots.find((candidate) => candidate.role === selection.role);
 			if (!slot) return null;
 			const agentId = slot.currentInstanceId;
-			const items = agentId ? hideLeadingSessionConfigurationEvents(transcripts[agentId] ?? []) : [];
+			const items = activeItems;
 			const draft = agentId ? (drafts[agentId] ?? "") : "";
 			const attachments = agentId ? (imageAttachments[agentId] ?? []) : [];
 			const activity = agentId ? agentActivities[agentId] : undefined;
@@ -6914,11 +7058,7 @@ export function App() {
 			const sessionSnapshot = agentId ? agentSessionSnapshots[agentId] : undefined;
 			const canAbort = Boolean(agentId && (activity || slot.status === "running" || slot.status === "waiting"));
 			const selectedPiSession = piSessions.find((session) => session.sessionId === selectedPiSessionId) ?? null;
-			const latestTurn = groupTranscriptIntoTurns(items).at(-1);
-			const latestTurnToolItems =
-				latestTurn?.entries
-					.map((entry) => entry.item)
-					.filter((item): item is Extract<TranscriptItem, { type: "tool" }> => item.type === "tool") ?? [];
+			const { latestTurn, latestTurnToolItems } = latestTurnInfo;
 			return (
 				<div className="agent-pane">
 					<header className="content-header">
@@ -7064,14 +7204,14 @@ export function App() {
 											<TranscriptPane
 												key={paneAgentId}
 												agentId={paneAgentId}
-												items={hideLeadingSessionConfigurationEvents(transcripts[paneAgentId] ?? [])}
+												items={transcripts[paneAgentId] ?? EMPTY_TRANSCRIPT_ITEMS}
 												activity={paneActivity}
 												assistantModel={modelSelections[paneAgentId]?.model.name}
-												modelLabels={buildModelLabels(modelSelections[paneAgentId]?.availableModels)}
+												availableModels={modelSelections[paneAgentId]?.availableModels}
 												running={Boolean(paneActivity)}
 												visible={paneAgentId === agentId}
 												resetKey={paneSessionId}
-												forkEntryIds={buildTurnForkEntryMap(transcripts[paneAgentId] ?? [], paneSnapshot)}
+												sessionSnapshot={paneSnapshot}
 												forkingEntryId={forkingEntryId}
 												onFork={(entryId) => {
 													if (!paneSlot) return;
