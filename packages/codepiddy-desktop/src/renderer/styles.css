@@ -6014,6 +6014,35 @@ body {
   overflow-y: hidden;
 }
 
+/* 窄列宽（右侧面板展开）时工具栏不得互相重叠：模型名截断，动作区保持不收缩。 */
+.composer .composer-toolbar {
+  min-width: 0;
+}
+
+.composer .composer-tools {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.composer .model-picker-anchor {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.composer .model-seat {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer .thinking-control-current {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .composer-textarea-shell {
   --composer-line-height: 20px;
   position: relative;

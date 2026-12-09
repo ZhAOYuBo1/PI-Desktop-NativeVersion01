@@ -152,6 +152,12 @@ export interface AgentImageAttachment {
 	data: string;
 }
 
+export interface ClipboardImageInput {
+	/** Base64-encoded image bytes (no data: prefix). */
+	data: string;
+	mimeType: string;
+}
+
 export interface SendAgentPromptInput extends AgentInstanceLocator {
 	message: string;
 	images?: AgentImageAttachment[];
@@ -636,6 +642,9 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	checkForAppUpdates(): Promise<AppUpdateState>;
 	downloadAppUpdate(): Promise<AppUpdateState>;
 	quitAndInstallAppUpdate(): Promise<void>;
+	writeClipboardText(text: string): Promise<void>;
+	writeClipboardImage(input: ClipboardImageInput): Promise<void>;
+	writeClipboardFiles(absolutePaths: string[]): Promise<void>;
 	onAppUpdateState(listener: (state: AppUpdateState) => void): () => void;
 	onAgentEvent(listener: (event: AgentClientEvent) => void): () => void;
 	onTerminalEvent(listener: (event: TerminalClientEvent) => void): () => void;

@@ -6,6 +6,7 @@ import type {
 	AgentUiState,
 	ArchiveWorkItemInput,
 	CacheWarmingSettings,
+	ClipboardImageInput,
 	CodemodeSettings,
 	CompactionModelOverride,
 	ContextCompactionSettings,
@@ -212,6 +213,25 @@ export function parseExternalUrl(value: unknown): string {
 	}
 	if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("只允许打开 HTTP 或 HTTPS 链接");
 	return url.toString();
+}
+
+export function parseClipboardText(value: unknown): string {
+	return text(value, "剪贴板文本", 10 * 1024 * 1024);
+}
+
+export function parseClipboardImage(value: unknown): ClipboardImageInput {
+	const input = record(value, "Clipboard Image");
+	return {
+		data: text(input.data, "剪贴板图片数据", 64 * 1024 * 1024),
+		mimeType: text(input.mimeType, "剪贴板图片类型", 128),
+	};
+}
+
+export function parseClipboardFilePaths(value: unknown): string[] {
+	if (!Array.isArray(value) || value.length === 0 || value.length > 100) {
+		throw new Error("剪贴板文件路径无效");
+	}
+	return value.map((item) => text(item, "剪贴板文件路径", 4096));
 }
 
 export function parseDiagnosticsExportInput(value: unknown): DiagnosticsExportInput {

@@ -96,7 +96,20 @@ import type {
 	TerminalSessionInfo,
 } from "@codepiddy/shared";
 import { isCompactionCancellationError } from "@codepiddy/shared";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, shell, webContents } from "electron";
+import {
+	app,
+	BrowserWindow,
+	ClipboardItem,
+	clipboard,
+	dialog,
+	ipcMain,
+	Menu,
+	nativeImage,
+	nativeTheme,
+	screen,
+	shell,
+	webContents,
+} from "electron";
 
 nativeTheme.themeSource = "light";
 
@@ -116,6 +129,9 @@ import {
 	parseArchiveWorkItemInput,
 	parseBoundedText,
 	parseCacheWarmingSettings,
+	parseClipboardFilePaths,
+	parseClipboardImage,
+	parseClipboardText,
 	parseCodemodeSettings,
 	parseContextCompactionSettings,
 	parseCreateAgentInput,
@@ -214,6 +230,9 @@ const channels = {
 	downloadAppUpdate: "codepiddy:app-update:download",
 	quitAndInstallAppUpdate: "codepiddy:app-update:install",
 	appUpdateEvent: "codepiddy:app-update:event",
+	clipboardWriteText: "codepiddy:clipboard:write-text",
+	clipboardWriteImage: "codepiddy:clipboard:write-image",
+	clipboardWriteFiles: "codepiddy:clipboard:write-files",
 	archiveWorkItem: "codepiddy:work-item:archive",
 	createAgent: "codepiddy:agent:create",
 	createWorkItem: "codepiddy:work-item:create",
@@ -3480,6 +3499,23 @@ function registerIpcHandlers(
 	});
 	ipcMain.handle(channels.openExternalUrl, async (_event, rawUrl: unknown) => {
 		await shell.openExternal(parseExternalUrl(rawUrl));
+	});
+	// Main-process clipboard: renderer navigator.clipboard rejects with
+	// "Document is not focused" whenever the window lacks OS focus.
+	ipcMain.handle(channels.clipboardWriteText, (_event, raw: unknown) => {
+		clipboard.writeText(parseClipboardText(raw));
+	});
+	ipcMain.handle(channels.clipboardWriteImage, async (_event, raw: unknown) => {
+		const input = parseClipboardImage(raw);
+		const bytes = Buffer.from(input.data, "base64");
+		const image = nativeImage.createFromBuffer(bytes);
+		if (image.isEmpty()) throw new Error("无法解码要复制的图片");
+		await clipboard.write([new ClipboardItem({ [input.mimeType || "image/png"]: new Blob([bytes]) })]);
+	});
+	ipcMain.handle(channels.clipboardWriteFiles, async (_event, raw: unknown) => {
+		const absolutePaths = parseClipboardFilePaths(raw);
+		const uriList = absolutePaths.map((filePath) => pathToFileURL(filePath).href).join("\r\n");
+		await clipboard.write([new ClipboardItem({ "text/uri-list": uriList, "text/plain": absolutePaths.join("\n") })]);
 	});
 	ipcMain.handle(channels.openWorkItemFolder, async (_event, raw: unknown) => {
 		const input = validateWorkItemInput(raw);

@@ -1222,14 +1222,34 @@ function handleCachedImageError(image: AgentImageAttachment) {
 	};
 }
 
-async function copyImageAttachment(image: AgentImageAttachment): Promise<void> {
-	if (!navigator.clipboard.write || typeof ClipboardItem === "undefined") {
-		throw new Error("当前环境不支持复制图片");
+async function writeTextToClipboard(text: string): Promise<void> {
+	try {
+		await navigator.clipboard.writeText(text);
+	} catch (error) {
+		if ("codepiddy" in window && typeof window.codepiddy.writeClipboardText === "function") {
+			await window.codepiddy.writeClipboardText(text);
+			return;
+		}
+		throw error;
 	}
-	const binary = atob(image.data);
-	const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-	const blob = new Blob([bytes], { type: image.mimeType || "image/png" });
-	await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+}
+
+async function copyImageAttachment(image: AgentImageAttachment): Promise<void> {
+	try {
+		if (!navigator.clipboard.write || typeof ClipboardItem === "undefined") {
+			throw new Error("当前环境不支持复制图片");
+		}
+		const binary = atob(image.data);
+		const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+		const blob = new Blob([bytes], { type: image.mimeType || "image/png" });
+		await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+	} catch (error) {
+		if ("codepiddy" in window && typeof window.codepiddy.writeClipboardImage === "function") {
+			await window.codepiddy.writeClipboardImage({ data: image.data, mimeType: image.mimeType });
+			return;
+		}
+		throw error;
+	}
 }
 
 const TranscriptMessage = memo(function TranscriptMessage({
@@ -1260,21 +1280,33 @@ const TranscriptMessage = memo(function TranscriptMessage({
 	const [copied, setCopied] = useState(false);
 	const [imagePreviewIndex, setImagePreviewIndex] = useState<number | null>(null);
 	const [copiedImageId, setCopiedImageId] = useState<string | null>(null);
+	const copyText =
+		item.text ||
+		(item.type === "assistant"
+			? (item.parts ?? [])
+					.filter((part) => part.type === "text")
+					.map((part) => part.text)
+					.join("")
+			: "");
 	const systemOutputIsLong = item.type === "system" && (item.text.length > 360 || item.text.split("\n").length > 8);
 	async function copyMessage(): Promise<void> {
-		if (!item.text) return;
+		if (!copyText) return;
 		try {
-			await navigator.clipboard.writeText(item.text);
+			await writeTextToClipboard(copyText);
 			setCopied(true);
 			setTimeout(() => setCopied(false), 1400);
-		} catch {}
+		} catch (caught) {
+			showSettingsToast(caught instanceof Error ? `复制失败：${caught.message}` : "复制失败", "error");
+		}
 	}
 	async function copyImage(image: AgentImageAttachment): Promise<void> {
 		try {
 			await copyImageAttachment(image);
 			setCopiedImageId(image.id);
 			setTimeout(() => setCopiedImageId(null), 1400);
-		} catch {}
+		} catch (caught) {
+			showSettingsToast(caught instanceof Error ? `复制图片失败：${caught.message}` : "复制图片失败", "error");
+		}
 	}
 	const messageImages = item.type === "user" ? (item.images ?? []) : [];
 	const previewImage = imagePreviewIndex === null ? null : (messageImages[imagePreviewIndex] ?? null);
@@ -1372,7 +1404,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 								<span>{forkPending ? "Fork 中…" : "Fork"}</span>
 							</button>
 						) : null}
-						{item.text ? (
+						{copyText ? (
 							<button
 								className="message-action message-copy"
 								type="button"
@@ -5071,7 +5103,7 @@ export function App() {
 				try {
 					const result = await window.codepiddy.invokeAgentBuiltinCommand({ ...locator, name, args });
 					if (selectedPiSessionIdRef.current !== commandSessionId) return;
-					if (result.copiedText) await navigator.clipboard.writeText(result.copiedText);
+					if (result.copiedText) await writeTextToClipboard(result.copiedText);
 					setDrafts((current) => ({ ...current, [agentId]: "" }));
 					if (result.sessionReset) setTranscripts((current) => ({ ...current, [agentId]: [] }));
 					if (result.message) {
@@ -6760,8 +6792,7 @@ export function App() {
 														setSessionNotice("当前会话还没有可复制的消息");
 														return;
 													}
-													void navigator.clipboard
-														.writeText(text)
+													void writeTextToClipboard(text)
 														.then(() => setSessionNotice("已复制整段对话"))
 														.catch(() => setSessionNotice("复制失败，请重试"));
 												}}

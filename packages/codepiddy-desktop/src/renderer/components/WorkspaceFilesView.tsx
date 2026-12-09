@@ -963,12 +963,32 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 
 	const copyValue = useCallback(async (value: string, message: string) => {
 		try {
-			await navigator.clipboard.writeText(value);
+			try {
+				await navigator.clipboard.writeText(value);
+			} catch {
+				await window.codepiddy.writeClipboardText(value);
+			}
 			showSettingsToast(message, "success");
 		} catch {
 			showSettingsToast("复制失败", "error");
 		}
 	}, []);
+
+	const writePathsToSystemClipboard = useCallback(
+		async (paths: string[]) => {
+			if (
+				paths.length === 0 ||
+				!("codepiddy" in window) ||
+				typeof window.codepiddy.writeClipboardFiles !== "function"
+			)
+				return;
+			const root = projectRoot.replace(/[\\/]+$/, "");
+			try {
+				await window.codepiddy.writeClipboardFiles(paths.map((path) => `${root}/${path}`));
+			} catch {}
+		},
+		[projectRoot],
+	);
 
 	const toggleDir = useCallback(
 		(path: string) => {
@@ -1404,6 +1424,7 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 			if (modifier && key === "c" && selectedPaths.length > 0) {
 				event.preventDefault();
 				setClipboard({ mode: "copy", paths: selectedPaths });
+				void writePathsToSystemClipboard(selectedPaths);
 				return;
 			}
 			if (modifier && key === "x" && selectedPaths.length > 0) {
@@ -1438,7 +1459,16 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 				setContextMenu(null);
 			}
 		},
-		[clipboard, pasteInto, performUndo, selectAllVisible, selected, selectedPaths, undoEntries.length],
+		[
+			clipboard,
+			pasteInto,
+			performUndo,
+			selectAllVisible,
+			selected,
+			selectedPaths,
+			undoEntries.length,
+			writePathsToSystemClipboard,
+		],
 	);
 
 	const renderRow = (entry: WorkspaceDirEntry, relativeDir: string, depth: number): ReactNode => {
@@ -1809,7 +1839,10 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 				"divider",
 				{
 					label: "复制",
-					onClick: () => setClipboard({ mode: "copy", paths: selectedPaths.length ? selectedPaths : [path] }),
+					onClick: () => {
+						setClipboard({ mode: "copy", paths: selectedPaths.length ? selectedPaths : [path] });
+						void writePathsToSystemClipboard(selectedPaths.length ? selectedPaths : [path]);
+					},
 				},
 				{
 					label: "剪切",
@@ -1837,7 +1870,10 @@ export const WorkspaceFilesView = memo(function WorkspaceFilesView({
 				"divider",
 				{
 					label: "复制",
-					onClick: () => setClipboard({ mode: "copy", paths: selectedPaths.length ? selectedPaths : [path] }),
+					onClick: () => {
+						setClipboard({ mode: "copy", paths: selectedPaths.length ? selectedPaths : [path] });
+						void writePathsToSystemClipboard(selectedPaths.length ? selectedPaths : [path]);
+					},
 				},
 				{
 					label: "剪切",
