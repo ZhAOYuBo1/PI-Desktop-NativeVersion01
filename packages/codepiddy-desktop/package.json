@@ -66,6 +66,7 @@
     "productName": "CodePIddy",
     "artifactName": "${productName}-${version}-${arch}.${ext}",
     "asar": true,
+    "compression": "normal",
     "npmRebuild": false,
     "asarUnpack": [
       "node_modules/node-pty/**/*"
