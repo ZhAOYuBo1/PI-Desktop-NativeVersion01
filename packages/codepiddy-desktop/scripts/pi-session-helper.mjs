@@ -104,6 +104,7 @@ async function main() {
     const filePath = manager.getSessionFile();
     if (!filePath) throw new Error("Pi SessionManager did not return a session file");
     const createdAt = new Date().toISOString();
+    await mkdir(manager.getSessionDir(), { recursive: true });
     await writeFile(
       filePath,
       JSON.stringify({

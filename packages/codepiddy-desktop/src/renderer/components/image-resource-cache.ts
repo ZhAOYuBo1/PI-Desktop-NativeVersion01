@@ -33,6 +33,11 @@ export function releaseCachedImageUrls(images: Iterable<CachedImageInput>): void
 	}
 }
 
+/** Number of blob URLs currently tracked by the cache (diagnostics). */
+export function cachedImageCount(): number {
+	return objectUrls.size;
+}
+
 /** Original data URL, only as a fallback when a blob URL is no longer usable. */
 export function imageDataUrl(image: CachedImageInput): string {
 	return `data:${image.mimeType};base64,${image.data}`;

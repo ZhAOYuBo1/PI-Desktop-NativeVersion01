@@ -81,6 +81,7 @@ import type {
 	ProjectSessionSummary,
 	ProjectSummary,
 	ResetAgentInput,
+	RuntimeStats,
 	SendAgentPromptInput,
 	SetAgentModelInput,
 	SetAgentModelScopeInput,
@@ -298,6 +299,7 @@ const channels = {
 	piRuntimeStatus: "codepiddy:pi-runtime:status",
 	piRuntimeRestart: "codepiddy:pi-runtime:restart",
 	diagnosticsInfo: "codepiddy:diagnostics:info",
+	runtimeStats: "codepiddy:diagnostics:runtime-stats",
 	diagnosticsExport: "codepiddy:diagnostics:export",
 	searchProjectFiles: "codepiddy:project:files:search",
 	listWorkspaceDir: "codepiddy:workspace:dir:list",
@@ -1801,6 +1803,16 @@ class AgentManager {
 		};
 	}
 
+	getRuntimeStats(): RuntimeStats {
+		const memory = process.memoryUsage();
+		return {
+			piProcessCount: this.sessionProcesses.size,
+			currentProcessCount: this.processes.size,
+			mainHeapUsedBytes: memory.heapUsed,
+			mainRssBytes: memory.rss,
+		};
+	}
+
 	getRecentDiagnosticsErrors(): DiagnosticsErrorEntry[] {
 		return [...this.recentDiagnosticsErrors];
 	}
@@ -3226,6 +3238,7 @@ function registerIpcHandlers(
 		app.quit();
 	});
 	ipcMain.handle(channels.diagnosticsInfo, () => diagnosticsManager.getInfo());
+	ipcMain.handle(channels.runtimeStats, () => agentManager.getRuntimeStats());
 	ipcMain.handle(channels.diagnosticsExport, async (_event, raw: unknown) => {
 		const input = parseDiagnosticsExportInput(raw);
 		const timestamp = new Date().toISOString().replace(/[:.]/gu, "-");

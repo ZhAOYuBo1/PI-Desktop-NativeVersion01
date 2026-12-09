@@ -36,7 +36,6 @@ import {
 	type ButtonHTMLAttributes,
 	type CSSProperties,
 	lazy,
-	type MutableRefObject,
 	memo,
 	type ReactNode,
 	type Ref,
@@ -70,19 +69,17 @@ import {
 	shouldKeepHistoryMessage,
 } from "./components/assistant-message-status.ts";
 import { assistantModelRouteLabel, formatUsageCost, sumTurnUsage } from "./components/assistant-turn-summary.ts";
-import {
-	appendComposerHistory,
-	type ComposerHistoryNavigation,
-	composerHistoryFromTexts,
-	EMPTY_COMPOSER_HISTORY_NAVIGATION,
-	navigateComposerHistory,
-} from "./components/composer-history.ts";
 import { ComposerTextarea } from "./components/composer-textarea.tsx";
 import { resolveDesktopSettingsCommand } from "./components/desktop-settings-commands.ts";
 import { FileMentionMenu } from "./components/FileMentionMenu.tsx";
 import { isAbsoluteFilePath } from "./components/file-path.ts";
 import { ImageAttachmentEditor } from "./components/ImageAttachmentEditor.tsx";
-import { cachedImageUrl, imageDataUrl, releaseCachedImageUrls } from "./components/image-resource-cache.ts";
+import {
+	cachedImageCount,
+	cachedImageUrl,
+	imageDataUrl,
+	releaseCachedImageUrls,
+} from "./components/image-resource-cache.ts";
 import { MessageContent } from "./components/message-content.tsx";
 import { ModalShell } from "./components/modal-shell.tsx";
 import { PageFade } from "./components/page-fade.tsx";
@@ -118,14 +115,13 @@ import {
 	extractUsageOutput,
 	extractUsageSummary,
 	type FinalStreamStats,
-	type MessageUsageSummary,
 } from "./components/stream-stats.ts";
 import { ThinkingControl } from "./components/ThinkingControl.tsx";
 import { ToolCallCard } from "./components/ToolCallCard.tsx";
 import { thinkingLevelLabel } from "./components/thinking-levels.ts";
-import { extractToolResultImages, type ToolResultImage } from "./components/tool-result-images.ts";
+import { extractToolResultImages } from "./components/tool-result-images.ts";
 import { transcriptHistorySignature } from "./components/transcript-history-signature.ts";
-import { buildTranscriptMarkers } from "./components/transcript-markers.ts";
+import { TranscriptMinimap } from "./components/transcript-minimap.tsx";
 import {
 	normalizeThinkingDisplayMode,
 	readTranscriptSmoothStreaming,
@@ -136,6 +132,7 @@ import {
 } from "./components/transcript-preferences.ts";
 import { findTranscriptSearchMatches, transcriptItemMatches } from "./components/transcript-search.ts";
 import { transcriptSearchRanges } from "./components/transcript-search-dom.ts";
+import type { AssistantTranscriptPart, TranscriptItem } from "./components/transcript-types.ts";
 import {
 	clearTranscriptDisclosurePrefix,
 	readTranscriptDisclosure,
@@ -167,6 +164,7 @@ import {
 	type TranscriptTurn,
 	type TurnEntry,
 } from "./components/turn-group.ts";
+import { useComposerHistory } from "./components/use-composer-history.ts";
 import { useSmoothText } from "./components/use-smooth-text.ts";
 import { useTranscriptScroll } from "./components/use-transcript-scroll.ts";
 import { WorkPanel } from "./components/WorkPanel.tsx";
@@ -221,6 +219,8 @@ const ToolSettingsPanel = lazy(() =>
 );
 
 const SIDEBAR_DEFAULT_WIDTH = 266;
+/** Max simultaneously mounted transcript panes; older agents are evicted (transcript state dropped, history reloaded on return). */
+const RETAINED_TRANSCRIPT_PANE_LIMIT = 4;
 const SIDEBAR_MIN_WIDTH = 220;
 const SIDEBAR_MAX_WIDTH = 420;
 const MIN_PI_SESSION_SWITCH_LOADING_MS = 420;
@@ -321,112 +321,6 @@ interface ExtensionDialogState {
 	placeholder: string;
 	value: string;
 }
-
-type TranscriptItem =
-	| {
-			id: string;
-			type: "user";
-			/** Pi SessionEntry id，历史事件行按它去重。 */
-			entryId?: string;
-			parentId?: string | null;
-			text: string;
-			images?: AgentImageAttachment[];
-			delivery?: "steer" | "followUp";
-			createdAt?: string;
-	  }
-	| {
-			id: string;
-			type: "assistant";
-			entryId?: string;
-			parentId?: string | null;
-			text: string;
-			thinking?: string;
-			parts?: AssistantTranscriptPart[];
-			status: AssistantMessageStatus;
-			createdAt?: string;
-			completedAt?: number;
-			streamStartedAt?: number;
-			streamStats?: FinalStreamStats;
-			/** Pi 原生 message.usage 的完整值；缺失时回退到字符估算。 */
-			usage?: MessageUsageSummary;
-			/** 生成这条回复时实际使用的 thinking level（Pi 原生字段）。 */
-			thinkingLevel?: string;
-			/** 生成这条回复时实际使用的模型，用于逐条显示模型名。 */
-			modelProvider?: string;
-			modelId?: string;
-			/** Provider 报告的实际响应模型；没有该字段时不推断路由。 */
-			responseModel?: string;
-	  }
-	| {
-			id: string;
-			type: "system";
-			entryId?: string;
-			parentId?: string | null;
-			text: string;
-			tone?: "info" | "warning" | "error";
-			createdAt?: string;
-	  }
-	| {
-			id: string;
-			type: "tool";
-			entryId?: string;
-			parentId?: string | null;
-			name: string;
-			args: string;
-			text: string;
-			details?: unknown;
-			images?: ToolResultImage[];
-			usage?: MessageUsageSummary;
-			status: "running" | "completed";
-			isError: boolean;
-			startedAt?: number;
-			completedAt?: number;
-			durationMs?: number;
-	  }
-	| {
-			id: string;
-			type: "compaction";
-			entryId?: string;
-			parentId?: string | null;
-			text: string;
-			summary: string;
-			tokensBefore: number;
-			createdAt?: string;
-	  }
-	| {
-			id: string;
-			type: "context_edit";
-			entryId?: string;
-			parentId?: string | null;
-			text: string;
-			targetId: string;
-			replacement: string;
-			createdAt?: string;
-	  }
-	| {
-			id: string;
-			type: "model_change";
-			entryId?: string;
-			parentId?: string | null;
-			text: string;
-			modelProvider?: string;
-			modelId: string;
-			createdAt?: string;
-	  }
-	| {
-			id: string;
-			type: "thinking_level_change";
-			entryId?: string;
-			parentId?: string | null;
-			text: string;
-			thinkingLevel: string;
-			createdAt?: string;
-	  };
-
-type AssistantTranscriptPart =
-	| { type: "thinking"; key: string; text: string }
-	| { type: "text"; key: string; text: string }
-	| { type: "toolCall"; key: string; id: string; name: string; args: string };
 
 interface ToolRecoveryOffer {
 	toolName: string;
@@ -2185,282 +2079,6 @@ function conversationPlainText(items: TranscriptItem[]): string {
 		.join("\n\n");
 }
 
-const MINIMAP_MAGNIFY_RADIUS = 46;
-const MINIMAP_MAGNIFY_BOOST = 1.35;
-/** 定位条一次最多显示多少条；超出后用滚轮上下翻窗口。 */
-const MINIMAP_VISIBLE_MAX = 20;
-/** 新滚进来的刻度先亮黄色，这段时间后回归蓝色。 */
-const MINIMAP_SCROLLED_IN_MS = 700;
-
-function TranscriptMinimap({
-	items,
-	onJump,
-	scrollRef,
-}: {
-	items: TranscriptItem[];
-	onJump(entryId: string): void;
-	scrollRef: MutableRefObject<HTMLDivElement | null>;
-}) {
-	const markers = useMemo(() => buildTranscriptMarkers(items), [items]);
-	const markerIdSet = useMemo(() => new Set(markers.map((marker) => marker.id)), [markers]);
-	const [activeId, setActiveId] = useState<string | null>(null);
-	const [overflows, setOverflows] = useState(false);
-	const [windowStart, setWindowStart] = useState(0);
-	/** 本次窗口变化里新滚进来的刻度，用黄色区分；下次窗口变化时重新计算。 */
-	const [scrolledInIds, setScrolledInIds] = useState<Set<string>>(new Set());
-	const scrollable = markers.length > MINIMAP_VISIBLE_MAX;
-	const railRef = useRef<HTMLElement | null>(null);
-	const tickRefs = useRef(new Map<string, HTMLButtonElement>());
-	const cachedOffsetsRef = useRef<{ id: string; offset: number }[]>([]);
-	const activeIdRef = useRef<string | null>(null);
-	const overflowsRef = useRef(false);
-	const frameRef = useRef(0);
-	const previousWindowIdsRef = useRef<Set<string>>(new Set());
-	const scrolledInTimerRef = useRef(0);
-	const resolveScrollElement = useCallback(
-		() =>
-			scrollRef.current ??
-			document.querySelector<HTMLDivElement>('.transcript-pane[data-visible="true"] .transcript'),
-		[scrollRef],
-	);
-
-	// 从 DOM 采样 marker 的绝对偏移；marker 锚定 user 消息节点，一定已渲染。
-	const recomputeOffsets = useCallback(() => {
-		const element = resolveScrollElement();
-		if (!element) {
-			cachedOffsetsRef.current = [];
-			return;
-		}
-		const baseTop = element.getBoundingClientRect().top;
-		const offsets: { id: string; offset: number }[] = [];
-		element.querySelectorAll<HTMLElement>("[data-minimap-id]").forEach((node) => {
-			const id = node.dataset.minimapId ?? "";
-			if (!markerIdSet.has(id)) return;
-			offsets.push({ id, offset: node.getBoundingClientRect().top - baseTop + element.scrollTop });
-		});
-		cachedOffsetsRef.current = offsets;
-	}, [markerIdSet, resolveScrollElement]);
-
-	// 缓存偏移 + 二分查找当前 marker，视口上方 30% 作为锚点（参考项目做法）。
-	const updateActive = useCallback(() => {
-		const element = resolveScrollElement();
-		if (!element) return;
-		const offsets = cachedOffsetsRef.current;
-		if (offsets.length === 0) {
-			if (activeIdRef.current !== null) {
-				activeIdRef.current = null;
-				setActiveId(null);
-			}
-			return;
-		}
-		const anchor = element.scrollTop + element.clientHeight * 0.3;
-		let low = 0;
-		let high = offsets.length - 1;
-		while (low < high) {
-			const mid = (low + high + 1) >>> 1;
-			if (offsets[mid].offset <= anchor) low = mid;
-			else high = mid - 1;
-		}
-		const id = offsets[low].id;
-		if (id !== activeIdRef.current) {
-			activeIdRef.current = id;
-			setActiveId(id);
-		}
-	}, [resolveScrollElement]);
-
-	const updateOverflow = useCallback(() => {
-		const element = resolveScrollElement();
-		if (!element) {
-			if (overflowsRef.current) {
-				overflowsRef.current = false;
-				setOverflows(false);
-			}
-			return;
-		}
-		const next = element.scrollHeight - element.clientHeight > 1;
-		if (next !== overflowsRef.current) {
-			overflowsRef.current = next;
-			setOverflows(next);
-		}
-	}, [resolveScrollElement]);
-
-	useEffect(() => {
-		recomputeOffsets();
-		updateActive();
-		updateOverflow();
-	}, [recomputeOffsets, updateActive, updateOverflow]);
-
-	// 滚动、内容高度与视口变化都会移动 marker 与 active，按帧合并。
-	// Pane 换了可见性后 ref 可能晚一拍可用，因此首帧找不到时继续重试。
-	useEffect(() => {
-		let element: HTMLDivElement | null = null;
-		let scrollFrame = 0;
-		let resizeFrame = 0;
-		let attachFrame = 0;
-		let attachAttempts = 0;
-		let observer: ResizeObserver | null = null;
-		const scheduleScroll = (): void => {
-			cancelAnimationFrame(scrollFrame);
-			scrollFrame = requestAnimationFrame(() => {
-				updateActive();
-				updateOverflow();
-			});
-		};
-		const scheduleResize = (): void => {
-			cancelAnimationFrame(resizeFrame);
-			resizeFrame = requestAnimationFrame(() => {
-				recomputeOffsets();
-				updateActive();
-				updateOverflow();
-			});
-		};
-		const attach = (): void => {
-			element = resolveScrollElement();
-			if (!element && attachAttempts < 60) {
-				attachAttempts += 1;
-				attachFrame = requestAnimationFrame(attach);
-				return;
-			}
-			if (!element) return;
-			recomputeOffsets();
-			updateActive();
-			updateOverflow();
-			element.addEventListener("scroll", scheduleScroll, { passive: true });
-			const content = element.firstElementChild;
-			observer = content && typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleResize) : null;
-			if (observer && content) observer.observe(content);
-		};
-		attach();
-		window.addEventListener("resize", scheduleResize);
-		return () => {
-			element?.removeEventListener("scroll", scheduleScroll);
-			observer?.disconnect();
-			cancelAnimationFrame(attachFrame);
-			cancelAnimationFrame(scrollFrame);
-			cancelAnimationFrame(resizeFrame);
-			window.removeEventListener("resize", scheduleResize);
-		};
-	}, [recomputeOffsets, resolveScrollElement, updateActive, updateOverflow]);
-
-	// active 跑出窗口时把窗口移到它附近，保证高亮始终可见。
-	useEffect(() => {
-		if (markers.length <= MINIMAP_VISIBLE_MAX) return;
-		const index = markers.findIndex((marker) => marker.id === activeId);
-		if (index < 0) return;
-		setWindowStart((current) => {
-			if (index >= current && index < current + MINIMAP_VISIBLE_MAX) return current;
-			const maxStart = markers.length - MINIMAP_VISIBLE_MAX;
-			return Math.min(Math.max(index - Math.floor(MINIMAP_VISIBLE_MAX / 2), 0), maxStart);
-		});
-	}, [activeId, markers]);
-
-	/*
-	 * 和上一次窗口的 id 做差集，只给这次新滚进来的刻度亮黄色；700ms 后回归蓝色。
-	 * 上次已经在窗口里的始终是蓝色，窗口本身也始终是 20 条。
-	 */
-	useEffect(() => {
-		const start = Math.min(windowStart, Math.max(0, markers.length - MINIMAP_VISIBLE_MAX));
-		const current = new Set(markers.slice(start, start + MINIMAP_VISIBLE_MAX).map((marker) => marker.id));
-		const previous = previousWindowIdsRef.current;
-		previousWindowIdsRef.current = current;
-		if (previous.size === 0) return;
-		const added = [...current].filter((id) => !previous.has(id));
-		if (added.length === 0) return;
-		window.clearTimeout(scrolledInTimerRef.current);
-		setScrolledInIds(new Set(added));
-		scrolledInTimerRef.current = window.setTimeout(() => setScrolledInIds(new Set()), MINIMAP_SCROLLED_IN_MS);
-	}, [windowStart, markers]);
-
-	// 滚轮上下翻定位条窗口。非 passive 监听，避免和转录区滚动争抢。
-	useEffect(() => {
-		// rail 只有 overflows 时才挂载，因此这个值必须参与依赖以重挂监听。
-		void overflows;
-		const rail = railRef.current;
-		if (!rail || markers.length <= MINIMAP_VISIBLE_MAX) return;
-		const maxStart = markers.length - MINIMAP_VISIBLE_MAX;
-		const onWheel = (event: WheelEvent): void => {
-			if (event.deltaY === 0) return;
-			event.preventDefault();
-			const step = event.deltaY > 0 ? 1 : -1;
-			setWindowStart((current) => Math.min(Math.max(current + step, 0), maxStart));
-		};
-		rail.addEventListener("wheel", onWheel, { passive: false });
-		return () => rail.removeEventListener("wheel", onWheel);
-	}, [markers.length, overflows]);
-
-	function applyMagnify(clientY: number): void {
-		const rail = railRef.current;
-		if (!rail) return;
-		const y = clientY - rail.getBoundingClientRect().top;
-		cancelAnimationFrame(frameRef.current);
-		frameRef.current = requestAnimationFrame(() => {
-			for (const tick of tickRefs.current.values()) {
-				const center = tick.offsetTop + tick.offsetHeight / 2;
-				const distance = Math.abs(y - center);
-				const falloff =
-					distance >= MINIMAP_MAGNIFY_RADIUS ? 0 : Math.cos((distance / MINIMAP_MAGNIFY_RADIUS) * (Math.PI / 2));
-				tick.style.setProperty("--minimap-magnify", String(1 + (MINIMAP_MAGNIFY_BOOST - 1) * falloff));
-			}
-		});
-	}
-
-	function resetMagnify(): void {
-		cancelAnimationFrame(frameRef.current);
-		for (const tick of tickRefs.current.values()) tick.style.setProperty("--minimap-magnify", "1");
-	}
-
-	useEffect(
-		() => () => {
-			cancelAnimationFrame(frameRef.current);
-			window.clearTimeout(scrolledInTimerRef.current);
-		},
-		[],
-	);
-
-	if (markers.length < 2 || !overflows) return null;
-	const maxStart = Math.max(0, markers.length - MINIMAP_VISIBLE_MAX);
-	const visibleStart = Math.min(windowStart, maxStart);
-	const visibleMarkers = markers.slice(visibleStart, visibleStart + MINIMAP_VISIBLE_MAX);
-	return (
-		<nav
-			className="transcript-minimap"
-			aria-label="对话快速定位"
-			ref={railRef}
-			style={{ "--transcript-marker-count": markers.length } as CSSProperties}
-			data-scrollable={scrollable ? "true" : "false"}
-			onMouseMove={(event) => applyMagnify(event.clientY)}
-			onMouseLeave={resetMagnify}
-		>
-			{visibleMarkers.map((marker, visibleIndex) => {
-				const offset = visibleIndex - (visibleMarkers.length - 1) / 2;
-				const label = `第 ${marker.turn} 轮：${marker.preview}`;
-				return (
-					<button
-						key={marker.id}
-						type="button"
-						ref={(element) => {
-							if (element) tickRefs.current.set(marker.id, element);
-							else tickRefs.current.delete(marker.id);
-						}}
-						className={`transcript-minimap-tick tick-user${
-							scrolledInIds.has(marker.id) ? " tick-scrolled-in" : ""
-						}${marker.id === activeId ? " active" : ""}`}
-						style={{ top: `calc(50% + ${offset * 20}px)` }}
-						onClick={() => onJump(marker.id)}
-						aria-label={label}
-					>
-						<span className="transcript-minimap-preview" role="tooltip">
-							<strong>第 {marker.turn} 轮 · 你的消息</strong>
-							<span>{marker.preview}</span>
-							<small>点击平滑滚动到这条消息</small>
-						</span>
-					</button>
-				);
-			})}
-		</nav>
-	);
-}
-
 const demoMode = import.meta.env.DEV && new URLSearchParams(window.location.search).has("demo");
 
 type SettingsSectionId =
@@ -3288,8 +2906,7 @@ export function App() {
 		transcriptsRef.current = transcripts;
 	}, [transcripts]);
 	const [drafts, setDrafts] = useState<Record<string, string>>({});
-	const [sentPromptHistory, setSentPromptHistory] = useState<Record<string, string[]>>({});
-	const composerHistoryNavRef = useRef<Record<string, ComposerHistoryNavigation>>({});
+	const { recordSent, handleHistoryKeyDown } = useComposerHistory();
 	// 右侧工作区面板启动时始终收起；宽度记忆仍然保留，只有可见性不跨会话恢复。
 	const [workPanelVisible, setWorkPanelVisible] = useState(false);
 	// 消息里的文件 chip 把「打开这个文件」的请求交给工作区面板；nonce 保证同一路径
@@ -3619,7 +3236,7 @@ export function App() {
 		}
 		const currentRetained = retainedAgentIdsRef.current;
 		if (!currentRetained.includes(activeAgentId)) {
-			const nextRetained = [...currentRetained, activeAgentId].slice(-8);
+			const nextRetained = [...currentRetained, activeAgentId].slice(-RETAINED_TRANSCRIPT_PANE_LIMIT);
 			retainedAgentIdsRef.current = nextRetained;
 			setRetainedAgentIds(nextRetained);
 			// Evict dropped agents' transcript state with their pane; keeping every
@@ -5367,13 +4984,7 @@ export function App() {
 		const message = explicitMessage?.trim() || drafts[agentId]?.trim() || "";
 		const images = imageAttachments[agentId] ?? [];
 		if (!message && images.length === 0) return;
-		if (message) {
-			setSentPromptHistory((current) => ({
-				...current,
-				[agentId]: appendComposerHistory(current[agentId] ?? [], message),
-			}));
-			composerHistoryNavRef.current[agentId] = EMPTY_COMPOSER_HISTORY_NAVIGATION;
-		}
+		recordSent(agentId, message);
 		const locator = {
 			agentInstanceId: agentId,
 			projectId: project.id,
@@ -6944,6 +6555,33 @@ export function App() {
 									projectRoot={project?.rootPath ?? null}
 									activeAgent={activeAgentLocator ?? lastActiveAgentLocatorRef.current}
 									uiError={error}
+									collectLocalStats={() => {
+										let transcriptItems = 0;
+										let transcriptBytesApprox = 0;
+										for (const items of Object.values(transcripts)) {
+											transcriptItems += items.length;
+											for (const item of items) {
+												if ("text" in item && typeof item.text === "string") {
+													transcriptBytesApprox += item.text.length * 2;
+												}
+												if (item.type === "assistant") {
+													transcriptBytesApprox += (item.thinking?.length ?? 0) * 2;
+												}
+												if (item.type === "user") {
+													for (const image of item.images ?? []) {
+														transcriptBytesApprox += Math.round(image.data.length * 0.75);
+													}
+												}
+											}
+										}
+										return {
+											retainedAgents: retainedAgentIds.length,
+											transcriptAgents: Object.keys(transcripts).length,
+											transcriptItems,
+											transcriptBytesApprox,
+											imageCacheEntries: cachedImageCount(),
+										};
+									}}
 								/>
 							</div>
 							<div className="settings-section-slot" hidden={settingsSection !== "skills"}>
@@ -7395,50 +7033,11 @@ export function App() {
 											onKeyDown={(event) => {
 												if (event.defaultPrevented || event.nativeEvent.isComposing) return;
 												if (
-													(event.key === "ArrowUp" || event.key === "ArrowDown") &&
-													!event.altKey &&
-													!event.ctrlKey &&
-													!event.metaKey
+													handleHistoryKeyDown(event, agentId, transcripts, (id, value) =>
+														setDrafts((current) => ({ ...current, [id]: value })),
+													)
 												) {
-													const element = event.currentTarget;
-													const caret = element.selectionStart ?? element.value.length;
-													const onFirstLine = !element.value.slice(0, caret).includes("\n");
-													const onLastLine = !element.value.slice(caret).includes("\n");
-													if (
-														(event.key === "ArrowUp" && onFirstLine) ||
-														(event.key === "ArrowDown" && onLastLine)
-													) {
-														let entries = composerHistoryFromTexts(
-															(transcripts[agentId] ?? []).flatMap((item) =>
-																item.type === "user" && item.text ? [item.text] : [],
-															),
-														);
-														for (const sent of sentPromptHistory[agentId] ?? []) {
-															entries = appendComposerHistory(entries, sent);
-														}
-														const navigation =
-															composerHistoryNavRef.current[agentId] ??
-															EMPTY_COMPOSER_HISTORY_NAVIGATION;
-														const result = navigateComposerHistory(
-															entries,
-															navigation,
-															event.key === "ArrowUp" ? "up" : "down",
-															element.value,
-														);
-														if (result) {
-															event.preventDefault();
-															composerHistoryNavRef.current[agentId] = result.navigation;
-															setDrafts((current) => ({
-																...current,
-																[agentId]: result.value,
-															}));
-															window.requestAnimationFrame(() => {
-																element.focus();
-																const end = element.value.length;
-																element.setSelectionRange(end, end);
-															});
-														}
-													}
+													return;
 												}
 												if (event.key === "Enter" && !event.shiftKey) {
 													event.preventDefault();

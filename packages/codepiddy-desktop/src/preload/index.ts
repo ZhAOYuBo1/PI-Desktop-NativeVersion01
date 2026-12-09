@@ -48,6 +48,7 @@ import type {
 	RenameWorkItemInput,
 	ResetAgentInput,
 	RunLlamaCppActionInput,
+	RuntimeStats,
 	SaveLlamaCppConfigInput,
 	SendAgentPromptInput,
 	SessionShareDestination,
@@ -190,6 +191,7 @@ const channels = {
 	piRuntimeStatus: "codepiddy:pi-runtime:status",
 	piRuntimeRestart: "codepiddy:pi-runtime:restart",
 	diagnosticsInfo: "codepiddy:diagnostics:info",
+	runtimeStats: "codepiddy:diagnostics:runtime-stats",
 	diagnosticsExport: "codepiddy:diagnostics:export",
 	searchProjectFiles: "codepiddy:project:files:search",
 	listWorkspaceDir: "codepiddy:workspace:dir:list",
@@ -346,6 +348,7 @@ const api: CodePIddyClientApi = {
 	getSettingsStatus: () => ipcRenderer.invoke(channels.settingsStatus),
 	getPiRuntimeStatus: () => ipcRenderer.invoke(channels.piRuntimeStatus),
 	getDiagnosticsInfo: (): Promise<DiagnosticsInfo> => ipcRenderer.invoke(channels.diagnosticsInfo),
+	getRuntimeStats: (): Promise<RuntimeStats> => ipcRenderer.invoke(channels.runtimeStats),
 	exportDiagnostics: (input: DiagnosticsExportInput): Promise<DiagnosticsExportResult | null> =>
 		ipcRenderer.invoke(channels.diagnosticsExport, input),
 	restartCodePIddy: () => ipcRenderer.invoke(channels.piRuntimeRestart),

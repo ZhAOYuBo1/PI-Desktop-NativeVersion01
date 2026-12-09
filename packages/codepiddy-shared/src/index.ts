@@ -547,6 +547,7 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	getSettingsStatus(): Promise<SettingsStatus>;
 	getPiRuntimeStatus(): Promise<PiRuntimeStatus>;
 	getDiagnosticsInfo(): Promise<DiagnosticsInfo>;
+	getRuntimeStats(): Promise<RuntimeStats>;
 	exportDiagnostics(input: DiagnosticsExportInput): Promise<DiagnosticsExportResult | null>;
 	restartCodePIddy(): Promise<void>;
 	saveShellPath(shellPath: string): Promise<SettingsStatus>;
@@ -1233,6 +1234,13 @@ export interface DiagnosticsInfo {
 	osVersion: string;
 	debugLogPath: string;
 	mcpLogPath: string;
+}
+
+export interface RuntimeStats {
+	piProcessCount: number;
+	currentProcessCount: number;
+	mainHeapUsedBytes: number;
+	mainRssBytes: number;
 }
 
 export interface DiagnosticsExportInput {

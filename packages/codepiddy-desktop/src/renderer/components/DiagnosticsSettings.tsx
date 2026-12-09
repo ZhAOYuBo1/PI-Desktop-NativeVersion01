@@ -1,6 +1,6 @@
-import type { AgentInstanceLocator, DiagnosticsExportResult, DiagnosticsInfo } from "@codepiddy/shared";
+import type { AgentInstanceLocator, DiagnosticsExportResult, DiagnosticsInfo, RuntimeStats } from "@codepiddy/shared";
 import { Download, FileArchive, LoaderCircle, RefreshCw, ShieldAlert } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ModalShell } from "./modal-shell.tsx";
 import { SettingsCheckbox } from "./settings-checkbox.tsx";
 import { showSettingsToast } from "./settings-toast-store.ts";
@@ -22,6 +22,31 @@ const DEMO_INFO: DiagnosticsInfo = {
 	mcpLogPath: "C:\\Users\\demo\\.pi\\agent\\mcp.log",
 };
 
+export interface LocalRuntimeStats {
+	retainedAgents: number;
+	transcriptAgents: number;
+	transcriptItems: number;
+	transcriptBytesApprox: number;
+	imageCacheEntries: number;
+}
+
+const DEMO_RUNTIME_STATS: RuntimeStats = {
+	piProcessCount: 1,
+	currentProcessCount: 1,
+	mainHeapUsedBytes: 48 * 1024 * 1024,
+	mainRssBytes: 96 * 1024 * 1024,
+};
+
+function readRendererHeap(): { used: number; total: number } | null {
+	const memory = (
+		performance as Performance & {
+			memory?: { usedJSHeapSize: number; totalJSHeapSize: number };
+		}
+	).memory;
+	if (!memory) return null;
+	return { used: memory.usedJSHeapSize, total: memory.totalJSHeapSize };
+}
+
 function formatBytes(bytes: number): string {
 	if (bytes < 1024) return `${bytes} B`;
 	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -32,21 +57,42 @@ export function DiagnosticsSettings({
 	projectRoot,
 	activeAgent,
 	uiError,
+	collectLocalStats,
 }: {
 	projectRoot: string | null;
 	activeAgent: AgentInstanceLocator | null;
 	uiError: string | null;
+	collectLocalStats?: () => LocalRuntimeStats;
 }) {
 	const [info, setInfo] = useState<DiagnosticsInfo | null>(null);
 	const [loading, setLoading] = useState(false);
 	const [includeSession, setIncludeSession] = useState(false);
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [exporting, setExporting] = useState(false);
+	const [runtimeStats, setRuntimeStats] = useState<RuntimeStats | null>(null);
+	const [localStats, setLocalStats] = useState<LocalRuntimeStats | null>(null);
+	const [rendererHeap, setRendererHeap] = useState<{ used: number; total: number } | null>(null);
+	const collectLocalStatsRef = useRef(collectLocalStats);
+	useEffect(() => {
+		collectLocalStatsRef.current = collectLocalStats;
+	}, [collectLocalStats]);
 
 	const loadInfo = useCallback(async (): Promise<void> => {
 		setLoading(true);
 		try {
-			setInfo("codepiddy" in window ? await window.codepiddy.getDiagnosticsInfo() : DEMO_INFO);
+			if ("codepiddy" in window) {
+				const [nextInfo, nextStats] = await Promise.all([
+					window.codepiddy.getDiagnosticsInfo(),
+					window.codepiddy.getRuntimeStats(),
+				]);
+				setInfo(nextInfo);
+				setRuntimeStats(nextStats);
+			} else {
+				setInfo(DEMO_INFO);
+				setRuntimeStats(DEMO_RUNTIME_STATS);
+			}
+			setLocalStats(collectLocalStatsRef.current?.() ?? null);
+			setRendererHeap(readRendererHeap());
 		} catch (caught) {
 			showSettingsToast(caught instanceof Error ? caught.message : "读取诊断信息失败", "error");
 		} finally {
@@ -139,6 +185,47 @@ export function DiagnosticsSettings({
 					<div>
 						<span>架构</span>
 						<strong>{info.architecture}</strong>
+					</div>
+				</div>
+			) : null}
+
+			{runtimeStats ? (
+				<div className="diagnostics-version-grid">
+					<div>
+						<span>Pi 进程</span>
+						<strong>
+							{runtimeStats.piProcessCount} <small>(当前 {runtimeStats.currentProcessCount})</small>
+						</strong>
+					</div>
+					<div>
+						<span>主进程堆 / RSS</span>
+						<strong>
+							{formatBytes(runtimeStats.mainHeapUsedBytes)} / {formatBytes(runtimeStats.mainRssBytes)}
+						</strong>
+					</div>
+					<div>
+						<span>渲染器 JS 堆</span>
+						<strong>
+							{rendererHeap
+								? `${formatBytes(rendererHeap.used)} / ${formatBytes(rendererHeap.total)}`
+								: "不可用"}
+						</strong>
+					</div>
+					<div>
+						<span>保留转录</span>
+						<strong>
+							{localStats
+								? `${localStats.transcriptAgents} 会话 · ${localStats.transcriptItems.toLocaleString()} 条 · 约 ${formatBytes(localStats.transcriptBytesApprox)}`
+								: "—"}
+						</strong>
+					</div>
+					<div>
+						<span>图片缓存</span>
+						<strong>{localStats ? `${localStats.imageCacheEntries} 张` : "—"}</strong>
+					</div>
+					<div>
+						<span>常驻 panel</span>
+						<strong>{localStats ? `${localStats.retainedAgents}` : "—"}</strong>
 					</div>
 				</div>
 			) : null}
