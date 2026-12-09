@@ -5,6 +5,7 @@ import type {
 	AgentRuntimeDiagnostic,
 	AgentSkillSummary,
 	AgentToolInventorySnapshot,
+	AppUpdateState,
 	ArchiveWorkItemInput,
 	AuthClientEvent,
 	AuthMethodType,
@@ -100,6 +101,11 @@ const channels = {
 	resetAgent: "codepiddy:agent:reset",
 	activateAgent: "codepiddy:agent:activate",
 	agentEvent: "codepiddy:agent:event",
+	getAppUpdateState: "codepiddy:app-update:get",
+	checkAppUpdates: "codepiddy:app-update:check",
+	downloadAppUpdate: "codepiddy:app-update:download",
+	quitAndInstallAppUpdate: "codepiddy:app-update:install",
+	appUpdateEvent: "codepiddy:app-update:event",
 	archiveWorkItem: "codepiddy:work-item:archive",
 	createAgent: "codepiddy:agent:create",
 	createWorkItem: "codepiddy:work-item:create",
@@ -408,6 +414,15 @@ const api: CodePIddyClientApi = {
 		ipcRenderer.invoke(channels.settingsOpenPromptTemplateFolder, input),
 	openPiConfigFolder: () => ipcRenderer.invoke(channels.settingsOpenPiConfig),
 	openExternalUrl: (url: string) => ipcRenderer.invoke(channels.openExternalUrl, url),
+	getAppUpdateState: (): Promise<AppUpdateState> => ipcRenderer.invoke(channels.getAppUpdateState),
+	checkForAppUpdates: (): Promise<AppUpdateState> => ipcRenderer.invoke(channels.checkAppUpdates),
+	downloadAppUpdate: (): Promise<AppUpdateState> => ipcRenderer.invoke(channels.downloadAppUpdate),
+	quitAndInstallAppUpdate: (): Promise<void> => ipcRenderer.invoke(channels.quitAndInstallAppUpdate),
+	onAppUpdateState: (listener) => {
+		const handler = (_event: Electron.IpcRendererEvent, state: AppUpdateState) => listener(state);
+		ipcRenderer.on(channels.appUpdateEvent, handler);
+		return () => ipcRenderer.removeListener(channels.appUpdateEvent, handler);
+	},
 	onAgentEvent: (listener) => {
 		const handler = (_event: Electron.IpcRendererEvent, event: AgentClientEvent) => listener(event);
 		ipcRenderer.on(channels.agentEvent, handler);

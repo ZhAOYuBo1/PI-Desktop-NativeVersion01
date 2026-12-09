@@ -1,4 +1,10 @@
-import type { AgentInstanceLocator, DiagnosticsExportResult, DiagnosticsInfo, RuntimeStats } from "@codepiddy/shared";
+import type {
+	AgentInstanceLocator,
+	AppUpdateState,
+	DiagnosticsExportResult,
+	DiagnosticsInfo,
+	RuntimeStats,
+} from "@codepiddy/shared";
 import { Download, FileArchive, LoaderCircle, RefreshCw, ShieldAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ModalShell } from "./modal-shell.tsx";
@@ -53,6 +59,29 @@ function formatBytes(bytes: number): string {
 	return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+function appUpdateStatusText(state: AppUpdateState): string {
+	switch (state.status) {
+		case "checking":
+			return "正在检查更新…";
+		case "not-available":
+			return `已是最新版本 v${state.currentVersion}`;
+		case "available":
+			return state.portable
+				? `发现新版本 v${state.latestVersion}（便携版请下载新版后替换）`
+				: `发现新版本 v${state.latestVersion}`;
+		case "downloading":
+			return `正在下载更新… ${state.percent ?? 0}%`;
+		case "downloaded":
+			return `新版本 v${state.latestVersion} 已下载，重启后完成更新`;
+		case "error":
+			return state.message ?? "检查更新失败";
+		case "unsupported":
+			return state.message ?? "当前模式不支持检查更新";
+		default:
+			return "尚未检查更新";
+	}
+}
+
 export function DiagnosticsSettings({
 	projectRoot,
 	activeAgent,
@@ -70,6 +99,7 @@ export function DiagnosticsSettings({
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [exporting, setExporting] = useState(false);
 	const [runtimeStats, setRuntimeStats] = useState<RuntimeStats | null>(null);
+	const [appUpdate, setAppUpdate] = useState<AppUpdateState | null>(null);
 	const [localStats, setLocalStats] = useState<LocalRuntimeStats | null>(null);
 	const [rendererHeap, setRendererHeap] = useState<{ used: number; total: number } | null>(null);
 	const collectLocalStatsRef = useRef(collectLocalStats);
@@ -81,15 +111,24 @@ export function DiagnosticsSettings({
 		setLoading(true);
 		try {
 			if ("codepiddy" in window) {
-				const [nextInfo, nextStats] = await Promise.all([
+				const [nextInfo, nextStats, nextUpdate] = await Promise.all([
 					window.codepiddy.getDiagnosticsInfo(),
 					window.codepiddy.getRuntimeStats(),
+					window.codepiddy.getAppUpdateState().catch(() => null),
 				]);
 				setInfo(nextInfo);
 				setRuntimeStats(nextStats);
+				if (nextUpdate) setAppUpdate(nextUpdate);
 			} else {
 				setInfo(DEMO_INFO);
 				setRuntimeStats(DEMO_RUNTIME_STATS);
+				setAppUpdate({
+					status: "unsupported",
+					currentVersion: DEMO_INFO.codepiddyVersion,
+					portable: false,
+					canInstall: false,
+					message: "演示模式不支持检查更新",
+				});
 			}
 			setLocalStats(collectLocalStatsRef.current?.() ?? null);
 			setRendererHeap(readRendererHeap());
@@ -103,6 +142,41 @@ export function DiagnosticsSettings({
 	useEffect(() => {
 		void loadInfo();
 	}, [loadInfo]);
+
+	useEffect(() => {
+		if (!("codepiddy" in window)) return;
+		const unsubscribe = window.codepiddy.onAppUpdateState(setAppUpdate);
+		return typeof unsubscribe === "function" ? unsubscribe : undefined;
+	}, []);
+
+	async function checkAppUpdates(): Promise<void> {
+		if (!("codepiddy" in window)) return;
+		try {
+			setAppUpdate(await window.codepiddy.checkForAppUpdates());
+		} catch (caught) {
+			showSettingsToast(caught instanceof Error ? caught.message : "检查更新失败", "error");
+		}
+	}
+
+	async function downloadAppUpdate(): Promise<void> {
+		if (!("codepiddy" in window)) return;
+		try {
+			setAppUpdate(await window.codepiddy.downloadAppUpdate());
+		} catch (caught) {
+			showSettingsToast(caught instanceof Error ? caught.message : "下载更新失败", "error");
+		}
+	}
+
+	async function installAppUpdate(): Promise<void> {
+		if (!("codepiddy" in window)) return;
+		await window.codepiddy.quitAndInstallAppUpdate();
+	}
+
+	async function openAppUpdateReleasePage(): Promise<void> {
+		const url = appUpdate?.releaseUrl;
+		if (!url || !("codepiddy" in window)) return;
+		await window.codepiddy.openExternalUrl(url);
+	}
 
 	useEffect(() => {
 		if (!activeAgent) setIncludeSession(false);
@@ -186,6 +260,37 @@ export function DiagnosticsSettings({
 						<span>架构</span>
 						<strong>{info.architecture}</strong>
 					</div>
+				</div>
+			) : null}
+
+			{appUpdate ? (
+				<div className="diagnostics-update-row">
+					<div className="diagnostics-update-text">
+						<strong>应用更新</strong>
+						<small>{appUpdateStatusText(appUpdate)}</small>
+					</div>
+					{appUpdate.status === "checking" || appUpdate.status === "downloading" ? (
+						<button className="secondary-button" type="button" disabled>
+							<LoaderCircle className="diagnostics-spinner" size={13} strokeWidth={2} />
+							{appUpdate.status === "checking" ? "检查中…" : `下载中 ${appUpdate.percent ?? 0}%`}
+						</button>
+					) : appUpdate.status === "downloaded" ? (
+						<button className="primary-button" type="button" onClick={() => void installAppUpdate()}>
+							重启并更新
+						</button>
+					) : appUpdate.status === "available" && appUpdate.canInstall ? (
+						<button className="primary-button" type="button" onClick={() => void downloadAppUpdate()}>
+							<Download size={13} strokeWidth={2} /> 下载更新
+						</button>
+					) : appUpdate.status === "available" && appUpdate.releaseUrl ? (
+						<button className="secondary-button" type="button" onClick={() => void openAppUpdateReleasePage()}>
+							<Download size={13} strokeWidth={2} /> 打开下载页面
+						</button>
+					) : appUpdate.status === "unsupported" ? null : (
+						<button className="secondary-button" type="button" onClick={() => void checkAppUpdates()}>
+							<RefreshCw size={13} strokeWidth={2} /> 检查更新
+						</button>
+					)}
 				</div>
 			) : null}
 

@@ -97,6 +97,8 @@ async function verifyTranscriptUi(page) {
 				},
 			}),
 			onTerminalEvent: () => () => {},
+			onAppUpdateState: () => () => {},
+			getAppUpdateState: async () => ({ status: "unsupported", currentVersion: "0.1.0", portable: false, canInstall: false, message: "demo" }),
 			startTerminal: async () =>
 				new Promise((resolve) =>
 					setTimeout(

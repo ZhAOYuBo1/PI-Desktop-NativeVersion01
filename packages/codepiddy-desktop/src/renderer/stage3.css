@@ -504,6 +504,33 @@
   white-space: nowrap;
 }
 
+.diagnostics-update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cp-space-md);
+  padding: var(--cp-space-md);
+  border-radius: var(--cp-radius-md);
+  background: var(--cp-surface-secondary);
+}
+
+.diagnostics-update-text {
+  display: grid;
+  gap: var(--cp-space-micro);
+  min-width: 0;
+}
+
+.diagnostics-update-text strong {
+  font-size: var(--cp-text-label);
+  font-weight: 560;
+}
+
+.diagnostics-update-text small {
+  color: var(--cp-ink-muted);
+  font-size: var(--cp-text-meta);
+  line-height: 1.5;
+}
+
 .diagnostics-session-option {
   display: flex;
   align-items: flex-start;

@@ -13,6 +13,7 @@
     "start": "electron .",
     "capture:readme": "node --import tsx scripts/capture-readme-screenshots.mts",
     "verify:transcript": "node --import tsx scripts/verify-transcript-ui.mts",
+    "verify:app-update": "node --import tsx scripts/verify-app-update.mts",
     "package:dir": "electron-builder --dir --win --x64",
     "package:win": "set ELECTRON_BUILDER_COMPRESSION_LEVEL=7&&electron-builder --win portable --x64",
     "package:installer": "set ELECTRON_BUILDER_COMPRESSION_LEVEL=7&&electron-builder --win nsis --x64",
@@ -20,6 +21,7 @@
     "test:e2e": "npm run build && playwright test"
   },
   "dependencies": {
+    "electron-updater": "6.8.11",
     "node-pty": "1.1.0"
   },
   "devDependencies": {
@@ -74,6 +76,14 @@
       "output": "../../.artifacts/release",
       "buildResources": "resources/icons"
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ZhAOYuBo1",
+        "repo": "PI-Desktop-NativeVersion01",
+        "releaseType": "release"
+      }
+    ],
     "files": [
       "dist/**/*",
       "!dist/runtime-extensions/**/*",

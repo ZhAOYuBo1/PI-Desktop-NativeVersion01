@@ -632,6 +632,11 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	killTerminal(terminalId: string): Promise<void>;
 	getProjectWriteLeaseStatus(projectId: string): Promise<ProjectWriteLeaseStatus>;
 	clearStaleProjectWriteLease(projectId: string): Promise<ProjectWriteLeaseStatus>;
+	getAppUpdateState(): Promise<AppUpdateState>;
+	checkForAppUpdates(): Promise<AppUpdateState>;
+	downloadAppUpdate(): Promise<AppUpdateState>;
+	quitAndInstallAppUpdate(): Promise<void>;
+	onAppUpdateState(listener: (state: AppUpdateState) => void): () => void;
 	onAgentEvent(listener: (event: AgentClientEvent) => void): () => void;
 	onTerminalEvent(listener: (event: TerminalClientEvent) => void): () => void;
 }
@@ -1234,6 +1239,29 @@ export interface DiagnosticsInfo {
 	osVersion: string;
 	debugLogPath: string;
 	mcpLogPath: string;
+}
+
+export type AppUpdateStatus =
+	| "idle"
+	| "checking"
+	| "not-available"
+	| "available"
+	| "downloading"
+	| "downloaded"
+	| "error"
+	| "unsupported";
+
+export interface AppUpdateState {
+	status: AppUpdateStatus;
+	currentVersion: string;
+	latestVersion?: string;
+	/** Portable builds cannot install in place; the UI points at the release page instead. */
+	portable: boolean;
+	/** True only for packaged, non-portable builds where download + quitAndInstall apply. */
+	canInstall: boolean;
+	percent?: number;
+	message?: string;
+	releaseUrl?: string;
 }
 
 export interface RuntimeStats {

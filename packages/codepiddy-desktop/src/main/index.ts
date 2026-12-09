@@ -106,6 +106,7 @@ import {
 	firstPendingExtensionRequest,
 	removePendingExtensionRequest,
 } from "../pending-extension-ui.ts";
+import { AppUpdaterManager } from "./app-updater.ts";
 import { type DiagnosticsAgentSnapshot, type DiagnosticsErrorEntry, DiagnosticsManager } from "./diagnostics.ts";
 import { getGitHubCliStatus } from "./github-cli.ts";
 import {
@@ -208,6 +209,11 @@ const channels = {
 	resetAgent: "codepiddy:agent:reset",
 	activateAgent: "codepiddy:agent:activate",
 	agentEvent: "codepiddy:agent:event",
+	getAppUpdateState: "codepiddy:app-update:get",
+	checkAppUpdates: "codepiddy:app-update:check",
+	downloadAppUpdate: "codepiddy:app-update:download",
+	quitAndInstallAppUpdate: "codepiddy:app-update:install",
+	appUpdateEvent: "codepiddy:app-update:event",
 	archiveWorkItem: "codepiddy:work-item:archive",
 	createAgent: "codepiddy:agent:create",
 	createWorkItem: "codepiddy:work-item:create",
@@ -2806,6 +2812,7 @@ function registerIpcHandlers(
 	piTrustManager: PiTrustManager,
 	llamaCppManager: LlamaCppManager,
 	diagnosticsManager: DiagnosticsManager,
+	appUpdaterManager: AppUpdaterManager,
 	getPiRuntimeStatus: () => PiRuntimeStatus,
 	repositoryRoot: string,
 ): void {
@@ -3265,6 +3272,12 @@ function registerIpcHandlers(
 	});
 	ipcMain.handle(channels.diagnosticsInfo, () => diagnosticsManager.getInfo());
 	ipcMain.handle(channels.runtimeStats, () => agentManager.getRuntimeStats());
+	ipcMain.handle(channels.getAppUpdateState, () => appUpdaterManager.getState());
+	ipcMain.handle(channels.checkAppUpdates, () => appUpdaterManager.checkForUpdates());
+	ipcMain.handle(channels.downloadAppUpdate, () => appUpdaterManager.downloadUpdate());
+	ipcMain.handle(channels.quitAndInstallAppUpdate, () => {
+		appUpdaterManager.quitAndInstall();
+	});
 	ipcMain.handle(channels.diagnosticsExport, async (_event, raw: unknown) => {
 		const input = parseDiagnosticsExportInput(raw);
 		const timestamp = new Date().toISOString().replace(/[:.]/gu, "-");
@@ -3590,6 +3603,11 @@ if (!hasSingleInstanceLock) {
 			getTrustStatus: (projectRoot) => (projectRoot ? piTrustManager.getStatus(projectRoot) : Promise.resolve(null)),
 			getRecentErrors: () => agentManager.getRecentDiagnosticsErrors(),
 		});
+		const appUpdaterManager = new AppUpdaterManager({
+			send: (state) => {
+				for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channels.appUpdateEvent, state);
+			},
+		});
 		registerIpcHandlers(
 			agentManager,
 			settingsStore,
@@ -3600,6 +3618,7 @@ if (!hasSingleInstanceLock) {
 			piTrustManager,
 			llamaCppManager,
 			diagnosticsManager,
+			appUpdaterManager,
 			getPiRuntimeStatus,
 			repositoryRoot,
 		);
@@ -3607,6 +3626,10 @@ if (!hasSingleInstanceLock) {
 		mainWindow.on("closed", () => {
 			mainWindow = null;
 		});
+		const startupUpdateTimer = setTimeout(() => {
+			void appUpdaterManager.checkForUpdates();
+		}, 15_000);
+		if (typeof startupUpdateTimer.unref === "function") startupUpdateTimer.unref();
 		let shutdownStarted = false;
 		app.on("before-quit", (event) => {
 			if (shutdownStarted) return;

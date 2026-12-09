@@ -13,6 +13,12 @@ await Promise.all([
     target: "node22",
     external: ["electron", "node-pty"],
     sourcemap: true,
+    // Bundled CJS deps (e.g. electron-updater -> fs-extra -> graceful-fs) call
+    // dynamic require() at runtime; in pure ESM output that throws. Provide a
+    // real require via createRequire so __require shims can resolve builtins.
+    banner: {
+      js: "import { createRequire as __codepiddyCreateRequire } from 'node:module'; const require = __codepiddyCreateRequire(import.meta.url);",
+    },
   }),
   build({
     entryPoints: ["../codepiddy-review-extension/index.ts"],
