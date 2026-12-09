@@ -366,3 +366,99 @@ export function useTranscriptScroll({
 
 	return { scrollRef: nodeRef, contentRef, showJump, handleScroll, jumpToLatest, runJump };
 }
+
+/**
+ * 平滑滚到由 computeTargetTop 实时算出的偏移。
+ *
+ * 不能用一次性的 scrollTo({behavior:"smooth"})：消息开了 content-visibility，
+ * 视口外的消息按 contain-intrinsic-size 估高，远距离跳转时按估高算出的目标
+ * 偏移远小于真实偏移，停在半路；多点几次才会一段段挪到位。这里每帧按目标
+ * 节点的真实矩形重算目标偏移，滚动经过的内容会逐个被渲染、估高变准，
+ * 落地后还会再校验并补滚，直到目标真的到位。用户任意手势会取消动画，
+ * 再次发起动画也会取消上一次。
+ */
+const scrollAnimationTokens = new WeakMap<HTMLDivElement, { cancelled: boolean }>();
+
+export function animateScrollElementTo(element: HTMLDivElement, computeTargetTop: () => number | null): void {
+	const previous = scrollAnimationTokens.get(element);
+	if (previous) previous.cancelled = true;
+	const token = { cancelled: false };
+	scrollAnimationTokens.set(element, token);
+
+	const cancelOnGesture = (): void => {
+		token.cancelled = true;
+	};
+	element.addEventListener("wheel", cancelOnGesture, { passive: true });
+	element.addEventListener("touchstart", cancelOnGesture, { passive: true });
+	element.addEventListener("pointerdown", cancelOnGesture, { passive: true });
+
+	const cleanup = (): void => {
+		element.removeEventListener("wheel", cancelOnGesture);
+		element.removeEventListener("touchstart", cancelOnGesture);
+		element.removeEventListener("pointerdown", cancelOnGesture);
+		if (scrollAnimationTokens.get(element) === token) scrollAnimationTokens.delete(element);
+	};
+
+	const easeInOutCubic = (progress: number): number =>
+		progress < 0.5 ? 4 * progress * progress * progress : 1 - (-2 * progress + 2) ** 3 / 2;
+
+	const runPass = (pass: number): void => {
+		if (token.cancelled) {
+			cleanup();
+			return;
+		}
+		const targetNow = computeTargetTop();
+		if (targetNow === null) {
+			cleanup();
+			return;
+		}
+		const startTop = element.scrollTop;
+		const distance = Math.abs(targetNow - startTop);
+		if (distance < 2) {
+			element.scrollTop = targetNow;
+			if (pass >= 3) cleanup();
+			else requestAnimationFrame(() => requestAnimationFrame(() => runPass(pass + 1)));
+			return;
+		}
+		const duration = pass === 0 ? Math.min(1100, Math.max(320, 280 + distance * 0.22)) : 220;
+		const startedAt = performance.now();
+		const step = (now: number): void => {
+			if (token.cancelled) {
+				cleanup();
+				return;
+			}
+			const target = computeTargetTop();
+			if (target === null) {
+				cleanup();
+				return;
+			}
+			const progress = Math.min(1, (now - startedAt) / duration);
+			element.scrollTop = startTop + (target - startTop) * easeInOutCubic(progress);
+			if (progress < 1) {
+				requestAnimationFrame(step);
+				return;
+			}
+			element.scrollTop = target;
+			if (pass >= 3) {
+				cleanup();
+				return;
+			}
+			requestAnimationFrame(() =>
+				requestAnimationFrame(() => {
+					if (token.cancelled) {
+						cleanup();
+						return;
+					}
+					const settled = computeTargetTop();
+					if (settled === null || Math.abs(settled - element.scrollTop) <= 3) {
+						cleanup();
+						return;
+					}
+					runPass(pass + 1);
+				}),
+			);
+		};
+		requestAnimationFrame(step);
+	};
+	runPass(0);
+}

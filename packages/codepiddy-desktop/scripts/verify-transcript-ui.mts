@@ -647,11 +647,41 @@ async function verifyTranscriptUi(page) {
   assert(await page.locator(".composer-image-strip figure").count() === 1, "\u4FDD\u5B58\u7F16\u8F91\u7ED3\u679C\u4E0D\u5E94\u5728\u8F93\u5165\u6846\u8FFD\u52A0\u7B2C\u4E8C\u5F20\u56FE\u7247");
   assert(await editedComposerImage.evaluate((element) => element === document.activeElement), "\u5173\u95ED\u56FE\u7247\u7F16\u8F91\u5668\u540E\u7126\u70B9\u5E94\u56DE\u5230\u7F29\u7565\u56FE");
   await page.locator(".transcript-search-close").click();
+  await page.evaluate(() => window.__emitAgentEvent({ type: "agent_status", status: "idle" }));
+  await page.evaluate(() => {
+    window.__emitAgentEvent({
+      type: "agent_history",
+      entries: [
+        { id: "user-1", type: "message", timestamp: Date.parse("2026-09-17T02:10:00.000Z"), message: { role: "user", content: "按照交接文档实现登录功能，并给出关键修改。" } },
+        { id: "assistant-1", type: "message", timestamp: Date.parse("2026-09-17T02:10:08.000Z"), message: { role: "assistant", content: [{ type: "text", text: "我会先检查交接文档和现有认证代码。" }], stopReason: "stop" } },
+        { id: "user-2", type: "message", timestamp: Date.parse("2026-09-17T02:18:00.000Z"), message: { role: "user", content: "先不要接第三方登录，只保留扩展接口。" } },
+        { id: "assistant-2", type: "message", timestamp: Date.parse("2026-09-17T02:25:00.000Z"), message: { role: "assistant", content: [{ type: "text", text: "已完成账号密码登录和扩展接口，并补充了基础测试。" }], stopReason: "stop" } },
+      ],
+    });
+  });
+  await page.waitForTimeout(300);
+  const trustLaterReplay = page.locator(".project-trust-modal").getByRole("button", { name: "稍后" });
+  let trustGoneChecks = 0;
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    await page.waitForTimeout(120);
+    if ((await trustLaterReplay.count()) === 0) {
+      trustGoneChecks += 1;
+      if (trustGoneChecks >= 2) break;
+      continue;
+    }
+    trustGoneChecks = 0;
+    await trustLaterReplay.first().click();
+  }
   const replayButton = page.locator(".message-replay").first();
   await replayButton.waitFor({ state: "visible", timeout: 6000 });
+  assert((await page.locator(".message-replay").count()) === 1, "T14 重放只应出现在最新一轮");
+  await replayButton.click();
+  assert((await replayButton.innerText()).includes("确认重放"), "T14 重放第一次点击应只进入确认态");
   await replayButton.click();
   const composer = page.locator(".composer textarea").first();
-  assert((await composer.inputValue()).includes("\u6309\u7167\u4EA4\u63A5\u6587\u6863\u5B9E\u73B0\u767B\u5F55\u529F\u80FD"), "T14 \u91CD\u653E\u5E94\u56DE\u586B\u539F\u7528\u6237\u6D88\u606F");
+  assert(!(await composer.inputValue()).includes("先不要接第三方登录"), "T14 重放不应回填输入框（那是 Fork 的行为）");
+  assert(await page.locator(".message-user", { hasText: "先不要接第三方登录" }).count() >= 2, "T14 重放应重新发送最新一轮的用户消息");
+  assert((await page.locator(".message-user", { hasText: "按照交接文档实现登录功能" }).count()) === 1, "T14 重放不应触碰更早的轮次");
   await composer.fill("\u7B2C\u4E00\u884C caret\n\u7B2C\u4E8C\u884C https://example.com/path\n\u7B2C\u4E09\u884C");
   await page.waitForTimeout(150);
   const composerAlignment = await page.evaluate(() => {
@@ -749,6 +779,10 @@ async function verifyTranscriptUi(page) {
   const minimap = page.locator(".transcript-minimap").first();
   await minimap.waitFor({ state: "visible", timeout: 6000 });
   const transcriptScroller = page.locator('.transcript-pane[data-visible="true"] .transcript').first();
+  await transcriptScroller.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await page.waitForTimeout(300);
   const scrollBeforeJump = await transcriptScroller.evaluate((element) => element.scrollTop);
   await minimap.locator(".transcript-minimap-tick").first().click();
   await page.waitForTimeout(60);
@@ -757,8 +791,24 @@ async function verifyTranscriptUi(page) {
   const scrollAfterJump = await transcriptScroller.evaluate((element) => element.scrollTop);
   assert(
     scrollAfterJump < scrollBeforeJump - 10 && scrollDuringJump > scrollAfterJump + 1 && scrollDuringJump < scrollBeforeJump - 1,
-    "点击左侧快速定位条应平滑滚动，而不是瞬间跳转",
+    `"点击左侧快速定位条应平滑滚动，而不是瞬间跳转 before=${scrollBeforeJump} during=${scrollDuringJump} after=${scrollAfterJump}"`,
   );
+  const minimapBox = await minimap.boundingBox();
+  assert(minimapBox !== null, "定位条应有可点击区域");
+  await page.mouse.move(minimapBox.x + 10, minimapBox.y + minimapBox.height / 2);
+  await page.mouse.wheel(0, 240);
+  await page.waitForTimeout(150);
+  const lastTickLabel = await minimap.locator(".transcript-minimap-tick").last().getAttribute("aria-label");
+  assert(lastTickLabel?.includes("第 24 轮") ?? false, `滚轮应把定位条窗口移到最后一轮，实际末尾刻度 ${lastTickLabel}`);
+  await minimap.locator(".transcript-minimap-tick").last().click();
+  await page.waitForTimeout(1800);
+  const farJumpOffset = await transcriptScroller.evaluate((element) => {
+    const nodes = element.querySelectorAll('[data-minimap-id]');
+    const target = nodes[nodes.length - 1];
+    if (!target) return null;
+    return target.getBoundingClientRect().top - element.getBoundingClientRect().top;
+  });
+  assert(farJumpOffset !== null && Math.abs(farJumpOffset - 24) < 120, `定位条远距离跳转应最终到达最后一轮，实际顶部偏移 ${farJumpOffset}`);
   await page.evaluate(() => localStorage.setItem("codepiddy.transcript.thinkingDisplayMode", "detailed"));
   await page.goto(`${DEV_SERVER_URL}/?demo=1`, { waitUntil: "networkidle" });
   await page.waitForTimeout(500);

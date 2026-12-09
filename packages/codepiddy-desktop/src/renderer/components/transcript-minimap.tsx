@@ -34,6 +34,7 @@ export function TranscriptMinimap({
 	const frameRef = useRef(0);
 	const previousWindowIdsRef = useRef<Set<string>>(new Set());
 	const scrolledInTimerRef = useRef(0);
+	const wheelAccumulatorRef = useRef(0);
 	const resolveScrollElement = useCallback(
 		() =>
 			scrollRef.current ??
@@ -198,8 +199,22 @@ export function TranscriptMinimap({
 		const onWheel = (event: WheelEvent): void => {
 			if (event.deltaY === 0) return;
 			event.preventDefault();
-			const step = event.deltaY > 0 ? 1 : -1;
-			setWindowStart((current) => Math.min(Math.max(current + step, 0), maxStart));
+			// 按像素量累积：鼠标一格滚轮约 100px、触控板是连续小增量，
+			// 固定每事件 1 格的话要滚几十下才到最后一轮。约 28px 折算一格。
+			const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+			wheelAccumulatorRef.current += event.deltaY * unit;
+			let step = 0;
+			while (wheelAccumulatorRef.current >= 28 && step < 10) {
+				step += 1;
+				wheelAccumulatorRef.current -= 28;
+			}
+			while (wheelAccumulatorRef.current <= -28 && step > -10) {
+				step -= 1;
+				wheelAccumulatorRef.current += 28;
+			}
+			if (step !== 0) {
+				setWindowStart((current) => Math.min(Math.max(current + step, 0), maxStart));
+			}
 		};
 		rail.addEventListener("wheel", onWheel, { passive: false });
 		return () => rail.removeEventListener("wheel", onWheel);
