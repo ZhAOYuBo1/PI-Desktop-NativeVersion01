@@ -35,13 +35,13 @@ describe("workspace reveal input", () => {
 		await expect(listWorkspaceDir("E:\\testPICODE", "C:\\")).resolves.toEqual([]);
 	});
 
-	it("hides the removed .codepiddy directory from the file tree", async () => {
+	it("shows the .codepiddy directory in the file tree", async () => {
 		const projectRoot = await mkdtemp(path.join(tmpdir(), "codepiddy-workspace-"));
 		try {
 			await mkdir(path.join(projectRoot, ".codepiddy"));
 			await mkdir(path.join(projectRoot, ".pi"));
 			const entries = await listWorkspaceDir(projectRoot, "");
-			expect(entries.map((entry) => entry.name)).toEqual([".pi"]);
+			expect(entries.map((entry) => entry.name)).toEqual([".codepiddy", ".pi"]);
 		} finally {
 			await rm(projectRoot, { recursive: true, force: true });
 		}

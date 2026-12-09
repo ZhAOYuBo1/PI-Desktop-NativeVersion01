@@ -90,21 +90,29 @@ describe("workspace file operations", () => {
 		expect(await readWorkspaceFile(projectRoot, "legacy.doc")).toMatchObject({ kind: "binary" });
 	});
 
-	it("hides the workspace trash directory from listings and search", async () => {
+	it("shows the workspace trash directory in listings and search", async () => {
 		await createWorkspaceEntry(projectRoot, WORKSPACE_TRASH_DIR_NAME, "dir");
 		await writeFile(path.join(projectRoot, WORKSPACE_TRASH_DIR_NAME, "deleted.txt"), "hidden", "utf8");
 		await writeFile(path.join(projectRoot, "visible.txt"), "visible", "utf8");
 
-		expect((await listWorkspaceDir(projectRoot, "")).map((entry) => entry.name)).toEqual(["visible.txt"]);
-		expect(await searchProjectFiles(projectRoot, "deleted")).toEqual([]);
+		expect((await listWorkspaceDir(projectRoot, "")).map((entry) => entry.name)).toEqual([
+			WORKSPACE_TRASH_DIR_NAME,
+			"visible.txt",
+		]);
+		expect(await searchProjectFiles(projectRoot, "deleted")).toEqual([`${WORKSPACE_TRASH_DIR_NAME}/deleted.txt`]);
 		expect(await searchProjectFiles(projectRoot, "visible")).toEqual(["visible.txt"]);
 	});
 
-	it("rejects retired .codepiddy paths from direct workspace operations", async () => {
+	it("shows .codepiddy in listings and allows reading its files", async () => {
 		await mkdir(path.join(projectRoot, ".codepiddy"), { recursive: true });
 		await writeFile(path.join(projectRoot, ".codepiddy", "work-item.md"), "legacy", "utf8");
-		await expect(readWorkspaceFile(projectRoot, ".codepiddy/work-item.md")).rejects.toThrow(".codepiddy");
-		await expect(statWorkspaceFile(projectRoot, ".codepiddy/work-item.md")).rejects.toThrow(".codepiddy");
-		await expect(listWorkspaceDir(projectRoot, ".codepiddy")).resolves.toEqual([]);
+		await expect(readWorkspaceFile(projectRoot, ".codepiddy/work-item.md")).resolves.toMatchObject({
+			kind: "text",
+			content: "legacy",
+		});
+		expect((await statWorkspaceFile(projectRoot, ".codepiddy/work-item.md")).size).toBe(6);
+		expect((await listWorkspaceDir(projectRoot, ".codepiddy")).map((entry) => entry.name)).toEqual(["work-item.md"]);
+		expect((await listWorkspaceDir(projectRoot, "")).map((entry) => entry.name)).toContain(".codepiddy");
+		expect(await searchProjectFiles(projectRoot, "work-item")).toEqual([".codepiddy/work-item.md"]);
 	});
 });
