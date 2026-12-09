@@ -25,7 +25,12 @@ vi.mock("electron", () => ({
 	app: { isPackaged: false, getVersion: () => "0.3.4" },
 }));
 
-import { AppUpdaterManager, appUpdateReleaseUrl, isPortableExecutableEnv } from "../src/main/app-updater.ts";
+import {
+	AppUpdaterManager,
+	appUpdateReleaseUrl,
+	compareVersions,
+	isPortableExecutableEnv,
+} from "../src/main/app-updater.ts";
 
 describe("app updater", () => {
 	it("detects portable builds from the launcher env vars", () => {
@@ -107,5 +112,72 @@ describe("app updater", () => {
 		updater.emit("update-downloaded", { version: "0.3.5" } as never);
 		updater.emit("error", new Error("late failure") as never);
 		expect(manager.getState().status).toBe("downloaded");
+	});
+	it("compares x.y.z versions numerically", () => {
+		expect(compareVersions("0.3.5", "0.3.4")).toBeGreaterThan(0);
+		expect(compareVersions("v0.3.4", "0.3.4")).toBe(0);
+		expect(compareVersions("0.4.0", "0.3.9")).toBeGreaterThan(0);
+		expect(compareVersions("0.3.3", "0.3.4")).toBeLessThan(0);
+		expect(compareVersions("1.0", "1.0.0")).toBe(0);
+	});
+
+	it("portable check uses the GitHub releases API and reports available", async () => {
+		updater.checkForUpdates.mockClear();
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({ ok: true, json: async () => ({ tag_name: "v0.3.5" }) })),
+		);
+		try {
+			const manager = new AppUpdaterManager(
+				{ send: () => {} },
+				{ packaged: true, portable: true, currentVersion: "0.3.4" },
+			);
+			const state = await manager.checkForUpdates();
+			expect(state).toMatchObject({
+				status: "available",
+				latestVersion: "0.3.5",
+				releaseUrl: "https://github.com/ZhAOYuBo1/PI-Desktop-NativeVersion01/releases/tag/v0.3.5",
+				canInstall: false,
+			});
+			expect(updater.checkForUpdates).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("portable check reports not-available when the latest tag is not newer", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({ ok: true, json: async () => ({ tag_name: "v0.3.4" }) })),
+		);
+		try {
+			const manager = new AppUpdaterManager(
+				{ send: () => {} },
+				{ packaged: true, portable: true, currentVersion: "0.3.4" },
+			);
+			const state = await manager.checkForUpdates();
+			expect(state).toMatchObject({ status: "not-available", latestVersion: "0.3.4" });
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("portable check surfaces API failures as error state", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => {
+				throw new Error("offline");
+			}),
+		);
+		try {
+			const manager = new AppUpdaterManager(
+				{ send: () => {} },
+				{ packaged: true, portable: true, currentVersion: "0.3.4" },
+			);
+			const state = await manager.checkForUpdates();
+			expect(state).toMatchObject({ status: "error", message: "offline" });
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });
