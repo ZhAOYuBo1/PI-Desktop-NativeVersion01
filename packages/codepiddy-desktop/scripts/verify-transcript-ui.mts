@@ -672,16 +672,12 @@ async function verifyTranscriptUi(page) {
     trustGoneChecks = 0;
     await trustLaterReplay.first().click();
   }
-  const replayButton = page.locator(".message-replay").first();
-  await replayButton.waitFor({ state: "visible", timeout: 6000 });
-  assert((await page.locator(".message-replay").count()) === 1, "T14 重放只应出现在最新一轮");
-  await replayButton.click();
-  assert((await replayButton.innerText()).includes("确认重放"), "T14 重放第一次点击应只进入确认态");
-  await replayButton.click();
+  assert((await page.locator(".message-replay").count()) === 0, "T14 replay button deleted, fork kept");
+  const forkButtons = page.locator(".message-fork");
+  await forkButtons.first().waitFor({ state: "visible", timeout: 6000 });
+  assert((await forkButtons.count()) >= 1, "T14 fork button kept");
+  assert((await page.locator(".message-user", { hasText: "先不要接第三方登录" }).count()) === 1, "T14 second user message must not be duplicated");
   const composer = page.locator(".composer textarea").first();
-  assert(!(await composer.inputValue()).includes("先不要接第三方登录"), "T14 重放不应回填输入框（那是 Fork 的行为）");
-  assert(await page.locator(".message-user", { hasText: "先不要接第三方登录" }).count() >= 2, "T14 重放应重新发送最新一轮的用户消息");
-  assert((await page.locator(".message-user", { hasText: "按照交接文档实现登录功能" }).count()) === 1, "T14 重放不应触碰更早的轮次");
   await composer.fill("\u7B2C\u4E00\u884C caret\n\u7B2C\u4E8C\u884C https://example.com/path\n\u7B2C\u4E09\u884C");
   await page.waitForTimeout(150);
   const composerAlignment = await page.evaluate(() => {
@@ -860,7 +856,7 @@ async function main() {
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: VIEWPORT });
     await verifyTranscriptUi(page);
-    console.log("transcript UI verification passed: T1 tool rows, T2 message meta, T3 copy entry, T4 markdown, T5 file chip (open + missing-file exclusion)", "T6-T8 native session entries, T10 in-session search, T11 ordered assistant parts, T12/T13 transcript preferences, T14 replay, reference in-place process groups, compact activity status, context gauge, smooth minimap navigation, and file tab context actions");
+    console.log("transcript UI verification passed: T1 tool rows, T2 message meta, T3 copy entry, T4 markdown, T5 file chip (open + missing-file exclusion)", "T6-T8 native session entries, T10 in-session search, T11 ordered assistant parts, T12/T13 transcript preferences, T14 replay-removed/fork-kept, reference in-place process groups, compact activity status, context gauge, smooth minimap navigation, and file tab context actions");
   } finally {
     await browser?.close();
     vite?.kill();

@@ -2423,15 +2423,6 @@ button { color: inherit; }
   color: var(--cp-accent);
 }
 
-.message-replay.armed {
-  background: var(--cp-warning-vivid);
-  color: #fff;
-}
-
-.message-replay.armed:hover:not(:disabled) {
-  background: var(--cp-warning-vivid);
-  color: #fff;
-}
 
 .message-action:disabled {
   cursor: default;

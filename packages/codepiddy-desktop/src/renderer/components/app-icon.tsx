@@ -34,7 +34,6 @@ import {
 	Plus,
 	Puzzle,
 	RefreshCw,
-	RotateCcw,
 	Search,
 	Server,
 	Settings,
@@ -84,7 +83,6 @@ export type AppIconName =
 	| "plus"
 	| "puzzle"
 	| "refresh"
-	| "replay"
 	| "search"
 	| "server"
 	| "settings"
@@ -134,7 +132,6 @@ const APP_ICONS: Record<AppIconName, LucideIcon> = {
 	plus: Plus,
 	puzzle: Puzzle,
 	refresh: RefreshCw,
-	replay: RotateCcw,
 	search: Search,
 	server: Server,
 	settings: Settings,

@@ -903,6 +903,10 @@ class AgentManager {
 	private readonly processStarts = new SingleFlightMap<string, PiRpcProcess>();
 	private readonly pendingExtensionUiRequests = new Map<string, PendingExtensionUiRequest[]>();
 	private readonly pendingSessionUiRequests = new Map<PiRpcProcess, PendingExtensionUiRequest[]>();
+	/** Live session file/id per Pi process. Fork/new/clone/switch replace the session inside the
+	 * same process, so the startProcess event closure reads this record instead of a copy frozen
+	 * at process start; rekeySessionProcess keeps it in sync. WeakMap so stopped processes GC. */
+	private readonly runtimeSessionByProcess = new WeakMap<PiRpcProcess, { sessionPath: string; sessionId: string }>();
 	private readonly runtimeDiagnostics = new Map<string, AgentRuntimeDiagnostic[]>();
 	private readonly builtinCommandsCache = new Map<string, AgentCommandOption[]>();
 	private readonly recentDiagnosticsErrors: DiagnosticsErrorEntry[] = [];
@@ -1322,6 +1326,7 @@ class AgentManager {
 		const agent = await this.resolve(input);
 		const process = await this.ensureProcess(agent);
 		await process.cloneCurrentSession();
+		await this.rekeySessionProcess(agent, process);
 		await this.persistCurrentSession(agent, process);
 		this.broadcast({
 			agentInstanceId: agent.id,
@@ -2064,6 +2069,7 @@ class AgentManager {
 		}
 		if (input.name === "clone") {
 			await process.cloneCurrentSession();
+			await this.rekeySessionProcess(agent, process);
 			await this.persistCurrentSession(agent, process);
 			await broadcastHistory();
 			return { message: "已克隆当前 Pi Session。", sessionReset: true };
@@ -2195,7 +2201,17 @@ class AgentManager {
 			const state = isRecord(stateResponse.data) ? stateResponse.data : {};
 			const sessionFile =
 				typeof state.sessionFile === "string" && state.sessionFile ? path.resolve(state.sessionFile) : "";
-			if (!sessionFile) return;
+			const record = this.runtimeSessionByProcess.get(process);
+			if (!sessionFile) {
+				// Unknown current file: clear the path so event routing falls back to
+				// "is this the agent's current process" instead of the stale start-up path.
+				if (record) record.sessionPath = "";
+				return;
+			}
+			if (record) {
+				record.sessionPath = sessionFile;
+				record.sessionId = typeof state.sessionId === "string" ? state.sessionId : record.sessionId;
+			}
 			for (const [key, mapped] of [...this.sessionProcesses.entries()]) {
 				if (mapped === process) this.sessionProcesses.delete(key);
 			}
@@ -2203,6 +2219,11 @@ class AgentManager {
 			this.activeSessionPaths.set(agent.id, sessionPathKey(sessionFile));
 		} catch {
 			// The verify-on-reuse path in ensureSessionProcess covers a failed rekey.
+			// Clear the frozen start-up path for the same fallback reason as above:
+			// a stale path makes every later event look like it belongs to a
+			// background session and nothing is broadcast (fork-then-silence bug).
+			const record = this.runtimeSessionByProcess.get(process);
+			if (record) record.sessionPath = "";
 		}
 	}
 
@@ -2331,26 +2352,30 @@ class AgentManager {
 							roleSystemPrompt,
 						],
 		});
-		let runtimeSessionPath = requestedSessionPath ? path.resolve(requestedSessionPath) : "";
-		let runtimeSessionId = "";
+		const runtimeSession = {
+			sessionPath: requestedSessionPath ? path.resolve(requestedSessionPath) : "",
+			sessionId: "",
+		};
+		this.runtimeSessionByProcess.set(rpc, runtimeSession);
 		const broadcastSessionActivity = (activity: PiSessionActivity): void => {
-			if (!runtimeSessionPath) return;
-			const key = sessionPathKey(runtimeSessionPath);
+			if (!runtimeSession.sessionPath) return;
+			const key = sessionPathKey(runtimeSession.sessionPath);
 			this.sessionActivities.set(key, activity);
 			this.broadcast({
 				agentInstanceId: agent.id,
 				projectId: agent.projectId,
 				workItemId: agent.workItemId,
 				role: agent.role,
-				...(runtimeSessionId ? { piSessionId: runtimeSessionId } : {}),
-				piSessionPath: runtimeSessionPath,
+				...(runtimeSession.sessionId ? { piSessionId: runtimeSession.sessionId } : {}),
+				piSessionPath: runtimeSession.sessionPath,
 				event: { type: "pi_session_status", status: activity },
 			});
 		};
 		rpc.onEvent((event) => {
 			const active =
 				this.processes.get(agent.id) === rpc &&
-				(!runtimeSessionPath || this.activeSessionPaths.get(agent.id) === sessionPathKey(runtimeSessionPath));
+				(!runtimeSession.sessionPath ||
+					this.activeSessionPaths.get(agent.id) === sessionPathKey(runtimeSession.sessionPath));
 			if (event.type === "runtime_diagnostic" && isRecord(event.diagnostic)) {
 				const diagnostic = event.diagnostic;
 				if (
@@ -2416,8 +2441,8 @@ class AgentManager {
 					projectId: agent.projectId,
 					workItemId: agent.workItemId,
 					role: agent.role,
-					...(runtimeSessionId ? { piSessionId: runtimeSessionId } : {}),
-					...(runtimeSessionPath ? { piSessionPath: runtimeSessionPath } : {}),
+					...(runtimeSession.sessionId ? { piSessionId: runtimeSession.sessionId } : {}),
+					...(runtimeSession.sessionPath ? { piSessionPath: runtimeSession.sessionPath } : {}),
 					event,
 				});
 			}
@@ -2451,8 +2476,8 @@ class AgentManager {
 			} else if (event.type === "process_error" || event.type === "process_exit") {
 				this.pendingSessionUiRequests.delete(rpc);
 				if (active) this.pendingExtensionUiRequests.delete(agent.id);
-				if (runtimeSessionPath) {
-					this.sessionProcesses.delete(this.sessionProcessKey(agent.id, runtimeSessionPath));
+				if (runtimeSession.sessionPath) {
+					this.sessionProcesses.delete(this.sessionProcessKey(agent.id, runtimeSession.sessionPath));
 					if (event.expected !== true) broadcastSessionActivity("failed");
 				}
 				if (event.expected === true) return;
@@ -2464,7 +2489,7 @@ class AgentManager {
 				this.activeSessionPaths.delete(agent.id);
 				if (agent.role !== "requirement-analysis") void this.writeLeases.release(agent.projectId, agent.id);
 				if (event.type === "process_error") void rpc.stop().catch(() => undefined);
-				void this.recoverProcess(agent, runtimeSessionPath || undefined);
+				void this.recoverProcess(agent, runtimeSession.sessionPath || undefined);
 			}
 		});
 		this.runtimeDiagnostics.delete(agent.id);
@@ -2472,14 +2497,14 @@ class AgentManager {
 			await rpc.start();
 			const stateResponse = await rpc.getState();
 			const state = isRecord(stateResponse.data) ? stateResponse.data : {};
-			runtimeSessionId = typeof state.sessionId === "string" ? state.sessionId : "";
-			runtimeSessionPath =
+			runtimeSession.sessionId = typeof state.sessionId === "string" ? state.sessionId : "";
+			runtimeSession.sessionPath =
 				typeof state.sessionFile === "string" && state.sessionFile
 					? path.resolve(state.sessionFile)
-					: runtimeSessionPath;
-			if (runtimeSessionPath) {
-				this.sessionProcesses.set(this.sessionProcessKey(agent.id, runtimeSessionPath), rpc);
-				this.activeSessionPaths.set(agent.id, sessionPathKey(runtimeSessionPath));
+					: runtimeSession.sessionPath;
+			if (runtimeSession.sessionPath) {
+				this.sessionProcesses.set(this.sessionProcessKey(agent.id, runtimeSession.sessionPath), rpc);
+				this.activeSessionPaths.set(agent.id, sessionPathKey(runtimeSession.sessionPath));
 				broadcastSessionActivity(
 					state.isCompacting === true ? "compacting" : state.isStreaming === true ? "running" : "idle",
 				);
@@ -2492,8 +2517,8 @@ class AgentManager {
 				projectId: agent.projectId,
 				workItemId: agent.workItemId,
 				role: agent.role,
-				...(runtimeSessionId ? { piSessionId: runtimeSessionId } : {}),
-				...(runtimeSessionPath ? { piSessionPath: runtimeSessionPath } : {}),
+				...(runtimeSession.sessionId ? { piSessionId: runtimeSession.sessionId } : {}),
+				...(runtimeSession.sessionPath ? { piSessionPath: runtimeSession.sessionPath } : {}),
 				event: { type: "agent_history", entries },
 			});
 			return rpc;
@@ -2501,7 +2526,8 @@ class AgentManager {
 			this.recordDiagnosticsError("agent-process-start", error);
 			if (this.processes.get(agent.id) === rpc) this.processes.delete(agent.id);
 			this.processAgents.delete(agent.id);
-			if (runtimeSessionPath) this.sessionProcesses.delete(this.sessionProcessKey(agent.id, runtimeSessionPath));
+			if (runtimeSession.sessionPath)
+				this.sessionProcesses.delete(this.sessionProcessKey(agent.id, runtimeSession.sessionPath));
 			await rpc.stop().catch(() => undefined);
 			throw error;
 		}

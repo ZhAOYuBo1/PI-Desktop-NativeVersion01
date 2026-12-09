@@ -1232,13 +1232,6 @@ async function copyImageAttachment(image: AgentImageAttachment): Promise<void> {
 	await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
 }
 
-/** 重放一轮：从这轮用户消息处分支，并自动重新发送原文生成新回复。 */
-interface ReplayTurnRequest {
-	entryId: string;
-	text: string;
-	images: AgentImageAttachment[];
-}
-
 const TranscriptMessage = memo(function TranscriptMessage({
 	sessionId,
 	item,
@@ -1248,10 +1241,6 @@ const TranscriptMessage = memo(function TranscriptMessage({
 	onFork,
 	onOpenFile,
 	onResolveFile,
-	replayRequest,
-	replayPending,
-	replayDisabled,
-	onReplay,
 	onEditImage,
 	thinkingDisplayMode,
 	smoothStreaming,
@@ -1264,10 +1253,6 @@ const TranscriptMessage = memo(function TranscriptMessage({
 	onFork?(entryId: string): void;
 	onOpenFile?(path: string): void;
 	onResolveFile?(path: string): Promise<boolean>;
-	replayRequest?: ReplayTurnRequest;
-	replayPending?: boolean;
-	replayDisabled?: boolean;
-	onReplay?(request: ReplayTurnRequest): void;
 	onEditImage?(image: AgentImageAttachment): void;
 	thinkingDisplayMode: ThinkingDisplayMode;
 	smoothStreaming: boolean;
@@ -1275,14 +1260,6 @@ const TranscriptMessage = memo(function TranscriptMessage({
 	const [copied, setCopied] = useState(false);
 	const [imagePreviewIndex, setImagePreviewIndex] = useState<number | null>(null);
 	const [copiedImageId, setCopiedImageId] = useState<string | null>(null);
-	/** 重放会再次执行工具，第一次点击只进入确认态，几秒内再点才执行。 */
-	const [replayArmed, setReplayArmed] = useState(false);
-	const replayArmTimerRef = useRef(0);
-	useEffect(() => {
-		if (!replayArmed) return;
-		replayArmTimerRef.current = window.setTimeout(() => setReplayArmed(false), 3500);
-		return () => window.clearTimeout(replayArmTimerRef.current);
-	}, [replayArmed]);
 	const systemOutputIsLong = item.type === "system" && (item.text.length > 360 || item.text.split("\n").length > 8);
 	async function copyMessage(): Promise<void> {
 		if (!item.text) return;
@@ -1380,7 +1357,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 						</small>
 					) : null}
 				</div>
-				{showMessageActions && (item.text || forkEntryId || replayRequest) ? (
+				{showMessageActions && (item.text || forkEntryId) ? (
 					<div className="message-actions">
 						{item.type === "assistant" && forkEntryId ? (
 							<button
@@ -1393,30 +1370,6 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							>
 								<AppIcon name="branch" size={14} />
 								<span>{forkPending ? "Fork 中…" : "Fork"}</span>
-							</button>
-						) : null}
-						{item.type === "assistant" && replayRequest ? (
-							<button
-								className={`message-action message-replay${replayArmed ? " armed" : ""}`}
-								type="button"
-								aria-label={replayArmed ? "确认重放这一轮" : "重放这一轮"}
-								title={
-									replayArmed
-										? "再次点击确认：分支后重新发送原消息（会再次执行工具），原会话不变"
-										: "从这轮分支并重新发送原用户消息，生成新回复（会再次执行工具）"
-								}
-								disabled={replayPending || replayDisabled}
-								onClick={() => {
-									if (!replayArmed) {
-										setReplayArmed(true);
-										return;
-									}
-									setReplayArmed(false);
-									onReplay?.(replayRequest);
-								}}
-							>
-								<AppIcon name="replay" size={14} />
-								<span>{replayPending ? "重放中…" : replayArmed ? "确认重放" : "重放"}</span>
 							</button>
 						) : null}
 						{item.text ? (
@@ -1799,11 +1752,9 @@ const TranscriptTurns = memo(function TranscriptTurns({
 	running,
 	forkEntryIds,
 	forkingEntryId,
-	replayingEntryId,
 	onFork,
 	onOpenFile,
 	onResolveFile,
-	onReplay,
 	onEditImage,
 	searchQuery,
 	activeSearchItemId,
@@ -1818,11 +1769,9 @@ const TranscriptTurns = memo(function TranscriptTurns({
 	running: boolean;
 	forkEntryIds: Map<string, string>;
 	forkingEntryId: string | null;
-	replayingEntryId: string | null;
 	onFork(entryId: string): void;
 	onOpenFile?(path: string): void;
 	onResolveFile?(path: string): Promise<boolean>;
-	onReplay?(request: ReplayTurnRequest): void;
 	onEditImage?(image: AgentImageAttachment): void;
 	searchQuery?: string;
 	activeSearchItemId?: string | null;
@@ -1846,17 +1795,6 @@ const TranscriptTurns = memo(function TranscriptTurns({
 		}
 	}
 	const keepsActivityWithLatestTurn = activity?.kind !== "compaction";
-	// 重放只给最新一轮：它表达的是“把这一轮重新生成一次”。从旧轮重放会分支并
-	// 甩掉其后全部上下文，语义应由 Fork 承担（分支后回填输入框自行编辑发送）。
-	const replayByIndex = new Map<number, { text: string; images: AgentImageAttachment[] }>();
-	const latestTurnRow = turnRows.at(-1);
-	const latestUserEntry = latestTurnRow?.turn.entries.find((entry) => entry.item.type === "user");
-	if (latestTurnRow && latestUserEntry && latestUserEntry.item.type === "user") {
-		const replayInfo = { text: latestUserEntry.item.text, images: latestUserEntry.item.images ?? [] };
-		if (replayInfo.text || replayInfo.images.length > 0) {
-			for (const entry of latestTurnRow.turn.entries) replayByIndex.set(entry.index, replayInfo);
-		}
-	}
 	let latestAssistantId: string | undefined;
 	for (let index = items.length - 1; index >= 0; index -= 1) {
 		const item = items[index];
@@ -1933,18 +1871,6 @@ const TranscriptTurns = memo(function TranscriptTurns({
 						onFork={onFork}
 						onOpenFile={onOpenFile}
 						onResolveFile={onResolveFile}
-						replayRequest={
-							item.type === "assistant" && forkEntryIds.get(item.id) && replayByIndex.has(entry.index)
-								? {
-										entryId: forkEntryIds.get(item.id) as string,
-										text: replayByIndex.get(entry.index)?.text ?? "",
-										images: replayByIndex.get(entry.index)?.images ?? [],
-									}
-								: undefined
-						}
-						replayPending={forkEntryIds.get(item.id) === replayingEntryId}
-						replayDisabled={running}
-						onReplay={onReplay}
 						onEditImage={onEditImage}
 						thinkingDisplayMode={thinkingDisplayMode}
 						smoothStreaming={smoothStreaming}
@@ -2377,11 +2303,9 @@ const TranscriptPane = memo(function TranscriptPane({
 	resetKey,
 	sessionSnapshot,
 	forkingEntryId,
-	replayingEntryId,
 	onFork,
 	onOpenFile,
 	onResolveFile,
-	onReplay,
 	onEditImage,
 	initialOffset,
 	onScrollPosition,
@@ -2406,11 +2330,9 @@ const TranscriptPane = memo(function TranscriptPane({
 	resetKey: string;
 	sessionSnapshot?: AgentSessionSnapshot;
 	forkingEntryId: string | null;
-	replayingEntryId: string | null;
 	onFork(entryId: string): void;
 	onOpenFile?(path: string): void;
 	onResolveFile?(path: string): Promise<boolean>;
-	onReplay?(request: ReplayTurnRequest): void;
 	onEditImage?(image: AgentImageAttachment): void;
 	initialOffset: number | null;
 	onScrollPosition(offset: number, pinnedToBottom: boolean): void;
@@ -2665,11 +2587,9 @@ const TranscriptPane = memo(function TranscriptPane({
 								running={running}
 								forkEntryIds={forkEntryIds}
 								forkingEntryId={forkingEntryId}
-								replayingEntryId={replayingEntryId}
 								onFork={onFork}
 								onOpenFile={onOpenFile}
 								onResolveFile={onResolveFile}
-								onReplay={onReplay}
 								onEditImage={onEditImage}
 								searchQuery={searchQuery}
 								activeSearchItemId={activeSearchItemId}
@@ -2736,7 +2656,6 @@ export function App() {
 	const [piSessionCwdDialog, setPiSessionCwdDialog] = useState<PiSessionCwdDialogState | null>(null);
 	const [piSessionCwdBusy, setPiSessionCwdBusy] = useState(false);
 	const [forkingEntryId, setForkingEntryId] = useState<string | null>(null);
-	const [replayingEntryId, setReplayingEntryId] = useState<string | null>(null);
 	const [authDialogMode, setAuthDialogMode] = useState<"login" | "logout" | null>(null);
 	const [authProviders, setAuthProviders] = useState<AuthProviderSummary[]>([]);
 	const [authProviderId, setAuthProviderId] = useState<string | null>(null);
@@ -5053,7 +4972,6 @@ export function App() {
 		slot: AgentSlotSummary,
 		explicitMessage?: string,
 		explicitImages?: AgentImageAttachment[],
-		options?: { plainText?: boolean },
 	): Promise<void> {
 		if (!project || !selectedWorkItem || !slot.currentInstanceId || (!demoMode && !("codepiddy" in window))) return;
 		const agentId = slot.currentInstanceId;
@@ -5069,7 +4987,7 @@ export function App() {
 			role: slot.role,
 		};
 		const invocation = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(message);
-		if (!options?.plainText && invocation) {
+		if (invocation) {
 			const name = invocation[1] ?? "";
 			const args = invocation[2]?.trim() ?? "";
 			let command = (agentCommands[agentId] ?? []).find((candidate) => candidate.name === name);
@@ -5209,7 +5127,7 @@ export function App() {
 				...(images.length > 0 ? { images } : {}),
 				streamingBehavior: "steer",
 			});
-			// 显式发送（重放、工具失败续跑）不消耗输入框里的草稿和图片。
+			// 显式发送（工具失败续跑）不消耗输入框里的草稿和图片。
 			if (explicitMessage === undefined && explicitImages === undefined) {
 				setDrafts((current) => ({ ...current, [agentId]: "" }));
 				setImageAttachments((current) => ({ ...current, [agentId]: [] }));
@@ -5903,49 +5821,6 @@ export function App() {
 		} finally {
 			setSessionPanelLoading(false);
 			setForkingEntryId(null);
-		}
-	}
-
-	/**
-	 * 重放：从这轮用户消息处 Fork 出新会话（原会话不变），然后把原文（含图片）
-	 * 直接重新发送生成新回复。与 Fork（只回填输入框等编辑）和复制（把回复文本
-	 * 放进剪贴板）区分开。走 plainText 路径，避免原文以 / 开头时被再次当命令执行；
-	 * 显式参数发送，不改动输入框里现有的草稿和图片。
-	 */
-	async function replayAgentTurn(
-		request: ReplayTurnRequest,
-		locator: AgentInstanceLocator,
-		slot: AgentSlotSummary,
-	): Promise<void> {
-		if (!project) return;
-		const agentId = locator.agentInstanceId;
-		if (demoMode || !("codepiddy" in window)) {
-			setSessionNotice("演示模式：已重新发送这轮消息");
-			await sendPrompt(slot, request.text, request.images, { plainText: true });
-			return;
-		}
-		setReplayingEntryId(request.entryId);
-		setError(null);
-		try {
-			const result = await window.codepiddy.forkAgentSession({ ...locator, entryId: request.entryId });
-			if (result.cancelled) {
-				setSessionNotice("未重放：分支已取消");
-				return;
-			}
-			setAgentSessionSnapshots((current) => ({ ...current, [agentId]: result.snapshot }));
-			const modelSelection = await window.codepiddy.getAgentModelSelection(locator).catch(() => null);
-			if (modelSelection) {
-				setModelSelections((current) => ({ ...current, [agentId]: modelSelection }));
-			}
-			await refreshPiSessions();
-			setSelectedPiSessionId(result.snapshot.sessionId || null);
-			setSessionNotice("已从该节点分支，正在重放这轮消息");
-			const text = result.selectedText?.trim() ? result.selectedText : request.text;
-			await sendPrompt(slot, text, request.images, { plainText: true });
-		} catch (caught) {
-			setError(caught instanceof Error ? caught.message : "重放消息失败");
-		} finally {
-			setReplayingEntryId(null);
 		}
 	}
 
@@ -6974,7 +6849,6 @@ export function App() {
 												resetKey={paneSessionId}
 												sessionSnapshot={paneSnapshot}
 												forkingEntryId={forkingEntryId}
-												replayingEntryId={replayingEntryId}
 												onFork={(entryId) => {
 													if (!paneSlot) return;
 													void forkAgentSession(entryId, {
@@ -6986,21 +6860,6 @@ export function App() {
 												}}
 												onOpenFile={openFileInWorkPanel}
 												onResolveFile={resolveMessageFileOpenable}
-												onReplay={(request) => {
-													if (!paneSlot) return;
-													void replayAgentTurn(
-														request,
-														{
-															agentInstanceId: paneAgentId,
-															projectId: project.id,
-															workItemId: paneSlot.workItemId,
-															role: paneSlot.role,
-														},
-														slot.currentInstanceId === paneAgentId
-															? slot
-															: { ...slot, role: paneSlot.role, currentInstanceId: paneAgentId },
-													);
-												}}
 												onEditImage={(image) => openImageInComposer(paneAgentId, image)}
 												initialOffset={
 													paneScrollState && !paneScrollState.pinnedToBottom ? paneScrollState.top : null
