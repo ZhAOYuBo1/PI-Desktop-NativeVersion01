@@ -13,6 +13,9 @@ export type TranscriptItem =
 			text: string;
 			images?: AgentImageAttachment[];
 			delivery?: "steer" | "followUp";
+			/** 实时气泡标记：Pi 核心会展开提示词模板 / 执行扩展命令，历史条目形态不同，先折行显示 */
+			invocationKind?: "prompt" | "extension";
+			invocationName?: string;
 			createdAt?: string;
 	  }
 	| {

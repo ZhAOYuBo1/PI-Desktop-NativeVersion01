@@ -1,7 +1,7 @@
 # Pi TUI 对齐工程计划
 
 制定日期：2026-12-10
-状态：已与用户逐项确认方案，未开始实现；压缩上下文后按本文件续做。
+状态：9 项已全部实现并通过真实应用集成验证（2026-12-10），待提交。
 
 ## 目标
 
@@ -19,6 +19,18 @@ TUI 一致；凡是纯展示形态（终端组件vs GUI 组件），按 GUI 习�
 - 每项改动完成后必须：`npm run check`、桌面构建、用真实 Electron 应用（临时
   `--user-data-dir` / 临时 `PI_CODING_AGENT_DIR`）走真实流程截图或读数验证。
   `?demo=1` 只算 UI 检查，不能顶替集成测试。
+
+完成记录（2026-12-10，逐项真实 Electron 应用验证，临时 profile + 假 Pi fixture 走真实 preload IPC）：
+
+1. followUp：运行中 Alt+Enter 排队，气泡已有"已排队等待"标记（fixture 记录到 streamingBehavior=followUp）。
+2. hideThinkingBlock：Pi 设置 true 时思考块整体不渲染，false 保持原偏好（两轮真实启动对比截图）。
+3. images.blockImages：主进程 prompt 路径拦截，toast 提示且附件保留在输入框（fixture 记录 prompt 无图/有图对照）。
+4. 中止恢复：运行中发送的排队文本（steer/followUp）未被 Pi 历史收录则中止后还原进输入框并移除本地气泡。
+5. custom_message 兜底渲染为系统行。
+6. 技能块折行（名称+位置），展开看全文，块后正文照常渲染。
+7. 模型搜索打分移植 Pi fuzzyFilter（与原生对 10 组查询 parity 测试全一致；真实选择器验证 op4/3b/gpt5 排序）。
+8. 重试默认值对齐 3/2000/60000（真实启动后 settings.json 已核对）。
+9. Ctrl+O 按会话切换全部工具卡+过程组+技能块展开态，逐卡手动 pin 保持最高优先级。
 
 ## 已确认要做的 9 项
 

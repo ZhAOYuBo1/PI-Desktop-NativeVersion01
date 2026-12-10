@@ -163,6 +163,12 @@ export interface SendAgentPromptInput extends AgentInstanceLocator {
 	streamingBehavior?: "steer" | "followUp";
 }
 
+export interface SendAgentPromptResult {
+	/** Pi settings images.blockImages 开启时图片被拦截未发送 */
+	imagesBlocked: boolean;
+	blockedImageCount: number;
+}
+
 export interface ResetAgentInput extends CreateAgentInput {
 	agentInstanceId: string;
 }
@@ -515,7 +521,7 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	windowMaterial: "acrylic" | "none";
 	createAgent(input: CreateAgentInput): Promise<ProjectSummary>;
 	activateAgent(input: AgentInstanceLocator): Promise<void>;
-	sendAgentPrompt(input: SendAgentPromptInput): Promise<void>;
+	sendAgentPrompt(input: SendAgentPromptInput): Promise<SendAgentPromptResult>;
 	abortAgent(input: AgentInstanceLocator): Promise<void>;
 	reconnectAgent(input: AgentInstanceLocator): Promise<void>;
 	compactAgent(input: AgentInstanceLocator): Promise<void>;
@@ -559,6 +565,9 @@ export interface CodePIddyClientApi extends ProjectClientApi {
 	saveShellCommandPrefix(prefix: string): Promise<SettingsStatus>;
 	saveCacheWarmingSettings(input: CacheWarmingSettings): Promise<SettingsStatus>;
 	savePiNoticesSettings(input: PiNoticesSettings): Promise<SettingsStatus>;
+	saveBlockImages(blockImages: boolean): Promise<SettingsStatus>;
+	saveHideThinkingBlock(hideThinkingBlock: boolean): Promise<SettingsStatus>;
+	saveRetrySettings(input: RetrySettings): Promise<SettingsStatus>;
 	saveContextCompactionSettings(input: ContextCompactionSettings): Promise<SettingsStatus>;
 	saveCodemodeSettings(input: CodemodeSettings): Promise<SettingsStatus>;
 	saveToolSettings(input: ToolSettings): Promise<SettingsStatus>;
@@ -787,6 +796,13 @@ export interface ExtensionUiResponseInput extends AgentInstanceLocator {
 	cancelled?: true;
 }
 
+export interface RetrySettings {
+	enabled: boolean;
+	maxRetries: number;
+	baseDelayMs: number;
+	maxAgentDelayMs: number;
+}
+
 export interface SettingsStatus {
 	encryptionAvailable: boolean;
 	/** 用户配置的 bash 路径；为 null 表示交给 pi 自动探测。 */
@@ -798,6 +814,11 @@ export interface SettingsStatus {
 	contextCompaction: ContextCompactionSettings;
 	codemode: CodemodeSettings;
 	tools: ToolSettings;
+	/** Pi settings.json hideThinkingBlock: true 时整体不渲染思考块 */
+	hideThinkingBlock: boolean;
+	/** Pi settings.json images.blockImages：true 时禁止发送图片（默认 false = 发送） */
+	blockImages: boolean;
+	retry: RetrySettings;
 }
 
 export const PI_PACKAGE_SCOPES = ["user", "project"] as const;

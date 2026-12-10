@@ -82,6 +82,7 @@ import type {
 	ResetAgentInput,
 	RuntimeStats,
 	SendAgentPromptInput,
+	SendAgentPromptResult,
 	SetAgentModelInput,
 	SetAgentModelScopeInput,
 	SetAgentThinkingInput,
@@ -162,6 +163,7 @@ import {
 	parseRenamePiSessionInput,
 	parseRenameWorkItemInput,
 	parseResetAgentInput,
+	parseRetrySettings,
 	parseRunLlamaCppActionInput,
 	parseSaveLlamaCppConfigInput,
 	parseSendAgentPromptInput,
@@ -292,6 +294,9 @@ const channels = {
 	settingsSaveShellCommandPrefix: "codepiddy:settings:shell-command-prefix:save",
 	settingsSaveCacheWarming: "codepiddy:settings:cache-warming:save",
 	settingsSavePiNotices: "codepiddy:settings:notices:save",
+	settingsSaveBlockImages: "codepiddy:settings:block-images:save",
+	settingsSaveHideThinkingBlock: "codepiddy:settings:hide-thinking-block:save",
+	settingsSaveRetry: "codepiddy:settings:retry:save",
 	settingsSaveContextCompaction: "codepiddy:settings:context-compaction:save",
 	settingsSaveCodemode: "codepiddy:settings:codemode:save",
 	settingsSaveTools: "codepiddy:settings:tools:save",
@@ -983,7 +988,7 @@ class AgentManager {
 		return this.decorate(await openProject(input.projectRoot));
 	}
 
-	async prompt(input: SendAgentPromptInput): Promise<void> {
+	async prompt(input: SendAgentPromptInput): Promise<SendAgentPromptResult> {
 		const agent = await this.resolve(input);
 		const activeProcess = await this.ensureProcess(agent);
 		for (const process of this.processesForAgent(agent.id)) {
@@ -1013,7 +1018,9 @@ class AgentManager {
 				role: agent.role,
 				event: { type: "agent_status", status: "running" },
 			});
-			await process.prompt(input.message, input.streamingBehavior, input.images);
+			const blockImages = input.images?.length ? await this.settingsStore.getPiBlockImages() : false;
+			await process.prompt(input.message, input.streamingBehavior, blockImages ? undefined : input.images);
+			return { imagesBlocked: blockImages, blockedImageCount: blockImages ? (input.images?.length ?? 0) : 0 };
 		} catch (error) {
 			if (needsWriteLease) await this.writeLeases.release(agent.projectId, agent.id);
 			throw error;
@@ -3311,6 +3318,20 @@ function registerIpcHandlers(
 	});
 	ipcMain.handle(channels.settingsSavePiNotices, async (_event, raw: unknown) => {
 		await settingsStore.setPiNoticesSettings(parsePiNoticesSettings(raw));
+		return settingsStore.status();
+	});
+	ipcMain.handle(channels.settingsSaveBlockImages, async (_event, raw: unknown) => {
+		if (typeof raw !== "boolean") throw new Error("blockImages must be a boolean");
+		await settingsStore.setPiBlockImages(raw);
+		return settingsStore.status();
+	});
+	ipcMain.handle(channels.settingsSaveHideThinkingBlock, async (_event, raw: unknown) => {
+		if (typeof raw !== "boolean") throw new Error("hideThinkingBlock must be a boolean");
+		await settingsStore.setPiHideThinkingBlock(raw);
+		return settingsStore.status();
+	});
+	ipcMain.handle(channels.settingsSaveRetry, async (_event, raw: unknown) => {
+		await settingsStore.setRetrySettings(parseRetrySettings(raw));
 		return settingsStore.status();
 	});
 	ipcMain.handle(channels.settingsSaveContextCompaction, async (_event, raw: unknown) => {

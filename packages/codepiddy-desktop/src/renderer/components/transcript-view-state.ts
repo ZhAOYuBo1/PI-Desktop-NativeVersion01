@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 interface TranscriptViewStorage {
 	getItem(key: string): string | null;
 	setItem(key: string, value: string): void;
@@ -96,6 +98,37 @@ export function clearTranscriptDisclosurePrefix(
 		state.values = Object.fromEntries(remaining);
 		storage.setItem(disclosureStorageKey(sessionId), JSON.stringify(state));
 	} catch {}
+}
+
+/** Ctrl+O 会话级工具展开覆盖的 disclosure 键（对齐 Pi TUI toolOutputExpanded） */
+export const TOOL_OUTPUT_EXPANDED_DISCLOSURE_KEY = "__toolOutputExpanded__";
+const TOOL_OUTPUT_EXPANDED_EVENT = "codepiddy:tool-output-expanded-changed";
+
+export function readToolOutputExpanded(sessionId: string): boolean | undefined {
+	return readTranscriptDisclosure(sessionId, TOOL_OUTPUT_EXPANDED_DISCLOSURE_KEY);
+}
+
+export function writeToolOutputExpanded(sessionId: string, expanded: boolean): void {
+	writeTranscriptDisclosure(sessionId, TOOL_OUTPUT_EXPANDED_DISCLOSURE_KEY, expanded);
+	try {
+		(globalThis as unknown as EventTarget).dispatchEvent(
+			new CustomEvent(TOOL_OUTPUT_EXPANDED_EVENT, { detail: { sessionId } }),
+		);
+	} catch {}
+}
+
+export function useToolOutputExpandedOverride(sessionId: string): boolean | undefined {
+	const [override, setOverride] = useState<boolean | undefined>(() => readToolOutputExpanded(sessionId));
+	useEffect(() => {
+		setOverride(readToolOutputExpanded(sessionId));
+		const handler = (event: Event) => {
+			const detail = (event as CustomEvent<{ sessionId?: string }>).detail;
+			if (detail?.sessionId === sessionId) setOverride(readToolOutputExpanded(sessionId));
+		};
+		(globalThis as unknown as EventTarget).addEventListener(TOOL_OUTPUT_EXPANDED_EVENT, handler);
+		return () => (globalThis as unknown as EventTarget).removeEventListener(TOOL_OUTPUT_EXPANDED_EVENT, handler);
+	}, [sessionId]);
+	return override;
 }
 
 export function readTranscriptScrollState(

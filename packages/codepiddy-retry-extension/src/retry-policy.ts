@@ -15,9 +15,9 @@ export interface RetryPolicy {
  */
 export const DEFAULT_RETRY_POLICY: RetryPolicy = {
 	enabled: true,
-	maxRetries: 5,
-	baseDelayMs: 1000,
-	maxAgentDelayMs: 5000,
+	maxRetries: 3,
+	baseDelayMs: 2000,
+	maxAgentDelayMs: 60000,
 };
 
 /**

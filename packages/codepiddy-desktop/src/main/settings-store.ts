@@ -34,6 +34,7 @@ import type {
 	ProviderPromptCache,
 	ProviderSummary,
 	ProviderThinkingLevelMap,
+	RetrySettings,
 	SessionShareDestination,
 	SettingsStatus,
 	ToolSettings,
@@ -51,9 +52,9 @@ interface StoredSecrets {
  * 与 @codepiddy/retry-extension 的 DEFAULT_RETRY_POLICY 保持一致。
  */
 const DEFAULT_RETRY_SETTINGS = {
-	maxRetries: 5,
-	baseDelayMs: 1000,
-	maxAgentDelayMs: 5000,
+	maxRetries: 3,
+	baseDelayMs: 2000,
+	maxAgentDelayMs: 60000,
 } as const;
 
 const DEFAULT_CACHE_WARMING_MODE: CacheWarmingMode = "streaming";
@@ -1016,6 +1017,60 @@ export class AppSettingsStore {
 		};
 	}
 
+	/** Pi settings.json images.blockImages: true 时禁止把图片发给模型（显示不受影响） */
+	async getPiBlockImages(): Promise<boolean> {
+		const settings: Record<string, unknown> = await this.readJsonRecord(this.piSettingsPath).catch(() => ({}));
+		const images = settings.images;
+		return (
+			typeof images === "object" &&
+			images !== null &&
+			!Array.isArray(images) &&
+			(images as Record<string, unknown>).blockImages === true
+		);
+	}
+
+	async setPiBlockImages(blockImages: boolean): Promise<void> {
+		const settings: Record<string, unknown> = await this.readJsonRecord(this.piSettingsPath).catch(() => ({}));
+		const images =
+			typeof settings.images === "object" && settings.images !== null && !Array.isArray(settings.images)
+				? (settings.images as Record<string, unknown>)
+				: {};
+		await this.writeJsonRecord(this.piSettingsPath, { ...settings, images: { ...images, blockImages } });
+	}
+
+	async setPiHideThinkingBlock(hideThinkingBlock: boolean): Promise<void> {
+		const settings: Record<string, unknown> = await this.readJsonRecord(this.piSettingsPath).catch(() => ({}));
+		await this.writeJsonRecord(this.piSettingsPath, { ...settings, hideThinkingBlock });
+	}
+
+	async getRetrySettings(): Promise<RetrySettings> {
+		const settings: Record<string, unknown> = await this.readJsonRecord(this.piSettingsPath).catch(() => ({}));
+		const retry =
+			typeof settings.retry === "object" && settings.retry !== null && !Array.isArray(settings.retry)
+				? (settings.retry as Record<string, unknown>)
+				: {};
+		const num = (value: unknown, fallback: number): number =>
+			typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : fallback;
+		return {
+			enabled: retry.enabled !== false,
+			maxRetries: num(retry.maxRetries, DEFAULT_RETRY_SETTINGS.maxRetries),
+			baseDelayMs: num(retry.baseDelayMs, DEFAULT_RETRY_SETTINGS.baseDelayMs),
+			maxAgentDelayMs: num(retry.maxAgentDelayMs, DEFAULT_RETRY_SETTINGS.maxAgentDelayMs),
+		};
+	}
+
+	async setRetrySettings(input: RetrySettings): Promise<void> {
+		for (const value of [input.maxRetries, input.baseDelayMs, input.maxAgentDelayMs]) {
+			if (!Number.isInteger(value) || value < 0) throw new Error("重试参数必须是非负整数");
+		}
+		const settings: Record<string, unknown> = await this.readJsonRecord(this.piSettingsPath).catch(() => ({}));
+		const existing =
+			typeof settings.retry === "object" && settings.retry !== null && !Array.isArray(settings.retry)
+				? (settings.retry as Record<string, unknown>)
+				: {};
+		await this.writeJsonRecord(this.piSettingsPath, { ...settings, retry: { ...existing, ...input } });
+	}
+
 	async setContextCompactionSettings(input: ContextCompactionSettings): Promise<void> {
 		assertNonNegativeSafeInteger(input.compaction.reserveTokens, "压缩预留 Token");
 		assertNonNegativeSafeInteger(input.compaction.keepRecentTokens, "压缩保留最近 Token");
@@ -1667,6 +1722,9 @@ export class AppSettingsStore {
 			contextCompaction: await this.getContextCompactionSettings(),
 			codemode: await this.getCodemodeSettings(),
 			tools: await this.getToolSettings(),
+			hideThinkingBlock: (await this.readJsonRecord(this.piSettingsPath)).hideThinkingBlock === true,
+			blockImages: await this.getPiBlockImages(),
+			retry: await this.getRetrySettings(),
 		};
 	}
 }

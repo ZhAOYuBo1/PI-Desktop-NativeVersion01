@@ -8897,3 +8897,44 @@ body {
   color: var(--cp-ink);
   font-weight: 560;
 }
+
+/* ---- Skill block (Pi skill 调用折叠行) ------------------------------------ */
+.skill-block {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 0 var(--cp-space-xs);
+  color: var(--cp-ink-secondary);
+}
+.skill-block .skill-block-summary {
+  display: flex;
+  width: 100%;
+  min-height: 28px;
+  min-width: 0;
+  align-items: center;
+  gap: var(--cp-space-xs);
+  padding: 0 var(--cp-space-xs);
+  border: 0;
+  border-radius: var(--cp-radius-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--cp-text-meta);
+  font-weight: 600;
+  text-align: left;
+}
+.skill-block .skill-block-summary:hover,
+.skill-block .skill-block-summary:focus-visible { outline: 0; background: color-mix(in oklab, var(--cp-ink) 4.5%, transparent); }
+.skill-block .skill-block-summary > span { flex: none; }
+.skill-block .skill-block-summary > small { min-width: 0; overflow: hidden; color: var(--cp-ink-muted); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.skill-block .skill-block-content {
+  min-width: 0;
+  margin: var(--cp-space-xs) 0 var(--cp-space-sm) var(--cp-space-lg);
+  padding-right: var(--cp-space-sm);
+  color: var(--cp-ink-muted);
+  font-size: var(--cp-text-meta);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

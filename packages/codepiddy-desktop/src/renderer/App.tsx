@@ -27,6 +27,7 @@ import type {
 	ProjectWriteLeaseStatus,
 	PromptTemplateSummary,
 	RecentProject,
+	RetrySettings,
 	SettingsStatus,
 	ShareAgentSessionResult,
 	WorkItemSummary,
@@ -82,6 +83,7 @@ import {
 } from "./components/image-resource-cache.ts";
 import { MessageContent } from "./components/message-content.tsx";
 import { ModalShell } from "./components/modal-shell.tsx";
+import { filterModelsBySearch } from "./components/model-search.ts";
 import { PageFade } from "./components/page-fade.tsx";
 import { PanelResizeHandle } from "./components/panel-resize-handle.tsx";
 import { PiFlipLoader } from "./components/pi-flip-loader.tsx";
@@ -136,9 +138,12 @@ import { transcriptSearchRanges } from "./components/transcript-search-dom.ts";
 import type { AssistantTranscriptPart, TranscriptItem } from "./components/transcript-types.ts";
 import {
 	clearTranscriptDisclosurePrefix,
+	readToolOutputExpanded,
 	readTranscriptDisclosure,
 	readTranscriptScrollState,
 	type TranscriptScrollState,
+	useToolOutputExpandedOverride,
+	writeToolOutputExpanded,
 	writeTranscriptDisclosure,
 	writeTranscriptScrollState,
 } from "./components/transcript-view-state.ts";
@@ -818,6 +823,21 @@ function normalizeHistory(values: unknown[]): TranscriptItem[] {
 			});
 			continue;
 		}
+		if (entry.type === "custom_message") {
+			const text = extractMessageText(entry.content);
+			if (text.trim()) {
+				const createdAt = historyEntryTimestamp(entry);
+				items.push({
+					id: entryId ?? `history-custom-${index}`,
+					type: "system",
+					text,
+					...(entryId ? { entryId } : {}),
+					...(parentId !== undefined ? { parentId } : {}),
+					...(createdAt ? { createdAt } : {}),
+				});
+			}
+			continue;
+		}
 		const message =
 			entry.type === "message"
 				? isRecord(entry.message)
@@ -1085,18 +1105,83 @@ function TurnUsageFooter({
 	);
 }
 
+/** 与 Pi parseSkillBlock 同规则：技能块在用户消息开头，块后可带正文 */
+function parseSkillBlockContent(
+	text: string,
+): { name: string; location: string; content: string; userMessage?: string } | null {
+	const match = text.match(/^<skill name="([^"]+)" location="([^"]+)">\n([\s\S]*?)\n<\/skill>(?:\n\n([\s\S]+))?$/);
+	if (!match) return null;
+	return { name: match[1]!, location: match[2]!, content: match[3]!, userMessage: match[4]?.trim() || undefined };
+}
+
+/** 实时气泡兜底：用户刚发出的 /skill:<name> 原始文本先折成技能行，历史同步后换成真实技能块 */
+function parseSkillInvocationContent(
+	text: string,
+): { name: string; location: string; content: string; userMessage?: string } | null {
+	const match = text.match(/^\/skill:([^\s]+)(?:\s+([\s\S]*))?$/);
+	if (!match) return null;
+	return { name: match[1]!, location: "", content: match[2]?.trim() ?? "", userMessage: undefined };
+}
+
+function SkillBlockPart({
+	name,
+	location,
+	content,
+	sessionId,
+	label = "技能",
+	stateKey,
+}: {
+	name: string;
+	location: string;
+	content: string;
+	sessionId: string;
+	stateKey: string;
+	label?: string;
+}) {
+	const [manualOpen, setManualOpen] = useState<boolean | undefined>(() =>
+		readTranscriptDisclosure(sessionId, stateKey),
+	);
+	useEffect(() => {
+		setManualOpen(readTranscriptDisclosure(sessionId, stateKey));
+	}, [sessionId, stateKey]);
+	const sessionOverride = useToolOutputExpandedOverride(sessionId);
+	const open = manualOpen ?? sessionOverride ?? false;
+	return (
+		<div className={`skill-block${open ? " open" : ""}`}>
+			<button
+				type="button"
+				className="skill-block-summary"
+				aria-expanded={open}
+				title={location}
+				onClick={() => {
+					const next = !open;
+					writeTranscriptDisclosure(sessionId, stateKey, next);
+					setManualOpen(next);
+				}}
+			>
+				<PiMark className="pi-inline-mark" />
+				<span>{`${label} · ${name}`}</span>
+				{location ? <small>{location}</small> : null}
+			</button>
+			{open ? <div className="skill-block-content">{content}</div> : null}
+		</div>
+	);
+}
+
 function AssistantThinkingPart({
 	text,
 	mode,
 	streaming,
 	sessionId,
 	stateKey,
+	hideThinkingBlock,
 }: {
 	text: string;
 	mode: ThinkingDisplayMode;
 	streaming: boolean;
 	sessionId: string;
 	stateKey: string;
+	hideThinkingBlock: boolean;
 }) {
 	const processDetailView = useContext(ProcessDetailViewContext);
 	const [manualOpen, setManualOpen] = useState<boolean | undefined>(() =>
@@ -1105,12 +1190,13 @@ function AssistantThinkingPart({
 	useEffect(() => {
 		setManualOpen(readTranscriptDisclosure(sessionId, stateKey));
 	}, [sessionId, stateKey]);
-	const open = manualOpen ?? mode === "detailed";
+	const open = !hideThinkingBlock && (manualOpen ?? mode === "detailed");
 	useEffect(() => {
 		processDetailView?.reportExpanded(stateKey, open, manualOpen === true);
 		return () => processDetailView?.reportExpanded(stateKey, false);
 	}, [manualOpen, open, processDetailView, stateKey]);
 	const preview = thinkingActivityPreview(text);
+	if (hideThinkingBlock) return null;
 	return (
 		<div className={`thinking-block assistant-thinking-part${open ? " open" : ""}`}>
 			<button
@@ -1172,6 +1258,7 @@ function AssistantParts({
 	parts,
 	streaming,
 	thinkingDisplayMode,
+	hideThinkingBlock,
 	smoothStreaming,
 	sessionId,
 	disclosureKeyPrefix,
@@ -1184,6 +1271,7 @@ function AssistantParts({
 	smoothStreaming: boolean;
 	sessionId: string;
 	disclosureKeyPrefix: string;
+	hideThinkingBlock: boolean;
 	onOpenFile?: (path: string) => void;
 	onResolveFile?: (path: string) => Promise<boolean>;
 }) {
@@ -1203,6 +1291,7 @@ function AssistantParts({
 						streaming={streaming}
 						sessionId={sessionId}
 						stateKey={`${disclosureKeyPrefix}:thinking:${part.key}`}
+						hideThinkingBlock={hideThinkingBlock}
 					/>
 				) : (
 					<AssistantTextPart
@@ -1271,6 +1360,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 	onResolveFile,
 	onEditImage,
 	thinkingDisplayMode,
+	hideThinkingBlock,
 	smoothStreaming,
 }: {
 	sessionId: string;
@@ -1283,9 +1373,16 @@ const TranscriptMessage = memo(function TranscriptMessage({
 	onResolveFile?(path: string): Promise<boolean>;
 	onEditImage?(image: AgentImageAttachment): void;
 	thinkingDisplayMode: ThinkingDisplayMode;
+	hideThinkingBlock: boolean;
 	smoothStreaming: boolean;
 }) {
 	const [copied, setCopied] = useState(false);
+	const skillBlock =
+		item.type === "user" ? (parseSkillBlockContent(item.text) ?? parseSkillInvocationContent(item.text)) : null;
+	const invocationRest =
+		item.type === "user" && item.invocationKind && item.invocationName
+			? item.text.slice(item.text.indexOf(item.invocationName) + item.invocationName.length).trim()
+			: "";
 	const [imagePreviewIndex, setImagePreviewIndex] = useState<number | null>(null);
 	const [copiedImageId, setCopiedImageId] = useState<string | null>(null);
 	const copyText =
@@ -1329,6 +1426,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							parts={assistantRenderableParts(item)}
 							streaming={item.status === "streaming"}
 							thinkingDisplayMode={thinkingDisplayMode}
+							hideThinkingBlock={hideThinkingBlock}
 							smoothStreaming={smoothStreaming}
 							sessionId={sessionId}
 							disclosureKeyPrefix={item.id}
@@ -1342,6 +1440,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							streaming={item.status === "streaming"}
 							sessionId={sessionId}
 							stateKey={`${item.id}:thinking-fallback`}
+							hideThinkingBlock={hideThinkingBlock}
 						/>
 					) : null}
 					{item.type === "user" && item.images?.length ? (
@@ -1382,6 +1481,34 @@ const TranscriptMessage = memo(function TranscriptMessage({
 								/>
 							</div>
 						</details>
+					) : skillBlock ? (
+						<>
+							<SkillBlockPart
+								name={skillBlock.name}
+								location={skillBlock.location}
+								content={skillBlock.content}
+								sessionId={sessionId}
+								stateKey={`${item.id}:skill`}
+							/>
+							{skillBlock.userMessage ? (
+								<MessageContent
+									text={skillBlock.userMessage}
+									onOpenFile={onOpenFile}
+									onResolveFile={onResolveFile}
+									sessionId={sessionId}
+									disclosureScope={`${item.id}:skill-user`}
+								/>
+							) : null}
+						</>
+					) : item.type === "user" && item.invocationKind && item.invocationName ? (
+						<SkillBlockPart
+							label={item.invocationKind === "prompt" ? "提示词" : "命令"}
+							name={item.invocationName}
+							location=""
+							content={invocationRest}
+							sessionId={sessionId}
+							stateKey={`${item.id}:invocation`}
+						/>
 					) : item.text && !(item.type === "assistant" && isToolPlaceholderText(item.text)) ? (
 						<MessageContent
 							text={item.text}
@@ -1691,9 +1818,17 @@ function InlineProcessGroup({
 		const timer = window.setInterval(() => setNow(Date.now()), 1000);
 		return () => window.clearInterval(timer);
 	}, [active]);
-	const collapsed = forceOpen ? false : disclosureDecision.collapsed;
+	const sessionOverride = useToolOutputExpandedOverride(sessionId);
+	const collapsed = forceOpen
+		? false
+		: manual !== undefined
+			? manual
+			: sessionOverride !== undefined
+				? !sessionOverride
+				: disclosureDecision.collapsed;
 	useEffect(() => {
 		if (!collapsed) return;
+		if (sessionOverride !== undefined) return;
 		const keys = new Set([...processDetailDisclosureKeys(block), ...expandedDetails.keys()]);
 		for (const key of keys) writeTranscriptDisclosure(sessionId, key, false);
 		for (const entry of block.entries) clearTranscriptDisclosurePrefix(sessionId, `${entry.item.id}:`);
@@ -1702,7 +1837,7 @@ function InlineProcessGroup({
 			setDetailHoldOpen(false);
 		}
 		if (expandedDetails.size > 0) setExpandedDetails(new Map());
-	}, [block, collapsed, detailHoldKey, detailHoldOpen, expandedDetails, sessionId]);
+	}, [block, collapsed, detailHoldKey, detailHoldOpen, expandedDetails, sessionId, sessionOverride]);
 	const startedAt = block.startedAt;
 	const recordedEnd = block.endedAt;
 	const elapsedMs = processGroupElapsedMs(active, now, startedAt, recordedEnd);
@@ -1799,6 +1934,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 	searchQuery,
 	activeSearchItemId,
 	thinkingDisplayMode,
+	hideThinkingBlock,
 	smoothStreaming,
 }: {
 	sessionId: string;
@@ -1816,6 +1952,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 	searchQuery?: string;
 	activeSearchItemId?: string | null;
 	thinkingDisplayMode: ThinkingDisplayMode;
+	hideThinkingBlock: boolean;
 	smoothStreaming: boolean;
 }) {
 	const finalAssistantIds = useMemo(() => findFinalAssistantIds(items), [items]);
@@ -1913,6 +2050,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 						onResolveFile={onResolveFile}
 						onEditImage={onEditImage}
 						thinkingDisplayMode={thinkingDisplayMode}
+						hideThinkingBlock={hideThinkingBlock}
 						smoothStreaming={smoothStreaming}
 					/>
 				)}
@@ -2357,6 +2495,7 @@ const TranscriptPane = memo(function TranscriptPane({
 	onSearchQueryChange,
 	onSearchClose,
 	thinkingDisplayMode,
+	hideThinkingBlock,
 	smoothStreaming,
 }: {
 	agentId: string;
@@ -2390,6 +2529,7 @@ const TranscriptPane = memo(function TranscriptPane({
 	onSearchQueryChange(query: string): void;
 	onSearchClose(): void;
 	thinkingDisplayMode: ThinkingDisplayMode;
+	hideThinkingBlock: boolean;
 	smoothStreaming: boolean;
 }) {
 	// Derived from the raw (stable-identity) items array, so hidden panes do not
@@ -2634,6 +2774,7 @@ const TranscriptPane = memo(function TranscriptPane({
 								searchQuery={searchQuery}
 								activeSearchItemId={activeSearchItemId}
 								thinkingDisplayMode={thinkingDisplayMode}
+								hideThinkingBlock={hideThinkingBlock}
 								smoothStreaming={smoothStreaming}
 							/>
 						</>
@@ -2724,6 +2865,21 @@ export function App() {
 	const [projectTrustPromptOpen, setProjectTrustPromptOpen] = useState(false);
 	const [piRuntimeStatus, setPiRuntimeStatus] = useState<PiRuntimeStatus | null>(null);
 	const [settingsSection, setSettingsSection] = useState<SettingsSectionId>("runtime");
+
+	// 启动时拉一次设置状态，让 hideThinkingBlock 等 Pi 设置在进设置页前就生效
+	useEffect(() => {
+		if (demoMode || !("codepiddy" in window)) return;
+		let cancelled = false;
+		void window.codepiddy
+			.getSettingsStatus()
+			.then((status) => {
+				if (!cancelled) setSettingsStatus(status);
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	}, []);
 
 	useEffect(() => {
 		const rootPath = project?.rootPath;
@@ -3050,6 +3206,8 @@ export function App() {
 	const activeAssistantIds = useRef(new Map<string, string>());
 	const piSessionSwitchTargets = useRef(new Map<string, string>());
 	const pendingToolFailures = useRef(new Map<string, ToolRecoveryOffer>());
+	// 运行中发出的排队消息（steer/followUp），中止时未被 Pi 消费的要还原进输入框
+	const queuedPromptRestore = useRef(new Map<string, Array<{ text: string; images: AgentImageAttachment[] }>>());
 	const extensionUiResponsesInFlight = useRef(new Set<string>());
 	const agentCommandLoads = useRef(new Map<string, Promise<AgentCommandOption[]>>());
 	const activatedAgentKey = useRef<string | null>(null);
@@ -3672,10 +3830,7 @@ export function App() {
 		if (!modelPickerAgentId) return [];
 		const modelSelection = modelSelections[modelPickerAgentId];
 		if (!modelSelection) return [];
-		const normalizedSearch = modelSearch.trim().toLowerCase();
-		const filtered = modelSelection.availableModels.filter((model) =>
-			`${model.provider} ${model.name} ${model.id} ${model.label ?? ""}`.toLowerCase().includes(normalizedSearch),
-		);
+		const filtered = filterModelsBySearch(modelSelection.availableModels, modelSearch);
 		const enabledIds = modelSelection.enabledModelIds;
 		const groups: Array<{ label: string; models: AgentModelSelection["availableModels"] }> = [];
 		if (enabledIds === null) {
@@ -3697,9 +3852,11 @@ export function App() {
 			return providers.map((provider) => ({
 				key: `${group.label}:${provider}`,
 				label: `${group.label} · ${provider}`,
-				models: group.models
-					.filter((model) => model.provider === provider)
-					.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0)),
+				models: modelSearch.trim()
+					? group.models.filter((model) => model.provider === provider)
+					: group.models
+							.filter((model) => model.provider === provider)
+							.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0)),
 			}));
 		});
 	}, [modelPickerAgentId, modelSearch, modelSelections]);
@@ -4104,6 +4261,7 @@ export function App() {
 				});
 				if (extensionDialog?.agentInstanceId === agentInstanceId) setExtensionDialog(null);
 				finishActiveAssistant(undefined);
+				queuedPromptRestore.current.delete(agentInstanceId);
 				const unresolvedToolFailure = pendingToolFailures.current.get(agentInstanceId);
 				if (unresolvedToolFailure) {
 					pendingToolFailures.current.delete(agentInstanceId);
@@ -5043,6 +5201,7 @@ export function App() {
 		slot: AgentSlotSummary,
 		explicitMessage?: string,
 		explicitImages?: AgentImageAttachment[],
+		streamingBehavior?: "steer" | "followUp",
 	): Promise<void> {
 		if (!project || !selectedWorkItem || !slot.currentInstanceId || (!demoMode && !("codepiddy" in window))) return;
 		const agentId = slot.currentInstanceId;
@@ -5057,6 +5216,8 @@ export function App() {
 			workItemId: selectedWorkItem.id,
 			role: slot.role,
 		};
+		let invocationKind: "prompt" | "extension" | undefined;
+		let invocationName: string | undefined;
 		const invocation = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(message);
 		if (invocation) {
 			const name = invocation[1] ?? "";
@@ -5074,6 +5235,10 @@ export function App() {
 			if (!command) {
 				setError(`Pi 当前没有 /${name} 命令。请重新打开命令菜单。`);
 				return;
+			}
+			if (command.source === "prompt" || command.source === "extension") {
+				invocationKind = command.source;
+				invocationName = name;
 			}
 			const settingsCommand = resolveDesktopSettingsCommand(name);
 			if (settingsCommand) {
@@ -5192,16 +5357,23 @@ export function App() {
 			}
 		}
 		try {
-			await window.codepiddy.sendAgentPrompt({
+			const behavior = streamingBehavior ?? "steer";
+			const promptResult = await window.codepiddy.sendAgentPrompt({
 				...locator,
 				message,
 				...(images.length > 0 ? { images } : {}),
-				streamingBehavior: "steer",
+				streamingBehavior: behavior,
 			});
 			// 显式发送（工具失败续跑）不消耗输入框里的草稿和图片。
 			if (explicitMessage === undefined && explicitImages === undefined) {
 				setDrafts((current) => ({ ...current, [agentId]: "" }));
-				setImageAttachments((current) => ({ ...current, [agentId]: [] }));
+				if (!promptResult.imagesBlocked) setImageAttachments((current) => ({ ...current, [agentId]: [] }));
+			}
+			if (promptResult.imagesBlocked) {
+				showSettingsToast(
+					`Pi 设置 images.blockImages 已开启，${promptResult.blockedImageCount} 张图片未发送给模型，仍保留在输入框。`,
+					"error",
+				);
 			}
 			pendingToolFailures.current.delete(agentId);
 			setToolRecoveryOffers((current) => {
@@ -5210,19 +5382,29 @@ export function App() {
 				delete next[agentId];
 				return next;
 			});
-			const delivery = slot.status === "running" ? "steer" : undefined;
+			const delivery = slot.status === "running" ? behavior : undefined;
 			updateTranscript(agentId, (items) => [
 				...items,
 				{
 					id: crypto.randomUUID(),
 					type: "user",
 					text: message,
-					...(images.length > 0 ? { images } : {}),
+					...(images.length > 0 && !promptResult.imagesBlocked ? { images } : {}),
 					...(delivery ? { delivery } : {}),
+					...(invocationKind && invocationName ? { invocationKind, invocationName } : {}),
 					createdAt: new Date().toISOString(),
 				},
 			]);
-			if (delivery) updateAgentActivity(agentId, { label: "消息已追加到当前运行", kind: "working", queued: 1 });
+			if (delivery) {
+				updateAgentActivity(agentId, {
+					label: delivery === "followUp" ? "消息已排队等待" : "消息已追加到当前运行",
+					kind: "working",
+					queued: 1,
+				});
+				const tracked = queuedPromptRestore.current.get(agentId) ?? [];
+				tracked.push({ text: message, images: promptResult.imagesBlocked ? [] : images });
+				queuedPromptRestore.current.set(agentId, tracked);
+			}
 		} catch (caught) {
 			try {
 				const leaseStatus = await window.codepiddy.getProjectWriteLeaseStatus(project.id);
@@ -5284,6 +5466,47 @@ export function App() {
 					await window.codepiddy.respondToExtensionUi({ ...locator, requestId, cancelled: true });
 				}
 				await window.codepiddy.abortAgent(locator);
+				// 对齐 Pi TUI restoreQueuedMessagesToEditor：还原还没被 Pi 消费的排队消息
+				const queued = queuedPromptRestore.current.get(agentId) ?? [];
+				queuedPromptRestore.current.delete(agentId);
+				if (queued.length > 0) {
+					const historyUsers = (transcriptsRef.current[agentId] ?? []).filter(
+						(item): item is Extract<TranscriptItem, { type: "user" }> =>
+							item.type === "user" && Boolean(item.entryId),
+					);
+					const unrestored = queued.filter((entry) => {
+						if (entry.text.trim()) return !historyUsers.some((user) => user.text.trim() === entry.text.trim());
+						return !historyUsers.some((user) => (user.images?.length ?? 0) > 0);
+					});
+					if (unrestored.length > 0) {
+						const restoredText = unrestored
+							.map((entry) => entry.text)
+							.filter((text) => text.trim())
+							.join("\n\n");
+						if (restoredText) {
+							setDrafts((current) => {
+								const draft = current[agentId] ?? "";
+								const combined = [restoredText, draft].filter((text) => text.trim()).join("\n\n");
+								return { ...current, [agentId]: combined };
+							});
+						}
+						const restoredImages = unrestored.flatMap((entry) => entry.images);
+						if (restoredImages.length > 0) {
+							setImageAttachments((current) => ({
+								...current,
+								[agentId]: [...(current[agentId] ?? []), ...restoredImages],
+							}));
+						}
+						const restoredTexts = new Set(unrestored.map((entry) => entry.text));
+						updateTranscript(agentId, (items) =>
+							items.filter(
+								(item) =>
+									!(item.type === "user" && !item.entryId && item.delivery && restoredTexts.has(item.text)),
+							),
+						);
+						showSettingsToast(`已还原 ${unrestored.length} 条未发送的排队消息到输入框`, "success");
+					}
+				}
 				setPendingExtensionUiRequests((current) => {
 					const next = { ...current };
 					delete next[agentId];
@@ -5451,6 +5674,7 @@ export function App() {
 		try {
 			activeAssistantIds.current.delete(locator.agentInstanceId);
 			pendingToolFailures.current.delete(locator.agentInstanceId);
+			queuedPromptRestore.current.delete(locator.agentInstanceId);
 			const sessions = await window.codepiddy.switchPiSession({
 				projectRoot,
 				sessionPath: row.path,
@@ -6163,6 +6387,23 @@ export function App() {
 		abortAgent,
 	]);
 
+	// Ctrl+O：切换当前会话全部工具卡展开态（对齐 Pi TUI toolOutputExpanded），按会话持久化
+	useEffect(() => {
+		const handleKeyDown = (event: KeyboardEvent): void => {
+			if (!event.ctrlKey || event.altKey || event.key.toLowerCase() !== "o") return;
+			if (selection.type !== "agent") return;
+			const slot = selectedWorkItem?.agentSlots.find((candidate) => candidate.role === selection.role);
+			const agentId = slot?.currentInstanceId;
+			const sessionId = (agentId ? agentSessionSnapshots[agentId]?.sessionId : undefined) ?? "pending";
+			if (!agentId) return;
+			event.preventDefault();
+			const next = !(readToolOutputExpanded(sessionId) ?? false);
+			writeToolOutputExpanded(sessionId, next);
+		};
+		window.addEventListener("keydown", handleKeyDown);
+		return () => window.removeEventListener("keydown", handleKeyDown);
+	}, [agentSessionSnapshots, selectedWorkItem, selection]);
+
 	async function openSettings(section: SettingsSectionId = "runtime"): Promise<void> {
 		settingsContentRef.current?.scrollTo({ top: 0 });
 		setSettingsSection(section);
@@ -6266,6 +6507,54 @@ export function App() {
 		} catch (caught) {
 			setSettingsStatus(previous);
 			showSettingsToast(caught instanceof Error ? caught.message : "保存 Pi 通知设置失败", "error");
+		} finally {
+			setCacheWarmingSaving(false);
+		}
+	}
+
+	async function updateBlockImagesSettings(nextBlocked: boolean): Promise<void> {
+		if (!("codepiddy" in window) || cacheWarmingSaving) return;
+		const previous = settingsStatus;
+		if (!previous) return;
+		setSettingsStatus({ ...previous, blockImages: nextBlocked });
+		setCacheWarmingSaving(true);
+		try {
+			setSettingsStatus(await window.codepiddy.saveBlockImages(nextBlocked));
+		} catch (caught) {
+			setSettingsStatus(previous);
+			showSettingsToast(caught instanceof Error ? caught.message : "保存图片发送设置失败", "error");
+		} finally {
+			setCacheWarmingSaving(false);
+		}
+	}
+
+	async function updateHideThinkingBlockSettings(next: boolean): Promise<void> {
+		if (!("codepiddy" in window) || cacheWarmingSaving) return;
+		const previous = settingsStatus;
+		if (!previous) return;
+		setSettingsStatus({ ...previous, hideThinkingBlock: next });
+		setCacheWarmingSaving(true);
+		try {
+			setSettingsStatus(await window.codepiddy.saveHideThinkingBlock(next));
+		} catch (caught) {
+			setSettingsStatus(previous);
+			showSettingsToast(caught instanceof Error ? caught.message : "保存思考块设置失败", "error");
+		} finally {
+			setCacheWarmingSaving(false);
+		}
+	}
+
+	async function updateRetrySettings(next: RetrySettings): Promise<void> {
+		if (!("codepiddy" in window) || cacheWarmingSaving) return;
+		const previous = settingsStatus;
+		if (!previous) return;
+		setSettingsStatus({ ...previous, retry: next });
+		setCacheWarmingSaving(true);
+		try {
+			setSettingsStatus(await window.codepiddy.saveRetrySettings(next));
+		} catch (caught) {
+			setSettingsStatus(previous);
+			showSettingsToast(caught instanceof Error ? caught.message : "保存重试设置失败", "error");
 		} finally {
 			setCacheWarmingSaving(false);
 		}
@@ -6430,6 +6719,107 @@ export function App() {
 										onRefresh={() => void refreshProjectTrust()}
 										onSet={(decision, includeParent) => void setProjectTrust(decision, includeParent)}
 									/>
+									<section className="settings-card">
+										<div className="settings-card-heading">
+											<div>
+												<h2>图片发送</h2>
+											</div>
+										</div>
+										<div className="settings-field">
+											<span>图片</span>
+											<div className="cache-warming-checkbox-group">
+												<SettingsCheckbox
+													className="cache-warming-checkbox"
+													checked={!(settingsStatus?.blockImages ?? false)}
+													disabled={cacheWarmingSaving}
+													onChange={(checked) => void updateBlockImagesSettings(!checked)}
+												>
+													发送图片给模型（Pi images.blockImages）
+												</SettingsCheckbox>
+											</div>
+										</div>
+									</section>
+									<section className="settings-card">
+										<div className="settings-card-heading">
+											<div>
+												<h2>网络重试</h2>
+											</div>
+											<div className="settings-status">{cacheWarmingSaving ? "保存中" : "已保存"}</div>
+										</div>
+										<div className="settings-field">
+											<span>重试</span>
+											<SettingsCheckbox
+												checked={settingsStatus?.retry.enabled ?? true}
+												disabled={cacheWarmingSaving || !settingsStatus}
+												onChange={(checked) =>
+													settingsStatus &&
+													void updateRetrySettings({ ...settingsStatus.retry, enabled: checked })
+												}
+											>
+												启用重试（Pi retry.enabled）
+											</SettingsCheckbox>
+										</div>
+										<label className="settings-field">
+											<span>最大重试次数</span>
+											<input
+												key={`retry-max-${settingsStatus?.retry.maxRetries ?? 3}`}
+												type="number"
+												min={0}
+												defaultValue={settingsStatus?.retry.maxRetries ?? 3}
+												disabled={cacheWarmingSaving || !settingsStatus}
+												onBlur={(event) => {
+													const value = Number.parseInt(event.currentTarget.value, 10);
+													if (
+														settingsStatus &&
+														Number.isInteger(value) &&
+														value >= 0 &&
+														value !== settingsStatus.retry.maxRetries
+													)
+														void updateRetrySettings({ ...settingsStatus.retry, maxRetries: value });
+												}}
+											/>
+										</label>
+										<label className="settings-field">
+											<span>基础延迟（毫秒）</span>
+											<input
+												key={`retry-base-${settingsStatus?.retry.baseDelayMs ?? 2000}`}
+												type="number"
+												min={0}
+												defaultValue={settingsStatus?.retry.baseDelayMs ?? 2000}
+												disabled={cacheWarmingSaving || !settingsStatus}
+												onBlur={(event) => {
+													const value = Number.parseInt(event.currentTarget.value, 10);
+													if (
+														settingsStatus &&
+														Number.isInteger(value) &&
+														value >= 0 &&
+														value !== settingsStatus.retry.baseDelayMs
+													)
+														void updateRetrySettings({ ...settingsStatus.retry, baseDelayMs: value });
+												}}
+											/>
+										</label>
+										<label className="settings-field">
+											<span>最大延迟（毫秒）</span>
+											<input
+												key={`retry-maxdelay-${settingsStatus?.retry.maxAgentDelayMs ?? 60000}`}
+												type="number"
+												min={0}
+												defaultValue={settingsStatus?.retry.maxAgentDelayMs ?? 60000}
+												disabled={cacheWarmingSaving || !settingsStatus}
+												onBlur={(event) => {
+													const value = Number.parseInt(event.currentTarget.value, 10);
+													if (
+														settingsStatus &&
+														Number.isInteger(value) &&
+														value >= 0 &&
+														value !== settingsStatus.retry.maxAgentDelayMs
+													)
+														void updateRetrySettings({ ...settingsStatus.retry, maxAgentDelayMs: value });
+												}}
+											/>
+										</label>
+									</section>
 								</div>
 							) : null}
 							<section className="settings-card" hidden={settingsSection !== "cache-warming"}>
@@ -6688,6 +7078,13 @@ export function App() {
 										onChange={(value) => setThinkingDisplayMode(normalizeThinkingDisplayMode(value))}
 									/>
 								</div>
+								<SettingsCheckbox
+									checked={settingsStatus?.hideThinkingBlock ?? false}
+									disabled={cacheWarmingSaving}
+									onChange={(checked) => void updateHideThinkingBlockSettings(checked)}
+								>
+									<strong>隐藏思考块（Pi hideThinkingBlock）</strong>
+								</SettingsCheckbox>
 								<SettingsCheckbox checked={smoothStreaming} onChange={(checked) => setSmoothStreaming(checked)}>
 									<strong>平滑流式输出</strong>
 								</SettingsCheckbox>
@@ -6956,6 +7353,7 @@ export function App() {
 													)
 												}
 												thinkingDisplayMode={thinkingDisplayMode}
+												hideThinkingBlock={settingsStatus?.hideThinkingBlock ?? false}
 												smoothStreaming={smoothStreaming}
 											/>
 										);
@@ -7103,12 +7501,16 @@ export function App() {
 												) {
 													return;
 												}
-												if (event.key === "Enter" && !event.shiftKey) {
+												if (event.key === "Enter" && event.altKey) {
+													event.preventDefault();
+													void sendPrompt(slot, undefined, undefined, "followUp");
+												}
+												if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
 													event.preventDefault();
 													void sendPrompt(slot);
 												}
 											}}
-											placeholder="输入消息或 / 命令；Shift+Enter 换行"
+											placeholder="输入消息或 / 命令；Shift+Enter 换行，Alt+Enter 排队追问"
 											rows={1}
 										/>
 										<div className="composer-toolbar">
@@ -7283,7 +7685,7 @@ export function App() {
 													disabled={modelPickerBusy}
 													onChange={(level) => void chooseThinking(slot, level)}
 												/>
-												{canAbort ? (
+												{canAbort && !draft.trim() && attachments.length === 0 ? (
 													<button
 														className="send-button stop-send-button"
 														type="button"

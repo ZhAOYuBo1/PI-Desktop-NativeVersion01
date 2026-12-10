@@ -48,6 +48,7 @@ import type {
 	RenamePiSessionInput,
 	RenameWorkItemInput,
 	ResetAgentInput,
+	RetrySettings,
 	RunLlamaCppActionInput,
 	SaveLlamaCppConfigInput,
 	SendAgentPromptInput,
@@ -1011,6 +1012,16 @@ export function parsePiNoticesSettings(value: unknown): PiNoticesSettings {
 		cacheWarming: booleanValue(input.cacheWarming, "缓存预热提示"),
 		compactionCosts: booleanValue(input.compactionCosts, "压缩成本提示"),
 		reasoningDrops: booleanValue(input.reasoningDrops, "推理丢弃提示"),
+	};
+}
+
+export function parseRetrySettings(value: unknown): RetrySettings {
+	const input = record(value, "重试设置");
+	return {
+		enabled: booleanValue(input.enabled, "启用重试"),
+		maxRetries: nonNegativeSafeInteger(input.maxRetries, "最大重试次数"),
+		baseDelayMs: nonNegativeSafeInteger(input.baseDelayMs, "基础延迟毫秒"),
+		maxAgentDelayMs: nonNegativeSafeInteger(input.maxAgentDelayMs, "最大延迟毫秒"),
 	};
 }
 

@@ -17,7 +17,11 @@ import {
 import { classifyToolFailure, toolFailureGuidance, toolFailureLabel } from "./tool-failure-utils.ts";
 import { ToolIcon, toolIconForTool } from "./tool-icons.tsx";
 import type { ToolResultImage } from "./tool-result-images.ts";
-import { readTranscriptDisclosure, writeTranscriptDisclosure } from "./transcript-view-state.ts";
+import {
+	readTranscriptDisclosure,
+	useToolOutputExpandedOverride,
+	writeTranscriptDisclosure,
+} from "./transcript-view-state.ts";
 
 export interface ToolCallCardItem {
 	id: string;
@@ -92,7 +96,8 @@ export const ToolCallCard = memo(function ToolCallCard({
 	useEffect(() => {
 		setShowAll(readTranscriptDisclosure(sessionId, showAllDisclosureKey) === true);
 	}, [sessionId, showAllDisclosureKey]);
-	const expanded = revealSearchMatch || resolveToolExpanded(pin, item.status);
+	const toolOutputOverride = useToolOutputExpandedOverride(sessionId);
+	const expanded = revealSearchMatch || resolveToolExpanded(pin, item.status, toolOutputOverride);
 	useEffect(() => {
 		processDetailView?.reportExpanded(disclosureKey, expanded, pin === "pinned-open");
 		return () => processDetailView?.reportExpanded(disclosureKey, false);

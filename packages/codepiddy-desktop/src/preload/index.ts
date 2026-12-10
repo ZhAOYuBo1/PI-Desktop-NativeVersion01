@@ -49,6 +49,7 @@ import type {
 	RenamePiSessionInput,
 	RenameWorkItemInput,
 	ResetAgentInput,
+	RetrySettings,
 	RunLlamaCppActionInput,
 	RuntimeStats,
 	SaveLlamaCppConfigInput,
@@ -170,6 +171,9 @@ const channels = {
 	settingsSaveShellCommandPrefix: "codepiddy:settings:shell-command-prefix:save",
 	settingsSaveCacheWarming: "codepiddy:settings:cache-warming:save",
 	settingsSavePiNotices: "codepiddy:settings:notices:save",
+	settingsSaveBlockImages: "codepiddy:settings:block-images:save",
+	settingsSaveHideThinkingBlock: "codepiddy:settings:hide-thinking-block:save",
+	settingsSaveRetry: "codepiddy:settings:retry:save",
 	settingsSaveContextCompaction: "codepiddy:settings:context-compaction:save",
 	settingsSaveCodemode: "codepiddy:settings:codemode:save",
 	settingsSaveTools: "codepiddy:settings:tools:save",
@@ -367,6 +371,10 @@ const api: CodePIddyClientApi = {
 	saveCacheWarmingSettings: (input: CacheWarmingSettings) =>
 		ipcRenderer.invoke(channels.settingsSaveCacheWarming, input),
 	savePiNoticesSettings: (input: PiNoticesSettings) => ipcRenderer.invoke(channels.settingsSavePiNotices, input),
+	saveBlockImages: (blockImages: boolean) => ipcRenderer.invoke(channels.settingsSaveBlockImages, blockImages),
+	saveHideThinkingBlock: (hideThinkingBlock: boolean) =>
+		ipcRenderer.invoke(channels.settingsSaveHideThinkingBlock, hideThinkingBlock),
+	saveRetrySettings: (input: RetrySettings) => ipcRenderer.invoke(channels.settingsSaveRetry, input),
 	saveContextCompactionSettings: (input: ContextCompactionSettings) =>
 		ipcRenderer.invoke(channels.settingsSaveContextCompaction, input),
 	saveCodemodeSettings: (input: CodemodeSettings) => ipcRenderer.invoke(channels.settingsSaveCodemode, input),
