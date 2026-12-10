@@ -53,6 +53,29 @@ function pathKey(value: string): string {
 	return path.resolve(value).toLowerCase();
 }
 
+/** 草稿在旧 draft 列中的多会话编码；解析不出的旧纯文本归到 "" 遗留键，恢复时落到当前会话。 */
+function decodeDraftsBySession(raw: string): Record<string, string> {
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+			const drafts = (parsed as { drafts?: unknown }).drafts;
+			if (typeof drafts === "object" && drafts !== null && !Array.isArray(drafts)) {
+				const out: Record<string, string> = {};
+				for (const [sessionId, text] of Object.entries(drafts as Record<string, unknown>)) {
+					if (typeof text === "string" && sessionId.length <= 256) out[sessionId] = text;
+					if (Object.keys(out).length >= 100) break;
+				}
+				return out;
+			}
+		}
+	} catch {}
+	return raw ? { "": raw } : {};
+}
+
+function encodeDraftsBySession(drafts: Record<string, string>): string {
+	return JSON.stringify({ v: 1, drafts });
+}
+
 export class RecentProjectStore {
 	private readonly database: DatabaseSync;
 	private readonly userDataPath: string;
@@ -435,12 +458,36 @@ export class RecentProjectStore {
 		const row = this.database
 			.prepare("SELECT draft, scroll_top, unread_count FROM agent_ui_state WHERE agent_instance_id = ?")
 			.get(agentInstanceId) as { draft: string; scroll_top: number; unread_count: number } | undefined;
-		return row
-			? { agentInstanceId, draft: row.draft, scrollTop: row.scroll_top, unreadCount: row.unread_count }
-			: null;
+		if (!row) return null;
+		const draftsBySession = decodeDraftsBySession(row.draft);
+		return {
+			agentInstanceId,
+			draft: draftsBySession[""] ?? "",
+			draftsBySession,
+			scrollTop: row.scroll_top,
+			unreadCount: row.unread_count,
+		};
 	}
 
 	async saveAgentUiState(state: AgentUiState): Promise<void> {
+		let draftColumn = state.draft;
+		if (state.sessionId) {
+			const row = this.database
+				.prepare("SELECT draft FROM agent_ui_state WHERE agent_instance_id = ?")
+				.get(state.agentInstanceId) as { draft: string } | undefined;
+			const drafts = decodeDraftsBySession(row?.draft ?? "");
+			// 首次按会话保存后不再保留遗留纯文本草稿，免得它在别的会话里复活。
+			delete drafts[""];
+			if (state.draft) drafts[state.sessionId] = state.draft;
+			else delete drafts[state.sessionId];
+			draftColumn = encodeDraftsBySession(drafts);
+		} else {
+			// 未指定会话（会话快照还没到）时只更新滚动/未读，不动已存的草稿。
+			const row = this.database
+				.prepare("SELECT draft FROM agent_ui_state WHERE agent_instance_id = ?")
+				.get(state.agentInstanceId) as { draft: string } | undefined;
+			draftColumn = row?.draft ?? state.draft;
+		}
 		this.database
 			.prepare(`
 				INSERT INTO agent_ui_state(agent_instance_id, draft, scroll_top, unread_count, updated_at)
@@ -451,7 +498,7 @@ export class RecentProjectStore {
 					unread_count = excluded.unread_count,
 					updated_at = excluded.updated_at
 			`)
-			.run(state.agentInstanceId, state.draft, state.scrollTop, state.unreadCount, new Date().toISOString());
+			.run(state.agentInstanceId, draftColumn, state.scrollTop, state.unreadCount, new Date().toISOString());
 	}
 
 	deleteAgentUiState(agentInstanceId: string): void {

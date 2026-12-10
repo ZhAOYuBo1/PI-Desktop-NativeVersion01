@@ -982,9 +982,12 @@ export function parseAgentUiState(value: unknown): AgentUiState {
 	if (typeof input.unreadCount !== "number" || !Number.isInteger(input.unreadCount) || input.unreadCount < 0) {
 		throw new Error("Unread Count 无效");
 	}
+	const sessionId =
+		typeof input.sessionId === "string" && input.sessionId ? text(input.sessionId, "会话 ID", 256) : undefined;
 	return {
 		agentInstanceId: agentInstanceId(input.agentInstanceId),
 		draft: text(input.draft, "草稿", 200_000, true),
+		...(sessionId ? { sessionId } : {}),
 		scrollTop: input.scrollTop,
 		unreadCount: input.unreadCount,
 	};

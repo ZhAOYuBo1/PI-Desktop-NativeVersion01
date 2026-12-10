@@ -74,6 +74,10 @@ export interface ProjectUiState {
 export interface AgentUiState {
 	agentInstanceId: string;
 	draft: string;
+	/** 草稿所属的 Pi 会话（仅保存时用）：同一 agent 的不同会话草稿互不覆盖；缺省时不改已存草稿 */
+	sessionId?: string;
+	/** 全部会话的草稿（仅读取时返回）：键为 Pi 会话 ID；升级前的旧纯文本草稿在 "" 键下 */
+	draftsBySession?: Record<string, string>;
 	scrollTop: number;
 	unreadCount: number;
 }

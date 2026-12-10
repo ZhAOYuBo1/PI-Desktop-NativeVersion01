@@ -3316,6 +3316,25 @@ export function App() {
 		return agentSessionSnapshots[activeAgentId]?.sessionId ?? selectedPiSessionId ?? null;
 	}, [activeAgentId, agentSessionSnapshots, selectedPiSessionId]);
 
+	const agentSessionSnapshotsRef = useRef(agentSessionSnapshots);
+	agentSessionSnapshotsRef.current = agentSessionSnapshots;
+	// 草稿、图片附件与发送历史都按 Pi 会话隔离：同一 agent 实例切换会话不能共享输入框内容。
+	// 会话 id 以快照为准；快照未到时只有当前 agent 回退到 selectedPiSessionId，其余为 pending。
+	const composerSessionIdFor = useCallback((agentId: string): string => {
+		return (
+			agentSessionSnapshotsRef.current[agentId]?.sessionId ??
+			(agentId === activeAgentIdRef.current ? selectedPiSessionIdRef.current : null) ??
+			"pending"
+		);
+	}, []);
+	const composerKeyFor = useCallback(
+		(agentId: string): string => `${agentId}\u0000${composerSessionIdFor(agentId)}`,
+		[composerSessionIdFor],
+	);
+	const composerKeyWithSession = useCallback(
+		(agentId: string, sessionId: string): string => `${agentId}\u0000${sessionId || "pending"}`,
+		[],
+	);
 	const activeRawItems = activeAgentId
 		? (transcripts[activeAgentId] ?? EMPTY_TRANSCRIPT_ITEMS)
 		: EMPTY_TRANSCRIPT_ITEMS;
@@ -3624,10 +3643,10 @@ export function App() {
 					if (!slot) continue;
 					setSelection({ type: "agent", lane: lane.kind, workItemId: item.id, role: slot.role });
 					setDrafts((current) => {
-						const currentDraft = current[locator.agentInstanceId]?.trim() ?? "";
+						const currentDraft = current[composerKeyFor(locator.agentInstanceId)]?.trim() ?? "";
 						return {
 							...current,
-							[locator.agentInstanceId]: currentDraft
+							[composerKeyFor(locator.agentInstanceId)]: currentDraft
 								? `/${template.name} ${currentDraft}`
 								: `/${template.name} `,
 						};
@@ -3638,7 +3657,7 @@ export function App() {
 			}
 			showSettingsToast("当前 Agent 已不在项目树中，无法插入模板", "error");
 		},
-		[activeAgentLocator, project],
+		[activeAgentLocator, composerKeyFor, project],
 	);
 
 	const startSidebarResize = useCallback(() => {
@@ -3830,7 +3849,18 @@ export function App() {
 			.getAgentUiState(activeAgentId)
 			.then((state) => {
 				if (!state) return;
-				setDrafts((current) => ({ ...current, [activeAgentId]: state.draft }));
+				setDrafts((current) => {
+					const next = { ...current };
+					const draftsBySession = state.draftsBySession ?? {};
+					for (const [sessionId, draft] of Object.entries(draftsBySession)) {
+						if (sessionId) next[composerKeyWithSession(activeAgentId, sessionId)] = draft;
+						else if (draft) next[composerKeyFor(activeAgentId)] = draft;
+					}
+					if (Object.keys(draftsBySession).length === 0 && state.draft) {
+						next[composerKeyFor(activeAgentId)] = state.draft;
+					}
+					return next;
+				});
 				setUnreadCounts((current) => ({ ...current, [activeAgentId]: state.unreadCount }));
 				unreadCountsRef.current = { ...unreadCountsRef.current, [activeAgentId]: state.unreadCount };
 			})
@@ -3839,7 +3869,7 @@ export function App() {
 				restoringAgentUiIds.current.delete(activeAgentId);
 				restoredAgentUiIds.current.add(activeAgentId);
 			});
-	}, [activeAgentId]);
+	}, [activeAgentId, composerKeyFor, composerKeyWithSession]);
 
 	useEffect(() => {
 		if (demoMode || !activeAgentId || !("codepiddy" in window) || !restoredAgentUiIds.current.has(activeAgentId))
@@ -3852,7 +3882,8 @@ export function App() {
 				: null;
 			void window.codepiddy.saveAgentUiState({
 				agentInstanceId: activeAgentId,
-				draft: drafts[activeAgentId] ?? "",
+				draft: drafts[composerKeyFor(activeAgentId)] ?? "",
+				...(activeTranscriptSessionId ? { sessionId: activeTranscriptSessionId } : {}),
 				scrollTop: scrollKey ? (scrollPositions.current[scrollKey]?.top ?? 0) : 0,
 				unreadCount: unreadCounts[activeAgentId] ?? 0,
 			});
@@ -3860,7 +3891,7 @@ export function App() {
 		}, 250);
 		agentUiSaveTimers.current.set(activeAgentId, timer);
 		return () => window.clearTimeout(timer);
-	}, [activeAgentId, activeTranscriptSessionId, drafts, unreadCounts]);
+	}, [activeAgentId, activeTranscriptSessionId, composerKeyFor, drafts, unreadCounts]);
 
 	useEffect(() => {
 		if (!activeAgentId || activeShowJump) return;
@@ -3870,7 +3901,7 @@ export function App() {
 	}, [activeAgentId, activeShowJump]);
 
 	const activeDraftStartsWithSlash = Boolean(
-		activeAgentId && (drafts[activeAgentId] ?? "").trimStart().startsWith("/"),
+		activeAgentId && (drafts[composerKeyFor(activeAgentId)] ?? "").trimStart().startsWith("/"),
 	);
 
 	const modelPickerSections = useMemo(() => {
@@ -4901,7 +4932,7 @@ export function App() {
 			.find((lane) => lane.kind === selection.lane)
 			?.workItems.find((workItem) => workItem.id === selection.workItemId);
 		const slot = item?.agentSlots.find((candidate) => candidate.role === selection.role);
-		const draft = slot?.currentInstanceId ? (drafts[slot.currentInstanceId] ?? "") : "";
+		const draft = slot?.currentInstanceId ? (drafts[composerKeyFor(slot.currentInstanceId)] ?? "") : "";
 		const match = /(?:^|\s)@([^\s]*)$/.exec(draft);
 		if (!match) {
 			setFileMatches([]);
@@ -4911,7 +4942,7 @@ export function App() {
 			void window.codepiddy.searchProjectFiles(project.rootPath, match[1] ?? "").then(setFileMatches);
 		}, 120);
 		return () => clearTimeout(timer);
-	}, [drafts, project, selection]);
+	}, [composerKeyFor, drafts, project, selection]);
 
 	useEffect(() => {
 		if (!error) return;
@@ -5190,12 +5221,13 @@ export function App() {
 	}
 
 	async function addImageFiles(agentId: string, files: File[]): Promise<void> {
+		const draftKey = composerKeyFor(agentId);
 		const imageFiles = files.filter((file) => PROMPT_IMAGE_MIME_TYPES.has(file.type));
 		if (imageFiles.length === 0) {
 			setError("请选择 PNG、JPEG、WebP 或 GIF 图片");
 			return;
 		}
-		const remaining = Math.max(0, MAX_PROMPT_IMAGES - (imageAttachments[agentId]?.length ?? 0));
+		const remaining = Math.max(0, MAX_PROMPT_IMAGES - (imageAttachments[draftKey]?.length ?? 0));
 		if (remaining === 0) {
 			setError(`每条消息最多附加 ${MAX_PROMPT_IMAGES} 张图片`);
 			return;
@@ -5205,7 +5237,7 @@ export function App() {
 			const attachments = await Promise.all(imageFiles.slice(0, remaining).map(imageAttachmentFromFile));
 			setImageAttachments((current) => ({
 				...current,
-				[agentId]: [...(current[agentId] ?? []), ...attachments].slice(0, MAX_PROMPT_IMAGES),
+				[draftKey]: [...(current[draftKey] ?? []), ...attachments].slice(0, MAX_PROMPT_IMAGES),
 			}));
 		} catch (caught) {
 			setError(caught instanceof Error ? caught.message : "读取图片失败");
@@ -5213,19 +5245,21 @@ export function App() {
 	}
 
 	function removeImageAttachment(agentId: string, attachmentId: string): void {
+		const draftKey = composerKeyFor(agentId);
 		setImageAttachments((current) => ({
 			...current,
-			[agentId]: (current[agentId] ?? []).filter((image) => image.id !== attachmentId),
+			[draftKey]: (current[draftKey] ?? []).filter((image) => image.id !== attachmentId),
 		}));
 	}
 
 	function replaceImageAttachment(agentId: string, image: AgentImageAttachment): void {
+		const draftKey = composerKeyFor(agentId);
 		setImageAttachments((current) => {
-			const attachments = current[agentId] ?? [];
+			const attachments = current[draftKey] ?? [];
 			const index = attachments.findIndex((candidate) => candidate.id === image.id);
 			return {
 				...current,
-				[agentId]:
+				[draftKey]:
 					index >= 0
 						? attachments.map((candidate, candidateIndex) => (candidateIndex === index ? image : candidate))
 						: [...attachments, image].slice(0, MAX_PROMPT_IMAGES),
@@ -5234,7 +5268,7 @@ export function App() {
 	}
 
 	function openImageInComposer(agentId: string, image: AgentImageAttachment): void {
-		if ((imageAttachments[agentId]?.length ?? 0) >= MAX_PROMPT_IMAGES) {
+		if ((imageAttachments[composerKeyFor(agentId)]?.length ?? 0) >= MAX_PROMPT_IMAGES) {
 			setError(`每条消息最多附加 ${MAX_PROMPT_IMAGES} 张图片`);
 			return;
 		}
@@ -5252,11 +5286,12 @@ export function App() {
 	): Promise<void> {
 		if (!project || !selectedWorkItem || !slot.currentInstanceId || (!demoMode && !("codepiddy" in window))) return;
 		const agentId = slot.currentInstanceId;
+		const draftKey = composerKeyFor(agentId);
 		const commandSessionId = selectedPiSessionIdRef.current;
-		const message = explicitMessage?.trim() || drafts[agentId]?.trim() || "";
-		const images = explicitImages ?? imageAttachments[agentId] ?? [];
+		const message = explicitMessage?.trim() || drafts[draftKey]?.trim() || "";
+		const images = explicitImages ?? imageAttachments[draftKey] ?? [];
 		if (!message && images.length === 0) return;
-		recordSent(agentId, message);
+		recordSent(draftKey, message);
 		const locator = {
 			agentInstanceId: agentId,
 			projectId: project.id,
@@ -5289,19 +5324,19 @@ export function App() {
 			}
 			const settingsCommand = resolveDesktopSettingsCommand(name);
 			if (settingsCommand) {
-				setDrafts((current) => ({ ...current, [agentId]: "" }));
+				setDrafts((current) => ({ ...current, [draftKey]: "" }));
 				await openSettings(settingsCommand);
 				return;
 			}
 			if (command.source === "builtin") {
 				if (name === "settings") {
-					setDrafts((current) => ({ ...current, [agentId]: "" }));
+					setDrafts((current) => ({ ...current, [draftKey]: "" }));
 					await openSettings();
 					return;
 				}
 				if (name === "model") {
 					if (!args) {
-						setDrafts((current) => ({ ...current, [agentId]: "" }));
+						setDrafts((current) => ({ ...current, [draftKey]: "" }));
 						await openModelPicker(slot);
 						return;
 					}
@@ -5314,13 +5349,13 @@ export function App() {
 						return;
 					}
 					if (await chooseModel(slot, model.provider, model.id)) {
-						setDrafts((current) => ({ ...current, [agentId]: "" }));
+						setDrafts((current) => ({ ...current, [draftKey]: "" }));
 					}
 					return;
 				}
 				if (name === "thinking") {
 					if (!args) {
-						setDrafts((current) => ({ ...current, [agentId]: "" }));
+						setDrafts((current) => ({ ...current, [draftKey]: "" }));
 						await cycleThinking(slot);
 						return;
 					}
@@ -5330,22 +5365,22 @@ export function App() {
 						return;
 					}
 					if (await chooseThinking(slot, args)) {
-						setDrafts((current) => ({ ...current, [agentId]: "" }));
+						setDrafts((current) => ({ ...current, [draftKey]: "" }));
 					}
 					return;
 				}
 				if (name === "session") {
-					setDrafts((current) => ({ ...current, [agentId]: "" }));
+					setDrafts((current) => ({ ...current, [draftKey]: "" }));
 					await openSessionStats(locator);
 					return;
 				}
 				if (name === "share") {
-					setDrafts((current) => ({ ...current, [agentId]: "" }));
+					setDrafts((current) => ({ ...current, [draftKey]: "" }));
 					await openSessionShare(locator);
 					return;
 				}
 				if (name === "fork" || name === "tree") {
-					setDrafts((current) => ({ ...current, [agentId]: "" }));
+					setDrafts((current) => ({ ...current, [draftKey]: "" }));
 					await openSessionPanel(slot);
 					return;
 				}
@@ -5355,7 +5390,7 @@ export function App() {
 					const result = await window.codepiddy.invokeAgentBuiltinCommand({ ...locator, name, args });
 					if (selectedPiSessionIdRef.current !== commandSessionId) return;
 					if (result.copiedText) await writeTextToClipboard(result.copiedText);
-					setDrafts((current) => ({ ...current, [agentId]: "" }));
+					setDrafts((current) => ({ ...current, [draftKey]: "" }));
 					if (result.sessionReset) setTranscripts((current) => ({ ...current, [agentId]: [] }));
 					if (result.message) {
 						updateTranscript(agentId, (items) => [
@@ -5383,7 +5418,7 @@ export function App() {
 					if (selectedPiSessionIdRef.current !== commandSessionId) {
 						if (!cancelledCompaction) showSettingsToast(message, "error");
 					} else if (cancelledCompaction) {
-						setDrafts((current) => ({ ...current, [agentId]: "" }));
+						setDrafts((current) => ({ ...current, [draftKey]: "" }));
 						updateTranscript(agentId, (items) => [
 							...items,
 							{
@@ -5413,8 +5448,8 @@ export function App() {
 			});
 			// 显式发送（工具失败续跑）不消耗输入框里的草稿和图片。
 			if (explicitMessage === undefined && explicitImages === undefined) {
-				setDrafts((current) => ({ ...current, [agentId]: "" }));
-				if (!promptResult.imagesBlocked) setImageAttachments((current) => ({ ...current, [agentId]: [] }));
+				setDrafts((current) => ({ ...current, [draftKey]: "" }));
+				if (!promptResult.imagesBlocked) setImageAttachments((current) => ({ ...current, [draftKey]: [] }));
 			}
 			if (promptResult.imagesBlocked) {
 				showSettingsToast(
@@ -5492,6 +5527,7 @@ export function App() {
 		async (slot: AgentSlotSummary): Promise<void> => {
 			if (!project || !selectedWorkItem || !slot.currentInstanceId || !("codepiddy" in window)) return;
 			const agentId = slot.currentInstanceId;
+			const draftKey = composerKeyFor(agentId);
 			if (abortingAgents[agentId]) return;
 			const locator: AgentInstanceLocator = {
 				agentInstanceId: agentId,
@@ -5532,16 +5568,16 @@ export function App() {
 							.join("\n\n");
 						if (restoredText) {
 							setDrafts((current) => {
-								const draft = current[agentId] ?? "";
+								const draft = current[draftKey] ?? "";
 								const combined = [restoredText, draft].filter((text) => text.trim()).join("\n\n");
-								return { ...current, [agentId]: combined };
+								return { ...current, [draftKey]: combined };
 							});
 						}
 						const restoredImages = unrestored.flatMap((entry) => entry.images);
 						if (restoredImages.length > 0) {
 							setImageAttachments((current) => ({
 								...current,
-								[agentId]: [...(current[agentId] ?? []), ...restoredImages],
+								[draftKey]: [...(current[draftKey] ?? []), ...restoredImages],
 							}));
 						}
 						const restoredTexts = new Set(unrestored.map((entry) => entry.text));
@@ -5575,6 +5611,7 @@ export function App() {
 		},
 		[
 			abortingAgents,
+			composerKeyFor,
 			extensionDialog,
 			project,
 			refreshAgentSessionSnapshot,
@@ -6112,7 +6149,10 @@ export function App() {
 				...current,
 				[locator.agentInstanceId]: result.snapshot,
 			}));
-			setDrafts((current) => ({ ...current, [locator.agentInstanceId]: "" }));
+			setDrafts((current) => ({
+				...current,
+				[composerKeyWithSession(locator.agentInstanceId, result.snapshot.sessionId)]: "",
+			}));
 			await refreshPiSessions();
 			setSelectedPiSessionId(result.snapshot.sessionId || null);
 			setSessionPanel(null);
@@ -6148,7 +6188,10 @@ export function App() {
 			const result = await window.codepiddy.forkAgentSession({ ...locator, entryId });
 			if (result.cancelled) return;
 			setAgentSessionSnapshots((current) => ({ ...current, [locator.agentInstanceId]: result.snapshot }));
-			setDrafts((current) => ({ ...current, [locator.agentInstanceId]: result.selectedText }));
+			setDrafts((current) => ({
+				...current,
+				[composerKeyWithSession(locator.agentInstanceId, result.snapshot.sessionId)]: result.selectedText,
+			}));
 			const modelSelection = await window.codepiddy.getAgentModelSelection(locator).catch(() => null);
 			if (modelSelection) {
 				setModelSelections((current) => ({ ...current, [locator.agentInstanceId]: modelSelection }));
@@ -6221,11 +6264,16 @@ export function App() {
 				delete next[oldAgentId];
 				return next;
 			});
-			setDrafts((current) => {
-				const next = { ...current };
-				delete next[oldAgentId];
-				return next;
-			});
+			setDrafts((current) =>
+				Object.fromEntries(
+					Object.entries(current).filter(([key]) => key !== oldAgentId && !key.startsWith(`${oldAgentId}\u0000`)),
+				),
+			);
+			setImageAttachments((current) =>
+				Object.fromEntries(
+					Object.entries(current).filter(([key]) => key !== oldAgentId && !key.startsWith(`${oldAgentId}\u0000`)),
+				),
+			);
 			setModelSelections((current) => {
 				const next = { ...current };
 				delete next[oldAgentId];
@@ -7227,8 +7275,9 @@ export function App() {
 			if (!slot) return null;
 			const agentId = slot.currentInstanceId;
 			const items = activeItems;
-			const draft = agentId ? (drafts[agentId] ?? "") : "";
-			const attachments = agentId ? (imageAttachments[agentId] ?? []) : [];
+			const draftKey = agentId ? composerKeyFor(agentId) : "";
+			const draft = agentId ? (drafts[draftKey] ?? "") : "";
+			const attachments = agentId ? (imageAttachments[draftKey] ?? []) : [];
 			const activity = agentId ? agentActivities[agentId] : undefined;
 			const toolRecoveryOffer = agentId ? toolRecoveryOffers[agentId] : undefined;
 			const sessionSnapshot = agentId ? agentSessionSnapshots[agentId] : undefined;
@@ -7489,11 +7538,11 @@ export function App() {
 											if (workspacePaths.length > 0) {
 												event.preventDefault();
 												setDrafts((current) => {
-													const draft = current[agentId] ?? "";
+													const draft = current[draftKey] ?? "";
 													const separator = draft && !draft.endsWith(" ") ? " " : "";
 													return {
 														...current,
-														[agentId]: `${draft}${separator}${workspacePaths
+														[draftKey]: `${draft}${separator}${workspacePaths
 															.map((path) => `@${path}`)
 															.join(" ")} `,
 													};
@@ -7515,9 +7564,9 @@ export function App() {
 											query={draft}
 											commands={agentCommands[agentId] ?? []}
 											loading={agentCommandsLoading[agentId] === true}
-											onSelect={(command) => setDrafts((current) => ({ ...current, [agentId]: command }))}
+											onSelect={(command) => setDrafts((current) => ({ ...current, [draftKey]: command }))}
 											onExecute={(command) => {
-												setDrafts((current) => ({ ...current, [agentId]: "" }));
+												setDrafts((current) => ({ ...current, [draftKey]: "" }));
 												void sendPrompt(slot, command);
 											}}
 										/>
@@ -7527,7 +7576,7 @@ export function App() {
 											onSelect={(file) =>
 												setDrafts((current) => ({
 													...current,
-													[agentId]: (current[agentId] ?? "").replace(/@[^\s]*$/, `@${file} `),
+													[draftKey]: (current[draftKey] ?? "").replace(/@[^\s]*$/, `@${file} `),
 												}))
 											}
 										/>
@@ -7583,7 +7632,7 @@ export function App() {
 											inputRef={composerInputRef}
 											value={draft}
 											onChange={(event) =>
-												setDrafts((current) => ({ ...current, [agentId]: event.target.value }))
+												setDrafts((current) => ({ ...current, [draftKey]: event.target.value }))
 											}
 											onPaste={(event) => {
 												const files = Array.from(event.clipboardData.files);
@@ -7594,7 +7643,7 @@ export function App() {
 											onKeyDown={(event) => {
 												if (event.defaultPrevented || event.nativeEvent.isComposing) return;
 												if (
-													handleHistoryKeyDown(event, agentId, transcripts, (id, value) =>
+													handleHistoryKeyDown(event, agentId, draftKey, transcripts, (id, value) =>
 														setDrafts((current) => ({ ...current, [id]: value })),
 													)
 												) {
@@ -7824,9 +7873,9 @@ export function App() {
 									onInsertMention={(path) => {
 										if (!agentId) return;
 										setDrafts((current) => {
-											const draft = current[agentId] ?? "";
+											const draft = current[draftKey] ?? "";
 											const separator = draft && !draft.endsWith(" ") ? " " : "";
-											return { ...current, [agentId]: `${draft}${separator}@${path} ` };
+											return { ...current, [draftKey]: `${draft}${separator}@${path} ` };
 										});
 										composerInputRef.current?.focus();
 									}}

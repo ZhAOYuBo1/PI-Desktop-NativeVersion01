@@ -9,37 +9,41 @@ import {
 import type { TranscriptItem } from "./transcript-types.ts";
 
 /**
- * Per-agent prompt history for the composer: sent prompts remembered in this
+ * Per-session prompt history for the composer: sent prompts remembered in this
  * run plus user messages already in the transcript, navigable with
  * ArrowUp/ArrowDown at the first/last line (shell style).
+ * storageKey 是 (agent, Pi 会话) 维度的键，同一 agent 切会话后历史不串；
+ * agentId 只用于取当前会话的 transcript 条目。
  */
 export function useComposerHistory(): {
-	recordSent(agentId: string, message: string): void;
+	recordSent(storageKey: string, message: string): void;
 	handleHistoryKeyDown(
 		event: KeyboardEvent<HTMLTextAreaElement>,
 		agentId: string,
+		storageKey: string,
 		transcripts: Record<string, TranscriptItem[]>,
-		onDraftChange: (agentId: string, value: string) => void,
+		onDraftChange: (storageKey: string, value: string) => void,
 	): boolean;
 } {
 	const [sentPromptHistory, setSentPromptHistory] = useState<Record<string, string[]>>({});
 	const navigationRef = useRef<Record<string, ComposerHistoryNavigation>>({});
 
-	const recordSent = useCallback((agentId: string, message: string): void => {
+	const recordSent = useCallback((storageKey: string, message: string): void => {
 		if (!message) return;
 		setSentPromptHistory((current) => ({
 			...current,
-			[agentId]: appendComposerHistory(current[agentId] ?? [], message),
+			[storageKey]: appendComposerHistory(current[storageKey] ?? [], message),
 		}));
-		navigationRef.current[agentId] = EMPTY_COMPOSER_HISTORY_NAVIGATION;
+		navigationRef.current[storageKey] = EMPTY_COMPOSER_HISTORY_NAVIGATION;
 	}, []);
 
 	const handleHistoryKeyDown = useCallback(
 		(
 			event: KeyboardEvent<HTMLTextAreaElement>,
 			agentId: string,
+			storageKey: string,
 			transcripts: Record<string, TranscriptItem[]>,
-			onDraftChange: (agentId: string, value: string) => void,
+			onDraftChange: (storageKey: string, value: string) => void,
 		): boolean => {
 			if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || event.altKey || event.ctrlKey || event.metaKey) {
 				return false;
@@ -54,10 +58,10 @@ export function useComposerHistory(): {
 			let entries = composerHistoryFromTexts(
 				(transcripts[agentId] ?? []).flatMap((item) => (item.type === "user" && item.text ? [item.text] : [])),
 			);
-			for (const sent of sentPromptHistory[agentId] ?? []) {
+			for (const sent of sentPromptHistory[storageKey] ?? []) {
 				entries = appendComposerHistory(entries, sent);
 			}
-			const navigation = navigationRef.current[agentId] ?? EMPTY_COMPOSER_HISTORY_NAVIGATION;
+			const navigation = navigationRef.current[storageKey] ?? EMPTY_COMPOSER_HISTORY_NAVIGATION;
 			const result = navigateComposerHistory(
 				entries,
 				navigation,
@@ -66,8 +70,8 @@ export function useComposerHistory(): {
 			);
 			if (!result) return false;
 			event.preventDefault();
-			navigationRef.current[agentId] = result.navigation;
-			onDraftChange(agentId, result.value);
+			navigationRef.current[storageKey] = result.navigation;
+			onDraftChange(storageKey, result.value);
 			window.requestAnimationFrame(() => {
 				element.focus();
 				const end = element.value.length;
