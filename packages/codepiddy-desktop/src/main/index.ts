@@ -1215,6 +1215,8 @@ class AgentManager {
 		const agent = await this.resolve(input);
 		const process = await this.ensureProcess(agent);
 		await process.setModel(input.provider, input.modelId);
+		// 模型切换成功即已恢复：进程启动时「恢复不了原模型」的警告不再成立，清掉，渲染层刷新后横幅随之消失。
+		this.runtimeDiagnostics.delete(agent.id);
 		await this.broadcastHistory(agent, process);
 		return this.getModelSelection(input);
 	}

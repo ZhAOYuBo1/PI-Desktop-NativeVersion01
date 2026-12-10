@@ -3216,6 +3216,8 @@ export function App() {
 		demoMode ? { "CODE-001": demoSessionSnapshot } : {},
 	);
 	const [agentRuntimeDiagnostics, setAgentRuntimeDiagnostics] = useState<Record<string, AgentRuntimeDiagnostic[]>>({});
+	// 用户手动关闭过的启动警告（按 agent + 来源 + 文案），切会话回来 refetch 时也不再复活；重连/切换模型成功时清掉
+	const [dismissedRuntimeDiagnostics, setDismissedRuntimeDiagnostics] = useState<Record<string, string[]>>({});
 	const [abortingAgents, setAbortingAgents] = useState<Record<string, boolean>>({});
 	const [agentCommandsLoading, setAgentCommandsLoading] = useState<Record<string, boolean>>({});
 	const [agentCommands, setAgentCommands] = useState<Record<string, AgentCommandOption[]>>(
@@ -4145,7 +4147,7 @@ export function App() {
 							[agentInstanceId]: [
 								...existing,
 								{
-									source: "models",
+									source: diagnostic.source === "models" ? "models" : "runtime",
 									level,
 									message,
 									createdAt,
@@ -6176,6 +6178,19 @@ export function App() {
 				workItemId: selectedWorkItem.id,
 				role: slot.role,
 			});
+			// 进程已重建：清掉「已关闭」记录，并按主进程的新状态刷新诊断（新进程若再次警告会重新提示；迟到的事件会由事件处理器补上）。
+			setDismissedRuntimeDiagnostics((dismissed) => {
+				const next = { ...dismissed };
+				delete next[slot.currentInstanceId!];
+				return next;
+			});
+			const diagnostics = await window.codepiddy.getAgentRuntimeDiagnostics({
+				agentInstanceId: slot.currentInstanceId,
+				projectId: project.id,
+				workItemId: selectedWorkItem.id,
+				role: slot.role,
+			});
+			setAgentRuntimeDiagnostics((current) => ({ ...current, [slot.currentInstanceId!]: diagnostics }));
 		} catch (caught) {
 			setError(clientErrorMessage(caught, "重新连接 Pi 失败"));
 		} finally {
@@ -6646,6 +6661,12 @@ export function App() {
 			);
 			if (!current || !model) return false;
 			setModelSelections((selections) => ({ ...selections, [slot.currentInstanceId!]: { ...current, model } }));
+			setAgentRuntimeDiagnostics((diagnostics) => ({ ...diagnostics, [slot.currentInstanceId!]: [] }));
+			setDismissedRuntimeDiagnostics((dismissed) => {
+				const next = { ...dismissed };
+				delete next[slot.currentInstanceId!];
+				return next;
+			});
 			setModelPickerAgentId(null);
 			setModelSearch("");
 			return true;
@@ -6663,6 +6684,12 @@ export function App() {
 				modelId,
 			});
 			setModelSelections((current) => ({ ...current, [slot.currentInstanceId!]: nextSelection }));
+			setAgentRuntimeDiagnostics((diagnostics) => ({ ...diagnostics, [slot.currentInstanceId!]: [] }));
+			setDismissedRuntimeDiagnostics((dismissed) => {
+				const next = { ...dismissed };
+				delete next[slot.currentInstanceId!];
+				return next;
+			});
 			void refreshAgentSessionSnapshot({
 				agentInstanceId: slot.currentInstanceId,
 				projectId: project.id,
@@ -7205,6 +7232,14 @@ export function App() {
 			const activity = agentId ? agentActivities[agentId] : undefined;
 			const toolRecoveryOffer = agentId ? toolRecoveryOffers[agentId] : undefined;
 			const sessionSnapshot = agentId ? agentSessionSnapshots[agentId] : undefined;
+			const visibleRuntimeDiagnostics = agentId
+				? (agentRuntimeDiagnostics[agentId] ?? []).filter(
+						(diagnostic) =>
+							!(dismissedRuntimeDiagnostics[agentId] ?? []).includes(
+								`${diagnostic.source}:${diagnostic.message}`,
+							),
+					)
+				: [];
 			const canAbort = Boolean(agentId && (activity || slot.status === "running" || slot.status === "waiting"));
 			const selectedPiSession = piSessions.find((session) => session.sessionId === selectedPiSessionId) ?? null;
 			const { latestTurn, latestTurnToolItems } = latestTurnInfo;
@@ -7319,14 +7354,32 @@ export function App() {
 							</div>
 						)}
 					</header>
-					{agentId && (agentRuntimeDiagnostics[agentId]?.length ?? 0) > 0 ? (
+					{agentId && visibleRuntimeDiagnostics.length > 0 ? (
 						<div className="agent-runtime-diagnostics">
-							{agentRuntimeDiagnostics[agentId]?.map((diagnostic) => (
+							{visibleRuntimeDiagnostics.map((diagnostic) => (
 								<StateBlock
 									key={`${diagnostic.source}:${diagnostic.message}`}
 									compact
 									tone={diagnostic.level === "error" ? "error" : "warning"}
-									title="模型配置需要修复"
+									title={diagnostic.source === "models" ? "模型配置需要修复" : "运行时警告"}
+									actions={
+										<IconButton
+											label="关闭提示"
+											onClick={() =>
+												setDismissedRuntimeDiagnostics((current) => ({
+													...current,
+													[agentId]: [
+														...new Set([
+															...(current[agentId] ?? []),
+															`${diagnostic.source}:${diagnostic.message}`,
+														]),
+													],
+												}))
+											}
+										>
+											<AppIcon name="close" />
+										</IconButton>
+									}
 								>
 									{diagnostic.message}
 								</StateBlock>
