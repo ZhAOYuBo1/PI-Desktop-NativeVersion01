@@ -97,7 +97,7 @@ export const ToolCallCard = memo(function ToolCallCard({
 		processDetailView?.reportExpanded(disclosureKey, expanded, pin === "pinned-open");
 		return () => processDetailView?.reportExpanded(disclosureKey, false);
 	}, [disclosureKey, expanded, pin, processDetailView]);
-	const friendlyText = item.text;
+	const friendlyText = isToolPlaceholderText(item.text) ? "" : item.text;
 	const truncated = friendlyText.length > OUTPUT_PREVIEW_LIMIT;
 	const failureKind = item.isError ? classifyToolFailure(friendlyText) : null;
 	const duration =

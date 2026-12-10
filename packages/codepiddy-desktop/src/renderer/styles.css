@@ -7201,6 +7201,10 @@ body {
   background: var(--cp-surface-secondary);
 }
 
+.mcp-runtime-row .state-block {
+  grid-column: 1 / -1;
+}
+
 .mcp-runtime-dot {
   width: 6px;
   height: 6px;

@@ -119,6 +119,7 @@ import {
 import { ThinkingControl } from "./components/ThinkingControl.tsx";
 import { ToolCallCard } from "./components/ToolCallCard.tsx";
 import { thinkingLevelLabel } from "./components/thinking-levels.ts";
+import { isToolPlaceholderText } from "./components/tool-display.ts";
 import { extractToolResultImages } from "./components/tool-result-images.ts";
 import { transcriptHistorySignature } from "./components/transcript-history-signature.ts";
 import { TranscriptMinimap } from "./components/transcript-minimap.tsx";
@@ -681,17 +682,24 @@ function partialAssistantParts(value: unknown): AssistantTranscriptPart[] | unde
 }
 
 function hasRenderableAssistantParts(item: Extract<TranscriptItem, { type: "assistant" }>): boolean {
-	return Boolean(item.parts?.some((part) => (part.type === "thinking" || part.type === "text") && part.text.trim()));
+	return Boolean(
+		item.parts?.some(
+			(part) =>
+				(part.type === "thinking" || part.type === "text") && part.text.trim() && !isToolPlaceholderText(part.text),
+		),
+	);
 }
 
 function assistantRenderableParts(item: Extract<TranscriptItem, { type: "assistant" }>): AssistantTranscriptPart[] {
 	return item.parts?.length
 		? item.parts
 		: [
-				...(item.thinking?.trim()
+				...(item.thinking?.trim() && !isToolPlaceholderText(item.thinking)
 					? [{ type: "thinking" as const, key: "thinking-fallback", text: item.thinking }]
 					: []),
-				...(item.text.trim() ? [{ type: "text" as const, key: "text-fallback", text: item.text }] : []),
+				...(item.text.trim() && !isToolPlaceholderText(item.text)
+					? [{ type: "text" as const, key: "text-fallback", text: item.text }]
+					: []),
 			];
 }
 
@@ -1181,7 +1189,7 @@ function AssistantParts({
 }) {
 	const visibleParts = parts.filter(
 		(part): part is Extract<AssistantTranscriptPart, { type: "thinking" | "text" }> =>
-			part.type !== "toolCall" && part.text.trim().length > 0,
+			part.type !== "toolCall" && part.text.trim().length > 0 && !isToolPlaceholderText(part.text),
 	);
 	if (visibleParts.length === 0) return null;
 	return (
@@ -1327,7 +1335,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							onOpenFile={onOpenFile}
 							onResolveFile={onResolveFile}
 						/>
-					) : item.type === "assistant" && item.thinking ? (
+					) : item.type === "assistant" && item.thinking && !isToolPlaceholderText(item.thinking) ? (
 						<AssistantThinkingPart
 							text={item.thinking}
 							mode={thinkingDisplayMode}
@@ -1374,7 +1382,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 								/>
 							</div>
 						</details>
-					) : item.text ? (
+					) : item.text && !(item.type === "assistant" && isToolPlaceholderText(item.text)) ? (
 						<MessageContent
 							text={item.text}
 							onOpenFile={onOpenFile}
