@@ -19,11 +19,6 @@ export {
 	ProjectWriteLeaseManager,
 } from "./project-write-lease.ts";
 export {
-	DEFAULT_KICKOFF_PROMPTS,
-	DEFAULT_ROLE_PROFILES,
-	readRoleProfile,
-} from "./role-profiles.ts";
-export {
 	copyWorkspaceEntry,
 	createWorkspaceEntry,
 	deleteWorkspaceEntry,

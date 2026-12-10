@@ -15,7 +15,6 @@ export interface AgentSlotSummary {
 	displayName: string;
 	status: AgentStatus;
 	currentInstanceId?: string;
-	kickoffPrompt?: string;
 }
 
 export interface WorkItemSummary {

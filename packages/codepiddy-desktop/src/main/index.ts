@@ -28,7 +28,6 @@ import {
 	openProject,
 	PiRpcProcess,
 	ProjectWriteLeaseManager,
-	readRoleProfile,
 	readWorkspaceFile,
 	renameWorkItem,
 	renameWorkspaceEntry,
@@ -883,18 +882,10 @@ async function writeSelectedSessionId(sessionDirectory: string, sessionId: strin
 	await writeFile(filePath, `${JSON.stringify({ sessionId })}\n`, "utf8");
 }
 
-async function rolePrompt(agent: StoredAgentInstance): Promise<string> {
-	const profile = await readRoleProfile(agent.projectRoot, agent.role);
-	return [
-		`<active_agent name="${agent.role}">`,
-		"# CodePIddy Runtime Context",
-		`Project root: ${agent.projectRoot}`,
-		"",
-		profile,
-		"# Tool Failure Recovery",
-		"A denied, unavailable, or failed tool call is recoverable. Never end the turn silently only because a tool failed. Read the error, do not repeat the same blocked call unchanged, continue with an allowed path or a tool-free alternative when possible, and tell the user what was blocked if recovery is impossible.",
-	].join("\n");
-}
+const TOOL_FAILURE_RECOVERY_PROMPT = [
+	"# Tool Failure Recovery",
+	"A denied, unavailable, or failed tool call is recoverable. Never end the turn silently only because a tool failed. Read the error, do not repeat the same blocked call unchanged, continue with an allowed path or a tool-free alternative when possible, and tell the user what was blocked if recovery is impossible.",
+].join("\n");
 
 function bundledPiPackageDir(repositoryRoot: string): string {
 	return app.isPackaged
@@ -2317,7 +2308,6 @@ class AgentManager {
 				? path.join(extensionRoot, "model-catalog.js")
 				: path.join(this.repositoryRoot, "packages", "codepiddy-model-catalog-extension", "index.ts"),
 		];
-		const roleSystemPrompt = await rolePrompt(agent);
 		const rpc = new PiRpcProcess({
 			command: nodeExecutable,
 			cwd: agent.projectRoot,
@@ -2330,9 +2320,6 @@ class AgentManager {
 				// shellPath 不走环境变量：Pi 原生从 settings.json 读，AppSettingsStore.setShellPath
 				// 已写进 PI_CODING_AGENT_DIR/settings.json。曾经传的 PI_SHELL_PATH 需要 Pi 源码里的
 				// 私有补丁，用户从 npm 升级 Pi 后失效且无人察觉。
-				CODEPIDDY_AGENT_ROLE: agent.role,
-				CODEPIDDY_PROJECT_ROOT: agent.projectRoot,
-				CODEPIDDY_WORK_ITEM_DIR: agent.workItemDirectory,
 				CODEPIDDY_CACHE_WARMING_STATUS_PATH: this.cacheWarmingStatusPath(agent.id),
 				CODEPIDDY_MODEL_CATALOG_PATH: this.modelCatalogPath(agent.id),
 				CODEPIDDY_TOOL_INVENTORY_PATH: this.toolInventoryPath(agent.id),
@@ -2358,7 +2345,7 @@ class AgentManager {
 							requestedSessionPath,
 							...extensionArgs,
 							"--append-system-prompt",
-							roleSystemPrompt,
+							TOOL_FAILURE_RECOVERY_PROMPT,
 						]
 					: [
 							...(compiledRuntime
@@ -2374,7 +2361,7 @@ class AgentManager {
 							...(requestedSessionPath ? ["--session", requestedSessionPath] : ["--continue"]),
 							...extensionArgs,
 							"--append-system-prompt",
-							roleSystemPrompt,
+							TOOL_FAILURE_RECOVERY_PROMPT,
 						],
 		});
 		const runtimeSession = {
