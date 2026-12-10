@@ -2728,7 +2728,7 @@ button { color: inherit; }
   .message-user,
   .tool-block { animation: none; }
 }
-.message-rich-text p { margin: 0 0 var(--cp-space-md); white-space: pre-wrap; }
+.message-rich-text p { margin: 0 0 var(--cp-space-md); white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-rich-text a { overflow-wrap: anywhere; }
 .message-rich-text p:last-child { margin-bottom: 0; }
 .message-rich-text h1,
@@ -5491,6 +5491,7 @@ textarea:focus-visible,
 .message-user-bubble {
   width: fit-content;
   max-width: 100%;
+  overflow-wrap: anywhere;
   margin-left: auto;
   padding: var(--cp-space-md) var(--cp-space-md);
   border-radius: var(--cp-radius-md);
@@ -6023,7 +6024,6 @@ body {
 .composer .composer-tools {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
 }
 
 .composer .model-picker-anchor {
