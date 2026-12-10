@@ -17,7 +17,7 @@ const desktopRoot = path.resolve(scriptDirectory, "..");
 const repositoryRoot = path.resolve(desktopRoot, "..", "..");
 const portableMode = process.argv.includes("--portable");
 const exePath = portableMode
-	? path.join(repositoryRoot, ".artifacts", "release", "CodePIddy-0.3.4-portable-x64.exe")
+	? path.join(repositoryRoot, ".artifacts", "release", "CodePIddy-0.3.5-portable-x64.exe")
 	: path.join(repositoryRoot, ".artifacts", "release", "win-unpacked", "CodePIddy.exe");
 const appUpdateYml = path.join(repositoryRoot, ".artifacts", "release", "win-unpacked", "resources", "app-update.yml");
 const DEBUG_PORT = 9347;
