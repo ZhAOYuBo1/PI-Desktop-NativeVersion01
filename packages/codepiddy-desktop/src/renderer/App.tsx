@@ -3782,6 +3782,32 @@ export function App() {
 		}
 	}, []);
 
+	// Pi's TUI recomputes context usage on every event render and never caches it.
+	// Mirror that here: one stats RPC whenever an assistant message ends or a tool
+	// finishes, so the gauge tracks the stats dialog during long turns instead of
+	// staying at the snapshot taken when the pane opened.
+	const refreshAgentContextUsage = useCallback(async (locator: AgentInstanceLocator): Promise<void> => {
+		if (demoMode || !("codepiddy" in window)) return;
+		try {
+			const stats = await window.codepiddy.getAgentSessionStats(locator);
+			if (!stats.contextUsage) return;
+			const { contextUsage } = stats;
+			const agentInstanceId = locator.agentInstanceId;
+			setAgentSessionSnapshots((current) =>
+				current[agentInstanceId]
+					? { ...current, [agentInstanceId]: { ...current[agentInstanceId], contextUsage } }
+					: current,
+			);
+			setSessionPanel((current) =>
+				current?.agentInstanceId === agentInstanceId
+					? { ...current, snapshot: { ...current.snapshot, contextUsage } }
+					: current,
+			);
+		} catch {
+			// Next message/tool/agent end will retry.
+		}
+	}, []);
+
 	const markAgentUnread = useCallback(
 		(agentId: string): void => {
 			if (agentId === activeAgentId && !showJumpByAgentRef.current[agentId]) return;
@@ -4193,6 +4219,7 @@ export function App() {
 				const message = event.message;
 				if (isRecord(message) && message.role === "assistant") {
 					finishActiveAssistant(message);
+					void refreshAgentContextUsage(locator);
 					if (extractMessageText(message.content)) markAgentUnread(agentInstanceId);
 					const status = assistantMessageStatus(message);
 					const hasToolCall = assistantTranscriptParts(message.content).some((part) => part.type === "toolCall");
@@ -4263,6 +4290,7 @@ export function App() {
 					});
 				}
 				markAgentUnread(agentInstanceId);
+				void refreshAgentContextUsage(locator);
 				updateAgentActivity(
 					agentInstanceId,
 					event.isError === true
@@ -4453,6 +4481,7 @@ export function App() {
 			activeAgentId,
 			extensionDialog,
 			refreshAgentSessionSnapshot,
+			refreshAgentContextUsage,
 			updateAgentActivity,
 			updateAgentStatus,
 			updateTranscript,
