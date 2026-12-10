@@ -2,12 +2,12 @@
  * Runs one codemode script in the sandbox. Split from tool.ts and loaded through
  * execute.lazy.ts so the sandbox runtime only loads when a script runs.
  */
-import { CodemodeSandbox, loadQuickJSWasm, parseCodemodeSource, renderToolSample, toCodemodeIdentifier, } from "@earendil-works/pi-codemode";
+import { CodemodeSandbox, loadQuickJSWasm, parseCodemodeSource, renderToolSample, } from "@earendil-works/pi-codemode";
+import { DISCOVERY_GLOBALS, discover } from "@earendil-works/pi-codemode/discovery";
 import { getCodemodeWorkerSpecifier, getQuickJSWasmPath } from "../../config.js";
 import { formatSize, sliceHead, sliceTail } from "../../core/tools/truncate.js";
 import { combineUsage } from "../../core/usage-totals.js";
 import { writeOutputFile } from "../../utils/output-files.js";
-import { Bm25Ranker, createToolSearchDocument, DEFAULT_TOOL_SEARCH_LIMIT } from "../tool-search/tool.js";
 import { CODEMODE_DOCS_PATH, CODEMODE_STORE_ENTRY_TYPE, getCodemodeCallableTools, toCodemodeDeclaration, } from "./tool.js";
 const ARGS_PREVIEW_CHARS = 200;
 const ERROR_PREVIEW_CHARS = 500;
@@ -538,7 +538,7 @@ export async function executeCodemode(toolCallId, input, signal, onUpdate, ctx, 
         sandbox = new CodemodeSandbox({
             tools: sandboxTools,
             globals: [
-                ...createDiscoveryGlobals(callable, samples, options),
+                ...createDiscoveryGlobals(callable, options),
                 ...(options.models && ctx
                     ? createModelGlobals(ctx.modelRegistry, toolCallId, ctx.sessionManager.getSessionId(), calls, publish, addModelUsage, addGeneratedImages)
                     : []),
@@ -606,83 +606,31 @@ export async function executeCodemode(toolCallId, input, signal, onUpdate, ctx, 
     };
 }
 /**
- * Whether `query` names the namespace: its name or one of its aliases, as written or as the same
- * script identifier (`dev-radius` and `dev_radius` are both `dev_radius`).
+ * `api()`, `searchTools()`, `describeTool()`, and `describeNamespace()`: lookup and ranked search over the script's
+ * nested tools and their namespaces. The catalog is built on the first call, so scripts that look nothing up do not
+ * pay for it.
  */
-function isNamespaceName(namespace, query) {
-    const queryId = toCodemodeIdentifier(query);
-    return [namespace.name, ...(namespace.aliases ?? [])].some((name) => name === query || toCodemodeIdentifier(name) === queryId);
-}
-/**
- * `searchTools()`, `describeTool()`, and `describeNamespace()`: ranked search and lookup over the
- * script's nested tools and their namespaces.
- */
-function createDiscoveryGlobals(tools, samples, options) {
-    const ranker = new Bm25Ranker();
-    const entry = (name) => ({ name: toCodemodeIdentifier(name), description: samples.get(name) ?? "" });
-    return [
-        {
-            name: "searchTools",
-            spread: true,
-            execute: (args) => {
-                const [query, searchOptions] = args;
-                if (typeof query !== "string")
-                    throw new Error("searchTools() expects a query string");
-                const limit = searchOptions?.limit ?? DEFAULT_TOOL_SEARCH_LIMIT;
-                if (typeof limit !== "number" || !Number.isInteger(limit) || limit <= 0) {
-                    throw new Error("searchTools() limit must be a positive integer");
-                }
-                const namespace = searchOptions?.namespace;
-                if (namespace !== undefined && namespace !== null && typeof namespace !== "string") {
-                    throw new Error("searchTools() namespace must be a string");
-                }
-                const documents = tools.flatMap((tool) => {
-                    const toolNamespace = options.getToolNamespace?.(tool.name);
-                    if (namespace && (!toolNamespace || !isNamespaceName(toolNamespace, namespace)))
-                        return [];
-                    return [createToolSearchDocument(tool, toolNamespace)];
-                });
-                return ranker.rank(query, documents, limit).map((match) => entry(match.name));
-            },
+function createDiscoveryGlobals(tools, options) {
+    let catalog;
+    const buildCatalog = () => {
+        const guidelines = options.getToolGuidelines?.();
+        const namespaces = new Map();
+        const catalogTools = tools.map((tool) => {
+            const namespace = options.getToolNamespace?.(tool.name);
+            if (namespace && !namespaces.has(namespace.name))
+                namespaces.set(namespace.name, namespace);
+            return { ...toCodemodeDeclaration(tool, guidelines?.get(tool.name)), namespace: namespace?.name };
+        });
+        return { tools: catalogTools, namespaces: [...namespaces.values()] };
+    };
+    return DISCOVERY_GLOBALS.map((name) => ({
+        name,
+        spread: true,
+        execute: (args) => {
+            catalog ??= buildCatalog();
+            return discover(catalog, name, args);
         },
-        {
-            name: "describeTool",
-            spread: true,
-            execute: (args) => {
-                const [name] = args;
-                if (typeof name !== "string")
-                    throw new Error("describeTool() expects a tool name");
-                const tool = tools.find((candidate) => candidate.name === name || toCodemodeIdentifier(candidate.name) === name);
-                return tool ? samples.get(tool.name) : undefined;
-            },
-        },
-        {
-            name: "describeNamespace",
-            spread: true,
-            execute: (args) => {
-                const [name] = args;
-                if (typeof name !== "string")
-                    throw new Error("describeNamespace() expects a namespace name");
-                let namespace;
-                const names = [];
-                for (const tool of tools) {
-                    const toolNamespace = options.getToolNamespace?.(tool.name);
-                    if (!toolNamespace || !isNamespaceName(toolNamespace, name))
-                        continue;
-                    namespace ??= toolNamespace;
-                    names.push(toCodemodeIdentifier(tool.name));
-                }
-                if (!namespace)
-                    return undefined;
-                return {
-                    name: namespace.name,
-                    ...(namespace.description ? { description: namespace.description } : {}),
-                    ...(namespace.instructions ? { instructions: namespace.instructions } : {}),
-                    tools: names,
-                };
-            },
-        },
-    ];
+    }));
 }
 /**
  * `models.*` for scripts: the model registry methods documented in docs/codemode.md.

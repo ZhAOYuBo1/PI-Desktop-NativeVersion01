@@ -3674,7 +3674,7 @@ export function App() {
 		if (!modelSelection) return [];
 		const normalizedSearch = modelSearch.trim().toLowerCase();
 		const filtered = modelSelection.availableModels.filter((model) =>
-			`${model.provider} ${model.name} ${model.id}`.toLowerCase().includes(normalizedSearch),
+			`${model.provider} ${model.name} ${model.id} ${model.label ?? ""}`.toLowerCase().includes(normalizedSearch),
 		);
 		const enabledIds = modelSelection.enabledModelIds;
 		const groups: Array<{ label: string; models: AgentModelSelection["availableModels"] }> = [];
@@ -3697,7 +3697,9 @@ export function App() {
 			return providers.map((provider) => ({
 				key: `${group.label}:${provider}`,
 				label: `${group.label} · ${provider}`,
-				models: group.models.filter((model) => model.provider === provider),
+				models: group.models
+					.filter((model) => model.provider === provider)
+					.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0)),
 			}));
 		});
 	}, [modelPickerAgentId, modelSearch, modelSelections]);
@@ -7210,6 +7212,11 @@ export function App() {
 																								}
 																							>
 																								<span>{model.name}</span>
+																								{model.label ? (
+																									<span className="model-label">
+																										{model.label}
+																									</span>
+																								) : null}
 																							</button>
 																						);
 																					})}

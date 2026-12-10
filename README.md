@@ -13,7 +13,7 @@
 <p align="center">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows-2563eb?style=flat-square" />
   <img alt="Electron" src="https://img.shields.io/badge/client-Electron-334155?style=flat-square" />
-  <img alt="Runtime" src="https://img.shields.io/badge/runtime-Pi_1.8.0-111827?style=flat-square" />
+  <img alt="Runtime" src="https://img.shields.io/badge/runtime-Pi_1.9.0-111827?style=flat-square" />
   <img alt="Release" src="https://img.shields.io/github/v/release/ZhAOYuBo1/PI-Desktop-NativeVersion01?style=flat-square" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-16a34a?style=flat-square" />
 </p>

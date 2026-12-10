@@ -4,6 +4,8 @@
 
 审计对象：`@earendil-works/pi-coding-agent` 1.8.0
 
+> 历史审计。当前内置 runtime 与最新兼容边界见 [pi-1.9.0-client-audit.md](./pi-1.9.0-client-audit.md)。
+
 ## 结论
 
 内置 runtime 已升级到 `1.8.0`。Pi 1.8 对 CodePIddy 的直接影响只有一项：MCP 服务新增

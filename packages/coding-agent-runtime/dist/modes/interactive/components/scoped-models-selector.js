@@ -1,5 +1,5 @@
 import { Container, fuzzyFilter, getKeybindings, getSelectPageIndex, Input, Key, matchesKey, Spacer, Text, } from "@earendil-works/pi-tui";
-import { getDistinctModelName, getModelSearchText } from "../model-search.js";
+import { getDistinctModelName, getModelSearchPenalty, getModelSearchText } from "../model-search.js";
 import { theme } from "../theme/theme.js";
 import { DynamicBorder } from "./dynamic-border.js";
 import { keyDisplayText } from "./keybinding-hints.js";
@@ -169,9 +169,7 @@ export class ScopedModelsSelectorComponent extends Container {
         const query = this.searchInput.getValue();
         const items = this.buildItems();
         this.filteredItems = query
-            ? fuzzyFilter(items, query, (item) => item.model
-                ? getModelSearchText({ id: item.model.id, provider: item.model.provider, name: item.model.name })
-                : item.fullId)
+            ? fuzzyFilter(items, query, (item) => (item.model ? getModelSearchText(item.model) : item.fullId), (item) => (item.model ? getModelSearchPenalty(item.model) : 0))
             : items;
         this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, this.filteredItems.length - 1));
         this.updateList();
@@ -197,9 +195,10 @@ export class ScopedModelsSelectorComponent extends Container {
             const modelText = isSelected ? theme.fg("accent", styledId) : styledId;
             const name = item.model ? getDistinctModelName(item.model) : undefined;
             const nameText = name ? theme.fg("muted", ` (${name})`) : "";
+            const labelText = item.model?.label ? theme.fg("muted", ` · ${item.model.label}`) : "";
             const providerBadge = theme.fg("muted", item.model ? ` [${item.model.provider}]` : " [unavailable]");
             const status = item.model && item.enabled ? theme.fg("accent", "✓ ") : "  ";
-            this.listContainer.addChild(new Text(`${prefix}${status}${modelText}${nameText}${providerBadge}`, 0, 0));
+            this.listContainer.addChild(new Text(`${prefix}${status}${modelText}${nameText}${labelText}${providerBadge}`, 0, 0));
         }
         // Add scroll indicator if needed
         if (startIndex > 0 || endIndex < this.filteredItems.length) {

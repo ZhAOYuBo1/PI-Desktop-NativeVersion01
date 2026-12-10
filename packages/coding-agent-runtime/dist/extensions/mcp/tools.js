@@ -17,8 +17,9 @@ import { keyHint } from "../../modes/interactive/components/keybinding-hints.js"
 import { VisualLinePreview } from "../../modes/interactive/components/visual-truncate.js";
 import { writeOutputFile } from "../../utils/output-files.js";
 /**
- * Tool exposure of an MCP exposure. `codemode` and `deferred` both leave tools out of the codemode
- * description; they differ only in which tool the MCP extension activates to reach them.
+ * Tool exposure of an MCP exposure. `codemode` and `deferred` both leave tools undeclared, with only
+ * their namespace in the `codemode` section; they differ only in which tool the MCP extension
+ * activates to reach them.
  */
 export function toToolExposure(exposure) {
     return exposure === "codemode" ? "deferred" : exposure;
@@ -80,7 +81,7 @@ export function createMcpToolDefinition(options) {
         parameters: normalizeMcpInputSchema(tool.inputSchema),
         // A JSON schema object, which is what TypeBox schemas are at runtime.
         outputSchema: createMcpResultSchema(tool.outputSchema),
-        exposure: toToolExposure(options.exposure),
+        exposure: options.exposure,
         namespace: options.namespace,
         ...(annotations ? { annotations } : {}),
         ...createMcpToolRenderers(label),

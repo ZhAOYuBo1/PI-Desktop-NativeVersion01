@@ -18,6 +18,7 @@ export const defaultModelPerProvider = {
     deepseek: "deepseek-v4-pro",
     google: "gemini-4-argon",
     "google-vertex": "gemini-4-argon",
+    "google-ai-ultra": "gemini-4-hydrogen",
     "github-copilot": "gpt-6.1-sol",
     openrouter: "moonshotai/kimi-k2.7-code",
     "vercel-ai-gateway": "zai/glm-5.3",
@@ -205,8 +206,11 @@ function selectFuzzy(matches, usable) {
 }
 /** Prefer aliases (`claude-sonnet-4-5`) over dated versions (`claude-sonnet-4-5-20250929`), then the latest. */
 function bestFuzzyMatch(matches) {
-    const aliases = matches.filter((model) => isAlias(model.id));
-    return [...(aliases.length > 0 ? aliases : matches)].sort((a, b) => b.id.localeCompare(a.id))[0];
+    // A provider's rank goes first: "qwen3.8" must not pick llama.cpp's draft model over the preset using it.
+    const lowestRank = Math.min(...matches.map((model) => model.rank ?? 0));
+    const ranked = matches.filter((model) => (model.rank ?? 0) === lowestRank);
+    const aliases = ranked.filter((model) => isAlias(model.id));
+    return [...(aliases.length > 0 ? aliases : ranked)].sort((a, b) => b.id.localeCompare(a.id))[0];
 }
 function isAlias(id) {
     return id.endsWith("-latest") || !/-\d{8}$/.test(id);

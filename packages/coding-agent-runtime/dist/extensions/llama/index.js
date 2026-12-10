@@ -1,10 +1,8 @@
 import { formatBytes, LlamaClient, normalizeLlamaServerUrl } from "./client.js";
 import { findHuggingFaceToken, HuggingFaceClient } from "./huggingface.js";
+import { llamaModelIsLoaded } from "./model-kind.js";
 import { createLlamaProvider, LLAMA_PROVIDER_ID } from "./provider.js";
 import { runWithProgress, showLlamaUi } from "./ui.js";
-function modelIsLoaded(model) {
-    return model.status.value === "loaded" || model.status.value === "sleeping";
-}
 function isConnectionError(error) {
     if (!(error instanceof Error))
         return false;
@@ -53,7 +51,7 @@ export default function llamaExtension(pi) {
         return current;
     };
     const loadModel = async (ctx, ui, client, catalog, target) => {
-        const loaded = catalog.filter((model) => model.id !== target.id && modelIsLoaded(model));
+        const loaded = catalog.filter((model) => model.id !== target.id && llamaModelIsLoaded(model));
         let replace = false;
         if (loaded.length > 0) {
             const choice = await ui.select(`${loaded.length} model${loaded.length === 1 ? " is" : "s are"} loaded`, [
@@ -194,7 +192,7 @@ export default function llamaExtension(pi) {
                     try {
                         if (action.type === "download")
                             await downloadModel(ctx, ui, client);
-                        else if (modelIsLoaded(action.model))
+                        else if (llamaModelIsLoaded(action.model))
                             await unloadModel(ctx, ui, client, action.model);
                         else if (action.model.status.value === "unloaded")
                             await loadModel(ctx, ui, client, catalog, action.model);

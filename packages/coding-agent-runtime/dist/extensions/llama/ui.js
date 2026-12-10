@@ -1,6 +1,7 @@
 import { Container, fuzzyFilter, getSelectPageIndex, Input, SelectList, Spacer, Text, truncateToWidth, visibleWidth, } from "@earendil-works/pi-tui";
 import { DynamicBorder } from "../../modes/interactive/components/dynamic-border.js";
 import { keyHint } from "../../modes/interactive/components/keybinding-hints.js";
+import { classifyLlamaModels, compareLlamaEntries, llamaModelIsLoaded, llamaModelLabel, } from "./model-kind.js";
 const DOWNLOAD_VALUE = "\0download";
 const SEARCH_MAX_VISIBLE = 10;
 function contextLabel(model) {
@@ -17,9 +18,12 @@ function contextLabel(model) {
     }
     return undefined;
 }
-function modelDescription(model) {
+function modelDescription({ model, kind }) {
     const details = [];
-    const loaded = model.status.value === "loaded" || model.status.value === "sleeping";
+    const label = llamaModelLabel(kind);
+    if (label)
+        details.push(label);
+    const loaded = llamaModelIsLoaded(model);
     if (loaded)
         details.push("loaded");
     else if (model.status.value !== "unloaded")
@@ -287,16 +291,13 @@ class LlamaView {
         this.tui.requestRender();
     }
     showModels(serverUrl, models) {
-        const sorted = [...models].sort((left, right) => {
-            const loaded = Number(right.status.value === "loaded") - Number(left.status.value === "loaded");
-            return loaded || left.id.localeCompare(right.id);
-        });
-        const byId = new Map(sorted.map((model) => [model.id, model]));
+        const sorted = classifyLlamaModels(models).sort(compareLlamaEntries);
+        const byId = new Map(sorted.map((entry) => [entry.model.id, entry.model]));
         const items = [
-            ...sorted.map((model) => ({
-                value: model.id,
-                label: model.id,
-                description: modelDescription(model),
+            ...sorted.map((entry) => ({
+                value: entry.model.id,
+                label: entry.model.id,
+                description: modelDescription(entry),
             })),
             { value: DOWNLOAD_VALUE, label: "Download model…", description: "Hugging Face owner/repository[:quant]" },
         ];

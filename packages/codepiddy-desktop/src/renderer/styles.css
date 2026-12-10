@@ -1767,6 +1767,7 @@ button { color: inherit; }
    和按钮上显示的同一个模型长得不一样宽，一眼对不上。
    不加 text-overflow: ellipsis：宁可让抽屉按内容撑开，也不要把名字截断。 */
 .model-list section > button span { min-width: 0; color: inherit; font-size: var(--cp-text-label); font-weight: 400; white-space: nowrap; }
+.model-list section > button .model-label { color: var(--cp-ink-muted); font-size: var(--cp-text-meta); }
 
 .model-seat {
   border: 1px solid var(--cp-surface-inset);

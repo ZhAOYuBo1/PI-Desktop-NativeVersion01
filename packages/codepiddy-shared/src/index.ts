@@ -1394,6 +1394,10 @@ export interface AgentModelOption {
 	id: string;
 	name: string;
 	reasoning: boolean;
+	/** Pi 1.9+: provider-supplied short note shown next to the model (e.g. preset, hf cache). */
+	label?: string;
+	/** Pi 1.9+: cross-provider ranking weight; lower sorts first within a provider. */
+	rank?: number;
 }
 
 export interface AgentModelSelection {

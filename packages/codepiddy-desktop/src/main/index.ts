@@ -1171,6 +1171,8 @@ class AgentManager {
 				id: model.id,
 				name: typeof model.name === "string" ? model.name : model.id,
 				reasoning: model.reasoning === true,
+				...(typeof model.label === "string" && model.label.trim() ? { label: model.label.trim() } : {}),
+				...(typeof model.rank === "number" && Number.isFinite(model.rank) ? { rank: model.rank } : {}),
 			};
 		};
 		const model = parseModel(current);

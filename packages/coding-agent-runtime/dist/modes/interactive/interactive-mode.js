@@ -88,7 +88,7 @@ import { UserMessageComponent } from "./components/user-message.js";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.js";
 import { editInExternalEditor } from "./external-editor.js";
 import { refreshModelCatalogs } from "./model-catalog-refresh.js";
-import { getModelSearchText } from "./model-search.js";
+import { getModelSearchPenalty, getModelSearchText } from "./model-search.js";
 import { ProgramResumeReporter } from "./program-resume-reporter.js";
 import { dialogBlockedStatus, ProgramStatusReporter } from "./program-status-reporter.js";
 import { shareSession } from "./session-share.js";
@@ -237,8 +237,8 @@ function llamaCppPostLoginGuidance(actionLabel, availableModelCount) {
 }
 const RADIUS_LOGIN_INTRO = "Radius is a service crafted for Pi by the builders of Pi, Earendil Works";
 const AUTH_TYPE_ORDER = { oauth: 0, api_key: 1 };
-function createFuzzyAutocompleteItems(items, prefix, getSearchText, toAutocompleteItem) {
-    const filtered = fuzzyFilter(items, prefix, getSearchText);
+function createFuzzyAutocompleteItems(items, prefix, getSearchText, toAutocompleteItem, getPenalty) {
+    const filtered = fuzzyFilter(items, prefix, getSearchText, getPenalty);
     if (filtered.length === 0)
         return null;
     return filtered.map(toAutocompleteItem);
@@ -569,20 +569,11 @@ export class InteractiveMode {
                 const models = this.session.scopedModels.length > 0
                     ? this.session.scopedModels.map((s) => s.model)
                     : this.session.modelRuntime.getAvailableSnapshot();
-                if (models.length === 0)
-                    return null;
-                // Create items with provider/id format
-                const items = models.map((m) => ({
-                    id: m.id,
-                    provider: m.provider,
-                    name: m.name,
-                    label: `${m.provider}/${m.id}`,
-                }));
-                return createFuzzyAutocompleteItems(items, prefix, getModelSearchText, (item) => ({
-                    value: item.label,
-                    label: item.id,
-                    description: item.provider,
-                }));
+                return createFuzzyAutocompleteItems([...models], prefix, getModelSearchText, (model) => ({
+                    value: `${model.provider}/${model.id}`,
+                    label: model.id,
+                    description: model.label ? `${model.provider} · ${model.label}` : model.provider,
+                }), getModelSearchPenalty);
             };
         }
         const thinkingCommand = slashCommands.find((command) => command.name === "thinking");
@@ -979,6 +970,10 @@ export class InteractiveMode {
         // Show startup warnings
         const { migratedProviders, startupDiagnostics, modelFallbackMessage, initialMessage, initialImages, initialMessages, } = this.options;
         this.showRuntimeDiagnostics(startupDiagnostics ?? []);
+        const keybindingsError = this.keybindings.getLoadError();
+        if (keybindingsError) {
+            this.showWarning(keybindingsError);
+        }
         if (migratedProviders && migratedProviders.length > 0) {
             this.showWarning(`Migrated credentials to auth.json: ${migratedProviders.join(", ")}`);
         }
@@ -5302,7 +5297,10 @@ export class InteractiveMode {
         });
     }
     async completeProviderAuthentication(providerId, providerName, authType, previousModel) {
-        const actionLabel = authType === "oauth" ? `Logged in to ${providerName}` : `Saved API key for ${providerName}`;
+        const actionLabel = authType === "oauth"
+            ? (this.session.modelRuntime.getProvider(providerId)?.auth.oauth?.signedInLabel ??
+                `Logged in to ${providerName}`)
+            : `Saved API key for ${providerName}`;
         const session = this.session;
         // Matches LLAMA_PROVIDER_ID from extensions/llama/provider.ts; kept inline to avoid coupling interactive mode to the built-in extension.
         const isLlamaCpp = providerId === "llama.cpp";
@@ -5546,7 +5544,9 @@ export class InteractiveMode {
     }
     async showLoginDialog(providerId, providerName, onBack) {
         const previousModel = this.session.model;
-        const dialog = new LoginDialogComponent(this.ui, providerId, (_success, _message) => { }, providerName);
+        // A provider's own sign-in wording (e.g. "Sign in with ChatGPT") replaces the generic "Login to <provider>".
+        const loginLabel = this.session.modelRuntime.getProvider(providerId)?.auth.oauth?.loginLabel;
+        const dialog = new LoginDialogComponent(this.ui, providerId, (_success, _message) => { }, providerName, loginLabel);
         this.editorContainer.clear();
         this.editorContainer.addChild(dialog);
         this.ui.setFocus(dialog);
@@ -5673,6 +5673,10 @@ export class InteractiveMode {
             const modelsJsonError = this.session.modelRuntime.getError();
             if (modelsJsonError) {
                 this.showWarning(`models.json error: ${modelsJsonError}`);
+            }
+            const keybindingsError = this.keybindings.getLoadError();
+            if (keybindingsError) {
+                this.showWarning(keybindingsError);
             }
             this.showStatus(savedImplicitProjectTrust
                 ? "Reloaded keybindings, extensions, skills, prompts, themes, and context files; saved project trust"

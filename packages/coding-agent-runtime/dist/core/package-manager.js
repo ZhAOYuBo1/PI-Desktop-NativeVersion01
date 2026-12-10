@@ -880,6 +880,7 @@ export class DefaultPackageManager {
         const identity = source ? this.getPackageIdentity(source) : undefined;
         let matched = false;
         const updateSources = [];
+        const userSources = (globalSettings.packages ?? []).map((pkg) => ({ pkg, scope: "user" }));
         for (const pkg of globalSettings.packages ?? []) {
             const sourceStr = typeof pkg === "string" ? pkg : pkg.source;
             if (identity && this.getPackageIdentity(sourceStr, "user") !== identity)
@@ -892,6 +893,9 @@ export class DefaultPackageManager {
             if (identity && this.getPackageIdentity(sourceStr, "project") !== identity)
                 continue;
             matched = true;
+            // A filtering delta over a user package loads from the user install, which is updated above.
+            if (this.findAutoloadDeltaBase(pkg, "project", userSources))
+                continue;
             updateSources.push({ source: sourceStr, scope: "project" });
         }
         if (source && !matched) {
@@ -1070,7 +1074,7 @@ export class DefaultPackageManager {
         }
         const packageSources = this.dedupePackages(allPackages);
         const checks = packageSources
-            .filter((entry) => entry.scope !== "temporary")
+            .filter((entry) => entry.scope !== "temporary" && !this.findAutoloadDeltaBase(entry.pkg, entry.scope, packageSources))
             .map((entry) => async () => {
             const source = typeof entry.pkg === "string" ? entry.pkg : entry.pkg.source;
             const parsed = this.parseSource(source);

@@ -3,15 +3,20 @@ import { llamaCppClassifyApi } from "@earendil-works/pi-ai/api/llama-cpp-classif
 import { typesafeSystemOneApi } from "@earendil-works/pi-ai/api/typesafe-system-one.lazy";
 import { stream, streamSimple } from "@earendil-works/pi-ai/compat";
 import { LlamaClient, llamaInferenceUrl, normalizeLlamaServerUrl, } from "./client.js";
+import { classifyLlamaModels, compareLlamaEntries, llamaModelLabel, llamaModelRank, } from "./model-kind.js";
 export const LLAMA_PROVIDER_ID = "llama.cpp";
 export const DEFAULT_LLAMA_SERVER_URL = "http://127.0.0.1:9931";
 function credentialServerUrl(credential) {
     const value = credential?.env?.LLAMA_BASE_URL;
     return typeof value === "string" && value.trim() ? normalizeLlamaServerUrl(value) : undefined;
 }
-async function resolveServerUrl(ctx, credential) {
-    const configured = credentialServerUrl(credential) ?? (await ctx.env("LLAMA_BASE_URL"))?.trim();
+/** The server URL from the stored credential, else from `LLAMA_BASE_URL`. */
+function configuredServerUrl(credential, envServerUrl) {
+    const configured = credentialServerUrl(credential) ?? envServerUrl?.trim();
     return configured ? normalizeLlamaServerUrl(configured) : undefined;
+}
+async function resolveServerUrl(ctx, credential) {
+    return configuredServerUrl(credential, await ctx.env("LLAMA_BASE_URL"));
 }
 function modelIsSelectable(model, routerAutoload) {
     if (model.status.value === "loaded")
@@ -20,6 +25,12 @@ function modelIsSelectable(model, routerAutoload) {
     if (model.status.value === "sleeping")
         return true;
     return routerAutoload && model.status.value === "unloaded" && !model.status.failed;
+}
+/** Selectable entries in list order. Kinds come from the whole catalog: an unselectable preset still claims its repos. */
+function selectableEntries(catalog, routerAutoload) {
+    return classifyLlamaModels(catalog)
+        .filter((entry) => modelIsSelectable(entry.model, routerAutoload))
+        .sort(compareLlamaEntries);
 }
 async function routerAutoloadEnabled(client, catalog, signal) {
     if (!catalog.some((model) => model.status.value === "unloaded"))
@@ -74,7 +85,7 @@ function isChatModel(model) {
  * answers from next-token label probabilities and takes no images. llama.cpp reads System One images
  * from the `images` list of data URLs, not from TypeSafe's `assets`.
  */
-function toPiClassifierModel(model, serverUrl, cachedContextWindow) {
+function toPiClassifierModel({ model, kind }, serverUrl, cachedContextWindow) {
     const decision = isDecisionModel(model);
     const image = decision && model.architecture?.input_modalities?.includes("image") === true;
     return {
@@ -87,13 +98,15 @@ function toPiClassifierModel(model, serverUrl, cachedContextWindow) {
         input: image ? ["text", "image"] : ["text"],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: contextWindowOf(model, cachedContextWindow),
+        rank: llamaModelRank(kind),
+        label: llamaModelLabel(kind),
         ...(image && { compat: { imageInput: "images", sendImageOptInHeader: false } }),
     };
 }
 function isLlamaClassifierModel(model) {
     return (isModelType(model, "classifier") && (model.api === "llama-cpp-classify" || model.api === "typesafe-system-one"));
 }
-function toPiModel(model, serverUrl, props, cachedContextWindow) {
+function toPiModel({ model, kind }, serverUrl, props, cachedContextWindow) {
     const contextWindow = contextWindowOf(model, cachedContextWindow);
     const reasoning = props?.chat_template?.includes("enable_thinking") === true;
     return {
@@ -110,6 +123,8 @@ function toPiModel(model, serverUrl, props, cachedContextWindow) {
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow,
         maxTokens: contextWindow,
+        rank: llamaModelRank(kind),
+        label: llamaModelLabel(kind),
         compat: {
             supportsStore: false,
             supportsReasoningEffort: false,
@@ -126,9 +141,9 @@ export function createLlamaProvider() {
     const fallbackClassifier = llamaCppClassifyApi();
     const decisionClassifier = typesafeSystemOneApi();
     const setCatalog = (catalog, serverUrl, options = {}) => {
-        const selectable = catalog.filter((model) => modelIsSelectable(model, options.routerAutoload === true));
-        models = selectable.filter(isChatModel).map((model) => toPiModel(model, serverUrl));
-        classifiers = selectable.map((model) => toPiClassifierModel(model, serverUrl));
+        const selectable = selectableEntries(catalog, options.routerAutoload === true);
+        models = selectable.filter((entry) => isChatModel(entry.model)).map((entry) => toPiModel(entry, serverUrl));
+        classifiers = selectable.map((entry) => toPiClassifierModel(entry, serverUrl));
     };
     const provider = {
         id: LLAMA_PROVIDER_ID,
@@ -194,31 +209,36 @@ export function createLlamaProvider() {
                     return;
                 }
             }
-            if (!context.allowNetwork || context.signal.aborted || context.credential?.type !== "api_key")
+            if (!context.allowNetwork || context.signal.aborted)
                 return;
-            const serverUrl = credentialServerUrl(context.credential);
+            const credential = context.credential?.type === "api_key" ? context.credential : undefined;
+            // Refreshes get no AuthContext; Pi's default one, which resolve() reads, is process.env.
+            const serverUrl = configuredServerUrl(credential, process.env.LLAMA_BASE_URL);
             if (!serverUrl)
                 return;
-            const client = new LlamaClient(serverUrl, context.credential.key);
+            const client = new LlamaClient(serverUrl, credential?.key ?? process.env.LLAMA_API_KEY);
             const catalog = await client.list({ signal: context.signal });
             if (context.signal.aborted)
                 return;
             const routerAutoload = await routerAutoloadEnabled(client, catalog, context.signal);
             if (context.signal.aborted)
                 return;
-            const selectable = catalog.filter((model) => modelIsSelectable(model, routerAutoload));
+            const selectable = selectableEntries(catalog, routerAutoload);
             // Only loaded models expose their chat template without side effects. Unloaded models would
             // need to be loaded, while querying sleeping models may wake them. Those models remain without thinking
             // support until they are loaded and a later catalog refresh discovers it. Decision models need no
             // template, and llama.cpp reports them in the catalog regardless of their status.
-            const refreshed = await Promise.all(selectable.filter(isChatModel).map(async (model) => {
-                const cachedContextWindow = cachedContextWindows.get(model.id);
-                if (model.status.value !== "loaded")
-                    return toPiModel(model, serverUrl, undefined, cachedContextWindow);
-                const props = await client.props({ model: model.id, signal: context.signal });
-                return toPiModel(model, serverUrl, props, cachedContextWindow);
+            const refreshed = await Promise.all(selectable
+                .filter((entry) => isChatModel(entry.model))
+                .map(async (entry) => {
+                const cachedContextWindow = cachedContextWindows.get(entry.model.id);
+                if (entry.model.status.value !== "loaded") {
+                    return toPiModel(entry, serverUrl, undefined, cachedContextWindow);
+                }
+                const props = await client.props({ model: entry.model.id, signal: context.signal });
+                return toPiModel(entry, serverUrl, props, cachedContextWindow);
             }));
-            const refreshedClassifiers = selectable.map((model) => toPiClassifierModel(model, serverUrl, cachedContextWindows.get(model.id)));
+            const refreshedClassifiers = selectable.map((entry) => toPiClassifierModel(entry, serverUrl, cachedContextWindows.get(entry.model.id)));
             if (context.signal.aborted)
                 return;
             await context.publish({

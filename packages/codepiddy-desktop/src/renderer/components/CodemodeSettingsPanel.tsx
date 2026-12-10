@@ -129,7 +129,7 @@ export function CodemodeSettingsPanel({
 						min={0}
 						step={500}
 						value={draft.inlineBudget}
-						placeholder="3000（Pi 默认）"
+						placeholder="0（Pi 默认）"
 						onChange={(event) => updateDraft({ inlineBudget: event.target.value })}
 					/>
 					<small>
