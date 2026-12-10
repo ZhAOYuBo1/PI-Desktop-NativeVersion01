@@ -1,6 +1,8 @@
 import anthropic from "@lobehub/icons-static-svg/icons/anthropic.svg?url";
+import antGroupColor from "@lobehub/icons-static-svg/icons/antgroup-color.svg?url";
 import awsColor from "@lobehub/icons-static-svg/icons/aws-color.svg?url";
 import azureAiColor from "@lobehub/icons-static-svg/icons/azureai-color.svg?url";
+import azureColor from "@lobehub/icons-static-svg/icons/azure-color.svg?url";
 import baseten from "@lobehub/icons-static-svg/icons/baseten.svg?url";
 import cerebrasColor from "@lobehub/icons-static-svg/icons/cerebras-color.svg?url";
 import cloudflareColor from "@lobehub/icons-static-svg/icons/cloudflare-color.svg?url";
@@ -27,10 +29,14 @@ import xai from "@lobehub/icons-static-svg/icons/xai.svg?url";
 import xiaomiMiMo from "@lobehub/icons-static-svg/icons/xiaomimimo.svg?url";
 import zai from "@lobehub/icons-static-svg/icons/zai.svg?url";
 import { Server } from "lucide-react";
+import radiusIcon from "../assets/provider-icons/radius.svg?url";
+import typesafeIcon from "../assets/provider-icons/typesafe.svg?url";
 
 const providerIconUrls: Record<string, string> = {
 	"amazon-bedrock": awsColor,
+	"ant-ling": antGroupColor,
 	anthropic,
+	azure: azureColor,
 	"azure-openai-responses": azureAiColor,
 	baseten,
 	cerebras: cerebrasColor,
@@ -40,6 +46,7 @@ const providerIconUrls: Record<string, string> = {
 	fireworks: fireworksColor,
 	"github-copilot": githubCopilot,
 	google: googleColor,
+	"google-ai-ultra": googleColor,
 	"google-vertex": vertexAiColor,
 	groq,
 	huggingface: huggingFaceColor,
@@ -59,7 +66,10 @@ const providerIconUrls: Record<string, string> = {
 	"qwen-token-plan": qwenColor,
 	"qwen-token-plan-cn": qwenColor,
 	"qwen-token-plan-individual": qwenColor,
+	"qwen-token-plan-individual-cn": qwenColor,
+	radius: radiusIcon,
 	together: togetherColor,
+	typesafe: typesafeIcon,
 	"vercel-ai-gateway": vercel,
 	xai,
 	xiaomi: xiaomiMiMo,
