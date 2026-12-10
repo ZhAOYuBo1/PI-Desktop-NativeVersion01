@@ -2102,6 +2102,22 @@ const TranscriptTurns = memo(function TranscriptTurns({
 		? findActiveTranscriptProcessBlockId(blocks, latestTurnStartIndex, running)
 		: null;
 	const inlineActivity = activity && activity.kind !== "working" && activity.kind !== "tool" ? activity : undefined;
+	// 首字到达前的空档（还没有 thinking 正文、工具或最终回答内容）：回复本该出现的位置放一行轻量状态，
+	// 与 Codex 的「正在思考」一致；一旦有过程块或正文，状态改由过程组头承担，这里不再重复显示。
+	const waitingForFirstOutput = Boolean(
+		running &&
+			activity?.kind === "working" &&
+			!blocks.some(
+				(block) => block.kind === "process" && block.entries.some((entry) => entry.index >= latestTurnStartIndex),
+			) &&
+			!(turnRows.at(-1)?.turn.entries ?? []).some((entry) => {
+				const item = entry.item;
+				return (
+					item.type === "assistant" &&
+					Boolean(item.text.trim() || item.thinking?.trim() || (item.parts?.length ?? 0) > 0)
+				);
+			}),
+	);
 
 	const hasActiveFinalAssistant = Boolean(
 		keepsActivityWithLatestTurn &&
@@ -2156,6 +2172,15 @@ const TranscriptTurns = memo(function TranscriptTurns({
 			})}
 			{running && activeBlockId === null && !hasActiveFinalAssistant && inlineActivity ? (
 				<InlineStatus activity={inlineActivity} />
+			) : null}
+			{waitingForFirstOutput ? (
+				<InlineStatus
+					activity={{
+						kind: "working",
+						queued: activity?.queued ?? 0,
+						label: activity && activity.queued > 0 ? activity.label : "正在思考",
+					}}
+				/>
 			) : null}
 		</>
 	);
