@@ -194,7 +194,7 @@ import { PiPackageManager } from "./pi-packages.ts";
 import { PiResourceManager } from "./pi-resources.ts";
 import { PiSessionManager } from "./pi-sessions.ts";
 import { PiTrustManager } from "./pi-trust.ts";
-import { PromptTemplateManager } from "./prompt-templates.ts";
+import { PromptTemplateManager, parsePromptTemplate } from "./prompt-templates.ts";
 import { RecentProjectStore } from "./recent-project-store.ts";
 import { AppSettingsStore, resolvePiAgentDir } from "./settings-store.ts";
 import { SingleFlightMap } from "./single-flight.ts";
@@ -1038,13 +1038,26 @@ class AgentManager {
 
 	async getCommands(input: AgentInstanceLocator): Promise<AgentCommandOption[]> {
 		const rpc = await this.ensureProcess(await this.resolve(input));
-		const remote = (await rpc.getCommands()).map(
-			(command): AgentCommandOption => ({
-				name: command.name,
-				command: `/${command.name}`,
-				description: command.description,
-				...(command.argumentHint ? { argumentHint: command.argumentHint } : {}),
-				source: command.source,
+		// 提示词模板与技能的正文一并带给渲染层：实时气泡展开看正文，
+		// 历史条目没有命令名，只能靠正文反向匹配出是哪条提示词（见 prompt-template.ts）。
+		const MAX_COMMAND_CONTENT = 200_000;
+		const remote = await Promise.all(
+			(await rpc.getCommands()).map(async (command): Promise<AgentCommandOption> => {
+				let content: string | undefined;
+				if ((command.source === "prompt" || command.source === "skill") && command.sourceInfo?.path) {
+					try {
+						const body = parsePromptTemplate(await readFile(command.sourceInfo.path, "utf8")).body;
+						if (body) content = body.slice(0, MAX_COMMAND_CONTENT);
+					} catch {}
+				}
+				return {
+					name: command.name,
+					command: `/${command.name}`,
+					description: command.description,
+					...(command.argumentHint ? { argumentHint: command.argumentHint } : {}),
+					source: command.source,
+					...(content ? { content } : {}),
+				};
 			}),
 		);
 		const packageDir = bundledPiPackageDir(this.repositoryRoot);

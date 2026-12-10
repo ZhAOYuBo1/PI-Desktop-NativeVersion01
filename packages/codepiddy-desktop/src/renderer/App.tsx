@@ -90,6 +90,7 @@ import { PiFlipLoader } from "./components/pi-flip-loader.tsx";
 import { PiMark } from "./components/pi-mark.tsx";
 import { PiReadyScreen } from "./components/pi-ready-screen.tsx";
 import { ProcessDetailViewContext } from "./components/process-detail-view.ts";
+import { expandPromptTemplateText, matchPromptTemplateText } from "./components/prompt-template.ts";
 import { ProviderIcon } from "./components/provider-icon.tsx";
 import { SessionShareDialog } from "./components/SessionShareDialog.tsx";
 import { SessionStatsDialog } from "./components/SessionStatsDialog.tsx";
@@ -1352,6 +1353,7 @@ async function copyImageAttachment(image: AgentImageAttachment): Promise<void> {
 const TranscriptMessage = memo(function TranscriptMessage({
 	sessionId,
 	item,
+	invocationCommands,
 	showMessageActions,
 	forkEntryId,
 	forkPending,
@@ -1365,6 +1367,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
 }: {
 	sessionId: string;
 	item: Extract<TranscriptItem, { type: "user" | "assistant" | "system" }>;
+	invocationCommands?: AgentCommandOption[];
 	showMessageActions: boolean;
 	forkEntryId?: string;
 	forkPending?: boolean;
@@ -1383,6 +1386,24 @@ const TranscriptMessage = memo(function TranscriptMessage({
 		item.type === "user" && item.invocationKind && item.invocationName
 			? item.text.slice(item.text.indexOf(item.invocationName) + item.invocationName.length).trim()
 			: "";
+	// 重启后历史条目只剩提示词展开正文、没有命令名，靠模板正文反向匹配恢复折行；实时条目已在发送时打了标记，不走这里
+	const userInvocationKind = item.type === "user" ? item.invocationKind : undefined;
+	const historyPromptTemplate = useMemo(() => {
+		if (item.type !== "user" || userInvocationKind || !invocationCommands?.length) return null;
+		return matchPromptTemplateText(item.text, invocationCommands);
+	}, [invocationCommands, userInvocationKind, item.text, item.type]);
+	// 实时提示词气泡展开时显示展开后的正文（以前只显示参数，没填参数时展开是空的）
+	const expandedPromptText =
+		userInvocationKind === "prompt" ? expandPromptTemplateText(item.text, invocationCommands ?? []) : "";
+	const invocationContent =
+		expandedPromptText && expandedPromptText !== item.text ? expandedPromptText : invocationRest;
+	// 实时技能气泡（/skill: 原始文本）展开时显示技能正文，参数留作正文下的用户消息，与历史同步后的技能块一致
+	const liveSkillContent =
+		item.type === "user" && skillBlock && !skillBlock.location
+			? invocationCommands?.find(
+					(command) => command.source === "skill" && command.name === `skill:${skillBlock.name}`,
+				)?.content
+			: undefined;
 	const [imagePreviewIndex, setImagePreviewIndex] = useState<number | null>(null);
 	const [copiedImageId, setCopiedImageId] = useState<string | null>(null);
 	const copyText =
@@ -1486,11 +1507,19 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							<SkillBlockPart
 								name={skillBlock.name}
 								location={skillBlock.location}
-								content={skillBlock.content}
+								content={liveSkillContent ?? skillBlock.content}
 								sessionId={sessionId}
 								stateKey={`${item.id}:skill`}
 							/>
-							{skillBlock.userMessage ? (
+							{liveSkillContent && skillBlock.content.trim() ? (
+								<MessageContent
+									text={skillBlock.content}
+									onOpenFile={onOpenFile}
+									onResolveFile={onResolveFile}
+									sessionId={sessionId}
+									disclosureScope={`${item.id}:skill-user`}
+								/>
+							) : skillBlock.userMessage ? (
 								<MessageContent
 									text={skillBlock.userMessage}
 									onOpenFile={onOpenFile}
@@ -1505,7 +1534,16 @@ const TranscriptMessage = memo(function TranscriptMessage({
 							label={item.invocationKind === "prompt" ? "提示词" : "命令"}
 							name={item.invocationName}
 							location=""
-							content={invocationRest}
+							content={invocationContent}
+							sessionId={sessionId}
+							stateKey={`${item.id}:invocation`}
+						/>
+					) : item.type === "user" && historyPromptTemplate ? (
+						<SkillBlockPart
+							label="提示词"
+							name={historyPromptTemplate.name}
+							location=""
+							content={item.text.trim()}
 							sessionId={sessionId}
 							stateKey={`${item.id}:invocation`}
 						/>
@@ -1933,6 +1971,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 	onEditImage,
 	searchQuery,
 	activeSearchItemId,
+	invocationCommands,
 	thinkingDisplayMode,
 	hideThinkingBlock,
 	smoothStreaming,
@@ -1951,6 +1990,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 	onEditImage?(image: AgentImageAttachment): void;
 	searchQuery?: string;
 	activeSearchItemId?: string | null;
+	invocationCommands: AgentCommandOption[];
 	thinkingDisplayMode: ThinkingDisplayMode;
 	hideThinkingBlock: boolean;
 	smoothStreaming: boolean;
@@ -2035,6 +2075,7 @@ const TranscriptTurns = memo(function TranscriptTurns({
 				) : (
 					<TranscriptMessage
 						sessionId={sessionId}
+						invocationCommands={invocationCommands}
 						item={item}
 						showMessageActions={
 							item.type === "user" ||
@@ -2469,6 +2510,7 @@ const demoModelSelection: AgentModelSelection = {
  * 这是参考项目 PI-Desktop `SessionPane` 的做法。
  */
 const EMPTY_TRANSCRIPT_ITEMS: TranscriptItem[] = [];
+const EMPTY_AGENT_COMMANDS: AgentCommandOption[] = [];
 
 const TranscriptPane = memo(function TranscriptPane({
 	agentId,
@@ -2494,6 +2536,7 @@ const TranscriptPane = memo(function TranscriptPane({
 	searchQuery,
 	onSearchQueryChange,
 	onSearchClose,
+	invocationCommands,
 	thinkingDisplayMode,
 	hideThinkingBlock,
 	smoothStreaming,
@@ -2528,6 +2571,7 @@ const TranscriptPane = memo(function TranscriptPane({
 	searchQuery: string;
 	onSearchQueryChange(query: string): void;
 	onSearchClose(): void;
+	invocationCommands: AgentCommandOption[];
 	thinkingDisplayMode: ThinkingDisplayMode;
 	hideThinkingBlock: boolean;
 	smoothStreaming: boolean;
@@ -2776,6 +2820,7 @@ const TranscriptPane = memo(function TranscriptPane({
 								thinkingDisplayMode={thinkingDisplayMode}
 								hideThinkingBlock={hideThinkingBlock}
 								smoothStreaming={smoothStreaming}
+								invocationCommands={invocationCommands}
 							/>
 						</>
 					)}
@@ -7355,6 +7400,7 @@ export function App() {
 												thinkingDisplayMode={thinkingDisplayMode}
 												hideThinkingBlock={settingsStatus?.hideThinkingBlock ?? false}
 												smoothStreaming={smoothStreaming}
+												invocationCommands={agentCommands[paneAgentId] ?? EMPTY_AGENT_COMMANDS}
 											/>
 										);
 									})}

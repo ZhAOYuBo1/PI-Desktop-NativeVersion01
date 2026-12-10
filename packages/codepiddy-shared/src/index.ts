@@ -1408,6 +1408,8 @@ export interface AgentCommandOption {
 	description: string;
 	argumentHint?: string;
 	source: "builtin" | "extension" | "prompt" | "skill";
+	/** 提示词模板正文 / 技能正文（仅 prompt、skill）：供消息折行展开与历史识别，命令菜单不用 */
+	content?: string;
 }
 
 export interface AgentModelOption {
