@@ -139,9 +139,11 @@ import { transcriptSearchRanges } from "./components/transcript-search-dom.ts";
 import type { AssistantTranscriptPart, TranscriptItem } from "./components/transcript-types.ts";
 import {
 	clearTranscriptDisclosurePrefix,
+	clearTranscriptDisclosuresExcept,
 	readToolOutputExpanded,
 	readTranscriptDisclosure,
 	readTranscriptScrollState,
+	TOOL_OUTPUT_EXPANDED_DISCLOSURE_KEY,
 	type TranscriptScrollState,
 	useToolOutputExpandedOverride,
 	writeToolOutputExpanded,
@@ -1139,13 +1141,19 @@ function SkillBlockPart({
 	stateKey: string;
 	label?: string;
 }) {
+	const sessionOverride = useToolOutputExpandedOverride(sessionId);
 	const [manualOpen, setManualOpen] = useState<boolean | undefined>(() =>
 		readTranscriptDisclosure(sessionId, stateKey),
 	);
 	useEffect(() => {
 		setManualOpen(readTranscriptDisclosure(sessionId, stateKey));
 	}, [sessionId, stateKey]);
-	const sessionOverride = useToolOutputExpandedOverride(sessionId);
+	const previousSessionOverrideRef = useRef(sessionOverride);
+	useEffect(() => {
+		if (previousSessionOverrideRef.current === sessionOverride) return;
+		previousSessionOverrideRef.current = sessionOverride;
+		setManualOpen(readTranscriptDisclosure(sessionId, stateKey));
+	}, [sessionId, stateKey, sessionOverride]);
 	const open = manualOpen ?? sessionOverride ?? false;
 	return (
 		<div className={`skill-block${open ? " open" : ""}`}>
@@ -1185,13 +1193,20 @@ function AssistantThinkingPart({
 	hideThinkingBlock: boolean;
 }) {
 	const processDetailView = useContext(ProcessDetailViewContext);
+	const sessionOverride = useToolOutputExpandedOverride(sessionId);
 	const [manualOpen, setManualOpen] = useState<boolean | undefined>(() =>
 		readTranscriptDisclosure(sessionId, stateKey),
 	);
 	useEffect(() => {
 		setManualOpen(readTranscriptDisclosure(sessionId, stateKey));
 	}, [sessionId, stateKey]);
-	const open = !hideThinkingBlock && (manualOpen ?? mode === "detailed");
+	const previousSessionOverrideRef = useRef(sessionOverride);
+	useEffect(() => {
+		if (previousSessionOverrideRef.current === sessionOverride) return;
+		previousSessionOverrideRef.current = sessionOverride;
+		setManualOpen(readTranscriptDisclosure(sessionId, stateKey));
+	}, [sessionId, stateKey, sessionOverride]);
+	const open = !hideThinkingBlock && (manualOpen ?? sessionOverride ?? mode === "detailed");
 	useEffect(() => {
 		processDetailView?.reportExpanded(stateKey, open, manualOpen === true);
 		return () => processDetailView?.reportExpanded(stateKey, false);
@@ -1240,9 +1255,8 @@ function AssistantTextPart({
 	const reducedMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 	const enabled = smoothStreaming && !reducedMotion;
 	const displayText = useSmoothText(text, streaming, enabled);
-	const showCursor = streaming && enabled && displayText.length < text.length;
 	return (
-		<div className={`assistant-text-part${showCursor ? " smooth-cursor" : ""}`}>
+		<div className="assistant-text-part">
 			<MessageContent
 				text={displayText}
 				onOpenFile={onOpenFile}
@@ -1250,7 +1264,6 @@ function AssistantTextPart({
 				sessionId={sessionId}
 				disclosureScope={disclosureScope}
 			/>
-			{showCursor ? <span className="stream-cursor" aria-hidden="true" /> : null}
 		</div>
 	);
 }
@@ -1864,6 +1877,17 @@ function InlineProcessGroup({
 			: sessionOverride !== undefined
 				? !sessionOverride
 				: disclosureDecision.collapsed;
+	// Ctrl+O 清掉全部人工状态并切换全局覆盖时，父组的人工收起/详情保持也要跟着重新读存储，
+	// 否则旧的 manual 会一直盖住全局覆盖，表现为「按了 Ctrl+O 没反应」；子卡展开记录也要清，
+	// 否则旧记录会把刚被清掉的 detailHold 又写回去。挂载时不能清：那是重启后恢复详情的依据。
+	const previousSessionOverrideRef = useRef(sessionOverride);
+	useEffect(() => {
+		if (previousSessionOverrideRef.current === sessionOverride) return;
+		previousSessionOverrideRef.current = sessionOverride;
+		setManual(readTranscriptDisclosure(sessionId, disclosureKey));
+		setDetailHoldOpen(readTranscriptDisclosure(sessionId, detailHoldKey) === true);
+		setExpandedDetails(new Map());
+	}, [sessionOverride, disclosureKey, detailHoldKey, sessionId]);
 	useEffect(() => {
 		if (!collapsed) return;
 		if (sessionOverride !== undefined) return;
@@ -6527,11 +6551,18 @@ export function App() {
 			if (selection.type !== "agent") return;
 			const slot = selectedWorkItem?.agentSlots.find((candidate) => candidate.role === selection.role);
 			const agentId = slot?.currentInstanceId;
-			const sessionId = (agentId ? agentSessionSnapshots[agentId]?.sessionId : undefined) ?? "pending";
+			const sessionId =
+				((agentId ? agentSessionSnapshots[agentId]?.sessionId : undefined) ?? selectedPiSessionIdRef.current) ||
+				"pending";
 			if (!agentId) return;
 			event.preventDefault();
 			const next = !(readToolOutputExpanded(sessionId) ?? false);
 			writeToolOutputExpanded(sessionId, next);
+			// 与 Pi setToolsExpanded 一致：全局切换覆盖所有人工展开/收起。以前人工 pin（手动点过的卡）
+			// 优先级高于全局覆盖，按 Ctrl+O 会对这些卡完全没反应，而且覆盖被持久化后完成态自动折叠
+			// 也被绕开、整段坏掉。这里切换时清掉本会话全部人工披露状态，只保留全局覆盖键；
+			// 之后手动点某张卡重新 pin，只影响那一张，下一次 Ctrl+O 再统一覆盖。
+			clearTranscriptDisclosuresExcept(sessionId, TOOL_OUTPUT_EXPANDED_DISCLOSURE_KEY);
 		};
 		window.addEventListener("keydown", handleKeyDown);
 		return () => window.removeEventListener("keydown", handleKeyDown);
@@ -8073,23 +8104,25 @@ export function App() {
 					<AppIcon name="plus" />
 					{project ? "打开其他项目" : "打开项目"}
 				</button>
-				<SessionExplorer
-					recentSessions={sidebarCatalog.recentSessions}
-					projectGroups={sidebarCatalog.projectGroups}
-					expandedProjectKeys={expandedSidebarProjectKeys}
-					busy={sessionExplorerInteractionBusy(piSessionBusy, piSessionSwitchingId)}
-					onToggleProject={toggleSidebarProject}
-					onSelectSession={selectSidebarSession}
-					onNewSession={() => void createPiSession()}
-					onRenameSession={renameSidebarSession}
-					onDeleteSession={deleteSidebarSession}
-					onForgetProject={(group) => {
-						const recent = recentProjectForRoot(group.rootPath);
-						if (recent) void forgetRecentProject(recent);
-					}}
-					onCloseProject={() => void closeCurrentProject()}
-					onMoveProject={(fromRoot, toRoot) => void moveRecentProject(fromRoot, toRoot)}
-				/>
+				<div className="sidebar-scroll">
+					<SessionExplorer
+						recentSessions={sidebarCatalog.recentSessions}
+						projectGroups={sidebarCatalog.projectGroups}
+						expandedProjectKeys={expandedSidebarProjectKeys}
+						busy={sessionExplorerInteractionBusy(piSessionBusy, piSessionSwitchingId)}
+						onToggleProject={toggleSidebarProject}
+						onSelectSession={selectSidebarSession}
+						onNewSession={() => void createPiSession()}
+						onRenameSession={renameSidebarSession}
+						onDeleteSession={deleteSidebarSession}
+						onForgetProject={(group) => {
+							const recent = recentProjectForRoot(group.rootPath);
+							if (recent) void forgetRecentProject(recent);
+						}}
+						onCloseProject={() => void closeCurrentProject()}
+						onMoveProject={(fromRoot, toRoot) => void moveRecentProject(fromRoot, toRoot)}
+					/>
+				</div>
 				<div className="sidebar-footer">
 					<button type="button" onClick={() => void openSettings()}>
 						<AppIcon name="settings" /> <span>设置</span>

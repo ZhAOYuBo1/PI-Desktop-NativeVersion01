@@ -237,18 +237,49 @@ function InlineCode({ node: _node, className, children, ...rest }: ComponentProp
 	);
 }
 
-// 消息里的链接一律拦截默认跳转，交给系统浏览器打开，避免整个渲染进程被导航走。
+function fileUrlToPath(value: string): string {
+	try {
+		const parsed = new URL(value);
+		const pathname = decodeURIComponent(parsed.pathname);
+		return /^\/[A-Za-z]:\//.test(pathname) ? pathname.slice(1) : pathname;
+	} catch {
+		return value.replace(/^file:\/\//i, "");
+	}
+}
+
+/**
+ * 消息里的链接一律拦截默认跳转，避免整个渲染进程被导航走。
+ * 工作区相对/绝对文件路径当文件打开（和行内代码 chip 一样进右侧文件视图）：
+ * 以前相对路径直接挂在 <a href> 上会相对 app.asar 里的 index.html 解析，
+ * 点了要么没反应要么打开不存在的路径。其余 http(s)/mailto 交给系统浏览器。
+ */
 function Anchor({ node: _node, href, children, ...rest }: ComponentProps<"a"> & { node?: unknown }) {
+	const fileActions = useContext(MessageFileOpenContext);
 	const url = typeof href === "string" ? href : "";
+	let decoded = url;
+	try {
+		decoded = decodeURIComponent(url);
+	} catch {}
+	const isFileUrl = /^file:/i.test(decoded);
+	const rawPath = (isFileUrl ? fileUrlToPath(decoded) : (decoded.split("#")[0] ?? "")).replace(/^\.\//, "");
+	const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(rawPath) && !/^[A-Za-z]:[\\/]/.test(rawPath);
+	const isWorkspaceFile = Boolean(
+		fileActions && rawPath && !rawPath.includes("?") && !hasScheme && (isFileUrl || looksLikeFilePath(rawPath)),
+	);
 	return (
 		<a
 			{...rest}
-			href={url}
+			href={isWorkspaceFile ? "#" : url}
 			target="_blank"
 			rel="noopener noreferrer"
+			title={isWorkspaceFile ? rawPath.replaceAll("\\", "/") : undefined}
 			onClick={(event) => {
 				event.preventDefault();
-				if (/^(https?:|mailto:)/i.test(url)) openExternalLink(url);
+				if (isWorkspaceFile && fileActions) {
+					fileActions.onOpenFile(rawPath);
+				} else if (/^(https?:|mailto:)/i.test(url)) {
+					openExternalLink(url);
+				}
 			}}
 		>
 			{children}

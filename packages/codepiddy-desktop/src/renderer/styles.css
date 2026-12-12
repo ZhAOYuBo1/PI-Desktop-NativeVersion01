@@ -2729,7 +2729,8 @@ button { color: inherit; }
   .tool-block { animation: none; }
 }
 .message-rich-text p { margin: 0 0 var(--cp-space-md); white-space: pre-wrap; overflow-wrap: anywhere; }
-.message-rich-text a { overflow-wrap: anywhere; }
+.message-rich-text a,
+.message-rich-text a:visited { overflow-wrap: anywhere; color: var(--cp-accent); }
 .message-rich-text p:last-child { margin-bottom: 0; }
 .message-rich-text h1,
 .message-rich-text h2,
@@ -3185,7 +3186,21 @@ button { color: inherit; }
 */
 
 ::selection { background: var(--cp-surface-inset); color: var(--cp-ink); }
-* { scrollbar-color: var(--cp-ink-muted) transparent; scrollbar-width: thin; }
+* { scrollbar-color: color-mix(in oklab, var(--cp-ink-muted) 38%, transparent) transparent; scrollbar-width: thin; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--cp-ink-muted) 38%, transparent);
+  background-clip: padding-box;
+  border: 3px solid transparent;
+  border-radius: 8px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--cp-ink-muted) 55%, transparent);
+  background-clip: padding-box;
+  border: 3px solid transparent;
+}
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-corner { background: transparent; }
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
@@ -4012,7 +4027,7 @@ textarea:focus-visible,
 
 .terminal-host .xterm .xterm-viewport {
   background: var(--cp-surface);
-  scrollbar-color: var(--cp-ink-muted) transparent;
+  scrollbar-color: color-mix(in oklab, var(--cp-ink-muted) 38%, transparent) transparent;
   scrollbar-width: thin;
 }
 
@@ -5961,6 +5976,17 @@ body {
   background: linear-gradient(transparent, color-mix(in oklab, var(--cp-surface-rail) 45%, transparent) 38%);
 }
 
+/* 品牌行 / 搜索 / 打开项目固定在顶部，只有会话列表区域滚动；以前整个侧栏一起滚时品牌行会滑到
+   Windows 标题栏底下，和标题栏的 CodePIddy 文字叠成重影。overlay 模式下标题栏已有标题，侧栏内
+   的品牌标题就不再显示（两个按钮右对齐）。 */
+.sidebar { display: flex; flex-direction: column; overflow: hidden; }
+.sidebar .brand-row,
+.sidebar .sidebar-search,
+.sidebar .new-action { flex: none; }
+.sidebar-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.app-shell.windows-overlay .brand-title { display: none; }
+.app-shell.windows-overlay .brand-row { justify-content: flex-end; }
+
 @media (max-width: 940px) {
   .sidebar {
     width: min(var(--sidebar-width, 240px), 240px);
@@ -6058,6 +6084,10 @@ body {
   display: block;
   width: 100%;
   margin: 0;
+  /* 必须和底下 echo 层一致：粘贴含 Tab 的大段文本时，两边 tab-size 不一致会让折行位置错开、
+     光标和可见文字对不齐。 */
+  tab-size: 4;
+  overflow-wrap: break-word;
   color: transparent;
   caret-color: var(--cp-ink);
   font-family: var(--cp-font-ui);
@@ -8177,33 +8207,6 @@ body {
   margin-top: var(--cp-space-xs);
 }
 
-.stream-cursor {
-  display: inline-block;
-  width: 2px;
-  height: 1.05em;
-  margin-left: 2px;
-  vertical-align: -0.12em;
-  background: var(--cp-accent);
-  animation: transcript-cursor-blink 1s steps(1, end) infinite;
-}
-
-@keyframes transcript-cursor-blink {
-  0%,
-  45% {
-    opacity: 1;
-  }
-
-  46%,
-  100% {
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .stream-cursor {
-    animation: none;
-  }
-}
 
 .settings-card-heading > h2 { margin: 0; }
 

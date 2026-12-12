@@ -1,4 +1,4 @@
-import { memo, useContext, useEffect, useState } from "react";
+import { memo, useContext, useEffect, useRef, useState } from "react";
 import { CodemodeDetailsView } from "./CodemodeDetailsView.tsx";
 import { ProcessDetailViewContext } from "./process-detail-view.ts";
 import { StateBlock } from "./state-block.tsx";
@@ -82,6 +82,8 @@ export const ToolCallCard = memo(function ToolCallCard({
 	revealSearchMatch?: boolean;
 }) {
 	const disclosureKey = `${item.id}:tool`;
+	const showAllDisclosureKey = `${disclosureKey}:show-all`;
+	const toolOutputOverride = useToolOutputExpandedOverride(sessionId);
 	const [pin, setPin] = useState<ToolPinMode>(() => {
 		const stored = readTranscriptDisclosure(sessionId, disclosureKey);
 		return stored === undefined ? "auto" : stored ? "pinned-open" : "pinned-closed";
@@ -90,13 +92,20 @@ export const ToolCallCard = memo(function ToolCallCard({
 		const stored = readTranscriptDisclosure(sessionId, disclosureKey);
 		setPin(stored === undefined ? "auto" : stored ? "pinned-open" : "pinned-closed");
 	}, [disclosureKey, sessionId]);
+	// Ctrl+O 会清掉全部 pin 并切换全局覆盖；覆盖变化时重新读存储，让被清掉的 pin 真正失效。
+	const previousToolOutputOverrideRef = useRef(toolOutputOverride);
+	useEffect(() => {
+		if (previousToolOutputOverrideRef.current === toolOutputOverride) return;
+		previousToolOutputOverrideRef.current = toolOutputOverride;
+		const stored = readTranscriptDisclosure(sessionId, disclosureKey);
+		setPin(stored === undefined ? "auto" : stored ? "pinned-open" : "pinned-closed");
+		setShowAll(readTranscriptDisclosure(sessionId, showAllDisclosureKey) === true);
+	}, [disclosureKey, sessionId, showAllDisclosureKey, toolOutputOverride]);
 	const processDetailView = useContext(ProcessDetailViewContext);
-	const showAllDisclosureKey = `${disclosureKey}:show-all`;
 	const [showAll, setShowAll] = useState(() => readTranscriptDisclosure(sessionId, showAllDisclosureKey) === true);
 	useEffect(() => {
 		setShowAll(readTranscriptDisclosure(sessionId, showAllDisclosureKey) === true);
 	}, [sessionId, showAllDisclosureKey]);
-	const toolOutputOverride = useToolOutputExpandedOverride(sessionId);
 	const expanded = revealSearchMatch || resolveToolExpanded(pin, item.status, toolOutputOverride);
 	useEffect(() => {
 		processDetailView?.reportExpanded(disclosureKey, expanded, pin === "pinned-open");

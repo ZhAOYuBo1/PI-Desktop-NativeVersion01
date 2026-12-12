@@ -2059,6 +2059,18 @@ class AgentManager {
 			event: { type: "process_recovery_start", attempt: 1, manual: true },
 		});
 		const current = this.processes.get(agent.id);
+		// 在停掉旧进程之前记下它当前所在会话；重连要恢复的就是这个会话，
+		// 不能走 --continue（会跳到同目录最近修改的会话，当前看的旧会话会被顶掉）。
+		let resumeSessionPath = current ? (this.runtimeSessionByProcess.get(current)?.sessionPath ?? "") : "";
+		if (current && !resumeSessionPath) {
+			try {
+				const stateResponse = await current.getState();
+				const state = isRecord(stateResponse.data) ? stateResponse.data : {};
+				if (typeof state.sessionFile === "string" && state.sessionFile) {
+					resumeSessionPath = path.resolve(state.sessionFile);
+				}
+			} catch {}
+		}
 		const pending = firstPendingExtensionRequest(this.pendingExtensionUiRequests.get(agent.id));
 		if (current && pending) await current.respondToExtensionUi({ id: pending.requestId, cancelled: true });
 		this.pendingExtensionUiRequests.delete(agent.id);
@@ -2067,7 +2079,9 @@ class AgentManager {
 		if (current) await current.stop();
 		if (agent.role !== "requirement-analysis") await this.writeLeases.release(agent.projectId, agent.id);
 		try {
-			const process = await this.ensureProcess(agent);
+			const process = resumeSessionPath
+				? await this.ensureSessionProcess(agent, resumeSessionPath)
+				: await this.ensureProcess(agent);
 			await this.persistCurrentSession(agent, process);
 			await this.registry.setStatus(agent, "idle");
 			this.broadcast({
@@ -2227,7 +2241,16 @@ class AgentManager {
 			this.processes.delete(agent.id);
 			this.processAgents.delete(agent.id);
 		}
-		return this.processStarts.run(agent.id, () => this.startProcess(agent));
+		return this.processStarts.run(agent.id, async () => {
+			// 进程不在时不要直接 --continue：那会恢复同目录最近的会话，用户当前选的旧会话会被
+			// 最近会话顶掉（手动重连、重启后激活、进程死后 prompt 走这里时都会串会话）。
+			// 先按已持久化的选中会话 id 找文件，找不到才回落到 --continue 的原行为。
+			const selectedSessionId = await readSelectedSessionId(agent.sessionDirectory);
+			const selectedPath = selectedSessionId
+				? await findSessionFileById(agent.sessionDirectory, selectedSessionId)
+				: null;
+			return this.startProcess(agent, selectedPath ?? undefined);
+		});
 	}
 
 	/**

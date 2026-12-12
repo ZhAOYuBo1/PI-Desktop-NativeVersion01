@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	clearTranscriptDisclosurePrefix,
+	clearTranscriptDisclosuresExcept,
 	readTranscriptDisclosure,
 	readTranscriptScrollState,
 	writeTranscriptDisclosure,
@@ -46,6 +47,21 @@ describe("transcript view state", () => {
 		expect(readTranscriptDisclosure("session-a", "tool-1:tool:show-all", storage)).toBeUndefined();
 		expect(readTranscriptDisclosure("session-a", "assistant-1:text:0:code:abc:collapsed", storage)).toBeUndefined();
 		expect(readTranscriptDisclosure("session-a", "tool-2:tool", storage)).toBe(true);
+	});
+
+	it("clears every disclosure except the preserved key (Ctrl+O global toggle)", () => {
+		const storage = new MemoryStorage();
+		writeTranscriptDisclosure("session-a", "tool-1:tool", true, storage);
+		writeTranscriptDisclosure("session-a", "process:process-tool-1", false, storage);
+		writeTranscriptDisclosure("session-a", "__toolOutputExpanded__", true, storage);
+		writeTranscriptDisclosure("session-b", "tool-1:tool", true, storage);
+
+		clearTranscriptDisclosuresExcept("session-a", "__toolOutputExpanded__", storage);
+
+		expect(readTranscriptDisclosure("session-a", "tool-1:tool", storage)).toBeUndefined();
+		expect(readTranscriptDisclosure("session-a", "process:process-tool-1", storage)).toBeUndefined();
+		expect(readTranscriptDisclosure("session-a", "__toolOutputExpanded__", storage)).toBe(true);
+		expect(readTranscriptDisclosure("session-b", "tool-1:tool", storage)).toBe(true);
 	});
 
 	it("rehydrates a child-held process group after restart", () => {
