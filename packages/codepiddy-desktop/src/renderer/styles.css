@@ -5977,8 +5977,8 @@ body {
 }
 
 /* 品牌行 / 搜索 / 打开项目固定在顶部，只有会话列表区域滚动；以前整个侧栏一起滚时品牌行会滑到
-   Windows 标题栏底下，和标题栏的 CodePIddy 文字叠成重影。品牌只在侧栏品牌行显示一份，
-   顶部标题栏只留空的拖动条，不再画第二份标题。 */
+   Windows 标题栏底下，和标题栏的 CodePIddy 文字叠成重影。品牌行固定不滚后，侧栏品牌标题
+   和顶部标题栏的标题各就其位，不再重叠。 */
 .sidebar { display: flex; flex-direction: column; overflow: hidden; }
 .sidebar .brand-row,
 .sidebar .sidebar-search,
