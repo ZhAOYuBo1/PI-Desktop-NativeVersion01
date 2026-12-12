@@ -5977,15 +5977,13 @@ body {
 }
 
 /* 品牌行 / 搜索 / 打开项目固定在顶部，只有会话列表区域滚动；以前整个侧栏一起滚时品牌行会滑到
-   Windows 标题栏底下，和标题栏的 CodePIddy 文字叠成重影。overlay 模式下标题栏已有标题，侧栏内
-   的品牌标题就不再显示（两个按钮右对齐）。 */
+   Windows 标题栏底下，和标题栏的 CodePIddy 文字叠成重影。品牌只在侧栏品牌行显示一份，
+   顶部标题栏只留空的拖动条，不再画第二份标题。 */
 .sidebar { display: flex; flex-direction: column; overflow: hidden; }
 .sidebar .brand-row,
 .sidebar .sidebar-search,
 .sidebar .new-action { flex: none; }
 .sidebar-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
-.app-shell.windows-overlay .brand-title { display: none; }
-.app-shell.windows-overlay .brand-row { justify-content: flex-end; }
 
 @media (max-width: 940px) {
   .sidebar {

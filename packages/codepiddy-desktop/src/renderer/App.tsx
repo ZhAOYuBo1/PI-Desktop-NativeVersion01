@@ -8050,12 +8050,7 @@ export function App() {
 			className={`app-shell${useWindowOverlay ? " windows-overlay" : ""}${useWindowMaterial ? " window-material" : ""}${sidebarVisible ? "" : " sidebar-collapsed"}`}
 			style={{ "--sidebar-width": `${sidebarWidth}px` } as CSSProperties}
 		>
-			{useWindowOverlay ? (
-				<header className="app-titlebar">
-					<img src="./codepiddy-icon.png" alt="" />
-					<span>CodePIddy</span>
-				</header>
-			) : null}
+			{useWindowOverlay ? <header className="app-titlebar" /> : null}
 			<aside
 				className="sidebar"
 				aria-hidden={sidebarVisible ? undefined : true}
