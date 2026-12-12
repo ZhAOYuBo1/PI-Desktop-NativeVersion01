@@ -4,7 +4,7 @@
 
 审计对象：`@earendil-works/pi-coding-agent` 1.9.0
 
-> 历史审计。当前内置 runtime 与最新兼容边界见 [pi-1.9.0-client-audit.md](./pi-1.9.0-client-audit.md)。
+> 历史审计。当前内置 runtime 与最新兼容边界见 [pi-1.10.0-client-audit.md](./pi-1.10.0-client-audit.md)。
 
 ## 结论
 

@@ -1150,7 +1150,24 @@ export class AgentSession {
     }
     /** Current effective system prompt, including changes not yet sent to the model. */
     get systemPrompt() {
-        return buildSystemPrompt(this._runSystemPromptOptions ?? this._baseSystemPromptOptions);
+        return buildSystemPrompt({
+            ...(this._runSystemPromptOptions ?? this._baseSystemPromptOptions),
+            model: this._promptModel(),
+        });
+    }
+    /** The model section's identity: always the model the next request goes to. */
+    _promptModel() {
+        const { id, name, provider } = this.agent.state.model;
+        return { id, name, provider };
+    }
+    /**
+     * The live base prompt options, set to name the model the next request goes to. A model switch does not rebuild
+     * them, so `before_agent_start` and `getSystemPromptOptions()` would otherwise show the model of the last rebuild,
+     * and a prompt an extension builds from them would send it.
+     */
+    _currentBaseSystemPromptOptions() {
+        this._baseSystemPromptOptions.model = this._promptModel();
+        return this._baseSystemPromptOptions;
     }
     /** Current retry attempt (0 if not retrying) */
     get retryAttempt() {
@@ -1391,6 +1408,7 @@ export class AgentSession {
             appendSystemPrompt,
             selectedTools: validToolNames,
             hiddenTools: [...this._hiddenDeclarations],
+            model: this._promptModel(),
             toolSnippets,
             toolGuidelines: Object.fromEntries(this._toolPromptGuidelines),
         });
@@ -1409,6 +1427,8 @@ export class AgentSession {
         options.selectedTools = this._applyToolLoadout(options.selectedTools).map((tool) => tool.name);
         // The tool list and rules must match the declarations the request carries.
         options.hiddenTools = [...this._hiddenDeclarations];
+        // The model may have changed since the options were built (setModel, cycleModel, extensions).
+        options.model = this._promptModel();
         const sections = diffSystemPromptSections(getCurrentSystemMessage(messages)?.sections ?? {}, buildSystemPromptSections(options));
         return sections ? { role: "system", content: "", sections, timestamp: Date.now() } : undefined;
     }
@@ -1572,7 +1592,7 @@ export class AgentSession {
             await this._checkCompaction(lastAssistant, false);
         }
         const selectedToolsBefore = this._baseSystemPromptOptions.selectedTools;
-        const result = await this._extensionRunner.emitBeforeAgentStart(trigger, this._baseSystemPromptOptions);
+        const result = await this._extensionRunner.emitBeforeAgentStart(trigger, this._currentBaseSystemPromptOptions());
         // Handlers may edit event.systemPromptOptions.selectedTools or call setActiveTools(),
         // which updates the live loadout instead. An explicit edit wins; otherwise the live
         // loadout is authoritative, so a setActiveTools() call is not undone here.
@@ -2982,7 +3002,7 @@ export class AgentSession {
                 })();
             },
             getSystemPrompt: () => this.systemPrompt,
-            getSystemPromptOptions: () => this._baseSystemPromptOptions,
+            getSystemPromptOptions: () => this._currentBaseSystemPromptOptions(),
             executeTool: (callerId, name, args, options) => this._executeNestedToolCall(callerId, name, args, options),
             getCallableTools: () => this._getCallableTools(),
         }, {

@@ -13,7 +13,7 @@ import { createEventBus } from "../event-bus.js";
 import { execCommand } from "../exec.js";
 import { McpServerRegistry, validateMcpServerConfig } from "../mcp-servers.js";
 import { readPiManifest } from "../pi-manifest.js";
-import { createSyntheticSourceInfo, getSyntheticPathSource, isSyntheticPath } from "../source-info.js";
+import { createSyntheticSourceInfo, getResourcePathKey, getSyntheticPathSource, isSyntheticPath, } from "../source-info.js";
 import { time } from "../timings.js";
 const require = createRequire(import.meta.url);
 const isNodeSeaBinary = ("sea" in process.features && process.features.sea === true) ||
@@ -141,6 +141,7 @@ export function createExtensionRuntime() {
         pendingProviderRegistrations: [],
         pendingNativeProviderRegistrations: [],
         mcpServers: new McpServerRegistry(),
+        pendingNamespaces: new Map(),
         pendingVirtualModelRegistrations: [],
         createContext: notInitialized,
         assertActive,
@@ -350,6 +351,21 @@ function createExtensionAPI(extension, runtime, cwd, eventBus) {
         getAllTools() {
             assertActive();
             return runtime.getAllTools();
+        },
+        registerPendingNamespace(namespace, ready) {
+            assertActive();
+            const entry = { namespace, ready: ready.then(() => undefined) };
+            runtime.pendingNamespaces.set(namespace.name, entry);
+            // A later declaration of the name replaced this one; its end is the later one's. Readers see a failure.
+            const end = () => {
+                if (runtime.pendingNamespaces.get(namespace.name) === entry)
+                    runtime.pendingNamespaces.delete(namespace.name);
+            };
+            entry.ready.then(end, end);
+        },
+        getPendingNamespaces() {
+            assertActive();
+            return [...runtime.pendingNamespaces.values()];
         },
         getSettings() {
             assertActive();
@@ -698,9 +714,9 @@ export async function discoverAndLoadExtensions(configuredPaths, cwd, agentDir =
     const seen = new Set();
     const addPaths = (paths) => {
         for (const p of paths) {
-            const resolved = path.resolve(p);
-            if (!seen.has(resolved)) {
-                seen.add(resolved);
+            const pathKey = getResourcePathKey(p);
+            if (!seen.has(pathKey)) {
+                seen.add(pathKey);
                 allPaths.push(p);
             }
         }

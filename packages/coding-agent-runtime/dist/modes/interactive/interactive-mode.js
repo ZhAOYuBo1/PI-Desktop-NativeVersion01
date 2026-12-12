@@ -61,7 +61,7 @@ import { CustomEntryComponent } from "./components/custom-entry.js";
 import { CustomMessageComponent } from "./components/custom-message.js";
 import { DynamicBorder } from "./components/dynamic-border.js";
 import { EarendilAnnouncementComponent } from "./components/earendil-announcement.js";
-import { playArmin3d, playPiLogo3d } from "./components/easter-egg-3d.lazy.js";
+import { playArmin3d, playPiLogo3d, playRadius3d } from "./components/easter-egg-3d.lazy.js";
 import { ExtensionEditorComponent } from "./components/extension-editor.js";
 import { ExtensionInputComponent } from "./components/extension-input.js";
 import { ExtensionSelectorComponent } from "./components/extension-selector.js";
@@ -236,6 +236,8 @@ function llamaCppPostLoginGuidance(actionLabel, availableModelCount) {
         };
 }
 const RADIUS_LOGIN_INTRO = "Radius is a service crafted for Pi by the builders of Pi, Earendil Works";
+// The Pi to Radius intro (easter-egg-radius.ts) is off: it plays neither on startup nor through /radius.
+const RADIUS_INTRO_ENABLED = false;
 const AUTH_TYPE_ORDER = { oauth: 0, api_key: 1 };
 function createFuzzyAutocompleteItems(items, prefix, getSearchText, toAutocompleteItem, getPenalty) {
     const filtered = fuzzyFilter(items, prefix, getSearchText, getPenalty);
@@ -907,6 +909,10 @@ export class InteractiveMode {
         await this.updateAvailableProviderCount();
         // Flush the completed startup state before loading the remaining syntax grammars.
         this.ui.renderNow();
+        // The Pi to Radius morph plays once. It needs fullscreen mode, so other modes leave it for a later start.
+        if (RADIUS_INTRO_ENABLED && !this.settingsManager.getRadiusIntroShown() && this.playRadius()) {
+            this.settingsManager.setRadiusIntroShown();
+        }
         void loadAllHighlightLanguages().then(() => {
             if (!this.isInitialized)
                 return;
@@ -2840,6 +2846,11 @@ export class InteractiveMode {
             }
             if (text === "/arminsayshi") {
                 this.handleArminSaysHi();
+                this.editor.setText("");
+                return;
+            }
+            if (RADIUS_INTRO_ENABLED && text === "/radius") {
+                this.playRadius();
                 this.editor.setText("");
                 return;
             }
@@ -6115,6 +6126,17 @@ export class InteractiveMode {
         this.chatContainer.addChild(new Spacer(1));
         this.chatContainer.addChild(new ArminComponent(this.ui));
         this.ui.requestRender();
+    }
+    /** Plays the Pi to Radius easter egg. It offers the Radius login only when Radius is not signed in yet. */
+    playRadius() {
+        if (this.session.modelRuntime.getProviderAuthStatus(RADIUS_PROVIDER_ID).configured) {
+            return playRadius3d(this.renderer, undefined);
+        }
+        return playRadius3d(this.renderer, () => {
+            this.handleLoginCommand(RADIUS_PROVIDER_ID).catch((error) => {
+                this.showError(`Radius login failed: ${error instanceof Error ? error.message : String(error)}`);
+            });
+        });
     }
     handleDementedDelves() {
         this.chatContainer.addChild(new Spacer(1));

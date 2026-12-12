@@ -1,5 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
+import { getPathComparisonKey } from "../../utils/paths.js";
 const fileMutationQueues = new Map();
 let registrationQueue = Promise.resolve();
 function isMissingPathError(error) {
@@ -8,14 +9,16 @@ function isMissingPathError(error) {
         "code" in error &&
         (error.code === "ENOENT" || error.code === "ENOTDIR"));
 }
+// Platform casing too: a file that does not exist yet has no real path, so on
+// Windows `a.txt` and `A.txt` would otherwise get separate queues for one file.
 async function getMutationQueueKey(filePath) {
     const resolvedPath = resolve(filePath);
     try {
-        return await realpath(resolvedPath);
+        return getPathComparisonKey(await realpath(resolvedPath));
     }
     catch (error) {
         if (isMissingPathError(error)) {
-            return resolvedPath;
+            return getPathComparisonKey(resolvedPath);
         }
         throw error;
     }

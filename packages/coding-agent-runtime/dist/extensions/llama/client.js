@@ -177,10 +177,18 @@ export class LlamaClient {
         const payload = await this.request(`/props${query}`, { signal: options.signal });
         if (typeof payload !== "object" || payload === null)
             return {};
-        const { models_autoload: modelsAutoload, chat_template: chatTemplate } = payload;
+        const { models_autoload: modelsAutoload, chat_template: chatTemplate, chat_template_caps: caps, } = payload;
+        const levels = typeof caps === "object" && caps !== null
+            ? caps.reasoning_effort_levels
+            : undefined;
         return {
             ...(typeof modelsAutoload === "boolean" ? { models_autoload: modelsAutoload } : {}),
             ...(typeof chatTemplate === "string" ? { chat_template: chatTemplate } : {}),
+            ...(Array.isArray(levels) && {
+                chat_template_caps: {
+                    reasoning_effort_levels: levels.filter((level) => typeof level === "string"),
+                },
+            }),
         };
     }
     async load(model, signal) {

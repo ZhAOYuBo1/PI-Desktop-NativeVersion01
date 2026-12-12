@@ -20,7 +20,7 @@ CodePIddy 是一个基于 Pi 的桌面编码工作台：管理项目、工作项
 
 ## Positioning
 
-把 Agent 的工作过程放进一个安静、耐看、信息密度合适的桌面工作台里。当前内置 Pi 1.9.0，
+把 Agent 的工作过程放进一个安静、耐看、信息密度合适的桌面工作台里。当前内置 Pi 1.10.0，
 客户端的模型、Session、Package、Codemode、诊断和成本语义都以该 runtime 为准。
 
 ## Brand Personality

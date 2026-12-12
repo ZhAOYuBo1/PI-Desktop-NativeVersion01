@@ -5,7 +5,7 @@
 ## 如何续接
 
 1. 读 [PRODUCT.md](../../PRODUCT.md)、[DESIGN.md](../../DESIGN.md)、[ui-component-rules.md](./ui-component-rules.md)。
-2. 读 [pi-1.9.0-client-audit.md](./pi-1.9.0-client-audit.md)，确认当前 Pi 版本和兼容边界。
+2. 读 [pi-1.10.0-client-audit.md](./pi-1.10.0-client-audit.md)，确认当前 Pi 版本和兼容边界。
 3. 做消息页改动时读 [desktop-transcript-optimization.md](./desktop-transcript-optimization.md)。
 4. 做视觉对齐时读 [reference-pi-desktop.md](./reference-pi-desktop.md)、[reference-dsh-effort-dial.md](./reference-dsh-effort-dial.md)、[reference-dsh-workbench.md](./reference-dsh-workbench.md)。
 5. 先运行 `git status`；多个 session 可能同时修改仓库，只提交本 session 明确修改的文件。
@@ -13,8 +13,8 @@
 ## 当前基线
 
 - 客户端版本：`v0.3.1`。
-- 内置 Pi runtime：`1.9.0`。
-- Pi 1.2-1.9 的桌面客户端影响项已完成审计，最新兼容补漏见 `pi-1.9.0-client-audit.md`。
+- 内置 Pi runtime：`1.10.0`。
+- Pi 1.2-1.10 的桌面客户端影响项已完成审计，最新兼容补漏见 `pi-1.10.0-client-audit.md`。
 - 主参考项目是 PI-Desktop；只迁移界面结构和交互原则，不复制 Pi core 行为。
 - 文件搜索和终端多标签已取消，不再推进。
 - T15 长会话窗口化 + minimap 继续搁置，当前不阻塞发布。

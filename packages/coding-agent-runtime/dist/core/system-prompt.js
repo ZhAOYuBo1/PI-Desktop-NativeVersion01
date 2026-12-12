@@ -17,6 +17,7 @@ export function normalizeBuildSystemPromptOptions(input) {
         promptGuidelines: [...(input.promptGuidelines ?? [])],
         appendSystemPrompt: input.appendSystemPrompt ?? "",
         sections: { ...(input.sections ?? {}) },
+        model: input.model ? { ...input.model } : undefined,
         cwd: input.cwd,
         contextFiles: (input.contextFiles ?? []).map((file) => ({ ...file })),
         skills: (input.skills ?? []).map((skill) => ({ ...skill })),
@@ -64,10 +65,14 @@ function buildRules(selectedTools, toolGuidelines, promptGuidelines) {
     addRule("Show file paths clearly when working with files");
     return rules.map((rule) => `- ${rule}`).join("\n");
 }
+function renderModel({ id, name, provider }) {
+    const details = name === id ? `provider: ${provider}` : `id: ${id}, provider: ${provider}`;
+    return `You are powered by the model ${name} (${details}).`;
+}
 /** Build the ordered, independently replaceable sections of the structured system prompt. */
 export function buildSystemPromptSections(input) {
     const options = normalizeBuildSystemPromptOptions(input);
-    const { customPrompt, selectedTools, hiddenTools, toolSnippets, toolGuidelines, promptGuidelines, appendSystemPrompt, sections: customSections, cwd, contextFiles, skills, } = options;
+    const { customPrompt, selectedTools, hiddenTools, toolSnippets, toolGuidelines, promptGuidelines, appendSystemPrompt, sections: customSections, model, cwd, contextFiles, skills, } = options;
     for (const name of Object.keys(customSections)) {
         if (!SYSTEM_PROMPT_SECTION_NAME.test(name) || name === "preamble") {
             throw new Error(`Invalid system prompt section name: ${name}`);
@@ -106,6 +111,9 @@ export function buildSystemPromptSections(input) {
         if (skillsPrompt)
             promptSections.skills = skillsPrompt;
     }
+    // Some models (Qwen4) reason far less on agent turns when the prompt does not name them.
+    if (model)
+        promptSections.model = renderModel(model);
     promptSections.cwd = cwd.replace(/\\/g, "/");
     for (const [name, content] of Object.entries(customSections)) {
         if (content)

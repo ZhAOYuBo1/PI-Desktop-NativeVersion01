@@ -1,12 +1,38 @@
 import { backgroundAnsi, colorToRgb, foregroundAnsi, getKeybindings, indexedColor, rgbColor, visibleWidth, } from "@earendil-works/pi-tui";
 import { theme } from "../theme/theme.js";
 import { ARMIN_HEIGHT, ARMIN_WIDTH, isArminPixel } from "./armin.js";
+import { RADIUS_RAINBOW, radiusCaptions, radiusFrame } from "./easter-egg-radius.js";
 import { formatKeyText } from "./keybinding-hints.js";
 const DEPTH = 0.7;
 const FLY_START = 0.1;
 const FLY_DURATION = 1.3;
 /** Braille dots per pixel when a model without an origin appears, growing from a speck at the center. */
 const START_SCALE = 0.1;
+function centeredLabel(row, width, parts) {
+    const text = parts.map((part) => part.text).join("");
+    return {
+        row,
+        start: Math.floor((width - text.length) / 2),
+        text,
+        colors: parts.flatMap((part) => Array.from(part.text, () => part.color)),
+    };
+}
+/** `text` on one row, or on two rows broken at the space nearest its middle. Undefined when that does not fit. */
+function wrapCaption(text, width) {
+    if (text.length <= width)
+        return [text];
+    let split = -1;
+    for (let index = 0; index < text.length; index++) {
+        if (text[index] !== " ")
+            continue;
+        if (split < 0 || Math.abs(index - text.length / 2) < Math.abs(split - text.length / 2))
+            split = index;
+    }
+    if (split < 0)
+        return undefined;
+    const lines = [text.slice(0, split), text.slice(split + 1)];
+    return lines.every((line) => line.length <= width) ? lines : undefined;
+}
 function createModel(columns, rows, pixel, options) {
     const blocks = [];
     for (let row = 0; row < rows; row++) {
@@ -19,12 +45,14 @@ function createModel(columns, rows, pixel, options) {
     return {
         columns,
         rows,
-        blocks,
         cameraDistance: options.cameraDistance,
         radius: Math.hypot(columns / 2, rows / 2, 1 + DEPTH / 2),
         widthShare: options.widthShare,
-        puzzleMoves: (random) => options.puzzleMoves(random, blocks.length),
+        heightShare: 0.96,
         origin: options.origin,
+        // The hint to leave.
+        textRows: { top: 0, bottom: 1 },
+        motion: { kind: "puzzle", blocks, puzzleMoves: (random) => options.puzzleMoves(random, blocks.length) },
     };
 }
 const CORAL = [228, 138, 122];
@@ -39,6 +67,30 @@ function piLogoModel(origin) {
         puzzleMoves: (random) => (random < 0.4 ? 2 : 1),
         origin,
     });
+}
+// The swoop's turquoise, matched to the pi logo's terminal colors.
+const TEAL = [120, 190, 196];
+/** The pi logo turning into the Radius logo. */
+function radiusModel(onLogin) {
+    return {
+        columns: 4,
+        rows: 4,
+        cameraDistance: 10,
+        // Blocks arc toward the camera as they move, up to about 1.3 pixels.
+        radius: Math.hypot(2, 2, 1.3 + DEPTH / 2),
+        widthShare: 0.4,
+        // The reach counts the blocks' arcs toward the camera, which only last while they move; the finished logo is
+        // flat and smaller, so it may take more of the rows.
+        heightShare: 1.35,
+        origin: undefined,
+        // Some air above; the title, a feature on up to two rows, the sign-up offer, and the hint below.
+        textRows: { top: 3, bottom: 10 },
+        motion: {
+            kind: "radius-morph",
+            colors: { coral: CORAL, blue: BLUE, yellow: YELLOW, teal: TEAL },
+            onLogin,
+        },
+    };
 }
 function arminModel(color) {
     return createModel(ARMIN_WIDTH, ARMIN_HEIGHT, (column, row) => (isArminPixel(column, row) ? color : undefined), {
@@ -70,9 +122,9 @@ const PUZZLE_MOVES = [
     [0, 0, -1],
 ];
 /** Block positions after each step of one shuffle cycle, starting at home. Deterministic per cycle. */
-function shuffleSteps(model, cycle) {
+function shuffleSteps(model, motion, cycle) {
     const { columns, rows } = model;
-    let positions = model.blocks.map((block) => block.home);
+    let positions = motion.blocks.map((block) => block.home);
     const steps = [positions];
     const lastMoved = new Set();
     let random = cycle * 7_919 + 1;
@@ -82,7 +134,7 @@ function shuffleSteps(model, cycle) {
         const occupied = new Set(positions.map(key));
         const nextPositions = [...positions];
         const moved = new Set();
-        const moveCount = model.puzzleMoves(next());
+        const moveCount = motion.puzzleMoves(next());
         for (let move = 0; move < moveCount; move++) {
             const candidates = [];
             for (let block = 0; block < positions.length; block++) {
@@ -123,6 +175,8 @@ const WAVE_JITTER = 0.12;
 const DISSOLVE_END = FLY_START + WAVE_SPREAD + WAVE_JITTER + DUST_DURATION;
 const BACKGROUND_FADE = 0.5;
 const EXIT_DURATION = 1.1;
+// The Radius morph rewinds on exit, which takes longer to read.
+const RADIUS_EXIT_DURATION = 2.4;
 // A faint starfield fades in behind the logo once the screen has dissolved.
 const STARS_START = 2.5;
 const STARS_FADE = 2;
@@ -148,6 +202,19 @@ const HINT_FADE = 0.5;
 // Braille dot bits, indexed by row * 2 + column within the 2x4 cell.
 const DOT_BITS = [0x01, 0x08, 0x02, 0x10, 0x04, 0x20, 0x40, 0x80];
 const BRAILLE = Array.from({ length: 256 }, (_, bits) => String.fromCharCode(0x2800 + bits));
+// Captions decode out of braille glyphs of one or two dots, like the dust the screen dissolves into. Characters
+// settle left to right behind a band of CAPTION_SCRAMBLE changing glyphs.
+const CAPTION_DUST = DOT_BITS.flatMap((a) => DOT_BITS.map((b) => BRAILLE[a | b]));
+const CAPTION_SCRAMBLE = 8;
+const CAPTION_GLYPHS_PER_SECOND = 24;
+// Longer features wrap onto two rows.
+const CAPTION_WIDTH = 72;
+// "Radius" in the title shimmers in the logo's colors, as in the /login menu.
+const SHIMMER_CHARS_PER_COLOR = 1.5;
+const SHIMMER_COLORS_PER_SECOND = 1.6;
+// "free usage" runs through the rainbow: hue degrees per character, and per second.
+const RAINBOW_HUE_PER_CHAR = 36;
+const RAINBOW_HUE_PER_SECOND = 240;
 const LIGHT = normalize([-0.45, -0.6, 0.75]);
 const HALF_VECTOR = normalize([LIGHT[0], LIGHT[1], LIGHT[2] + 1]);
 function normalize(v) {
@@ -368,10 +435,27 @@ function spinAngle(time) {
     const phase = spinPhase(time);
     return phase - SPIN_LINGER * Math.sin(phase);
 }
+/** A flat face's color, lit from its camera-space normal. */
+function shadeFace(color, nx, ny, nz, lightBackground) {
+    const diffuse = Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
+    const rim = Math.max(0, nx * 0.8 - nz * 0.3);
+    // On light backgrounds, highlights toward white would vanish, so faces only get darker than the brand colors
+    // there.
+    const specular = lightBackground
+        ? 0
+        : Math.max(0, nx * HALF_VECTOR[0] + ny * HALF_VECTOR[1] + nz * HALF_VECTOR[2]) ** 24 * 0.6 * 255;
+    const light = lightBackground ? Math.min(1, 0.55 + diffuse * 0.45 + rim * 0.1) : 0.45 + diffuse * 0.78 + rim * 0.25;
+    return [
+        Math.min(255, color[0] * light + specular),
+        Math.min(255, color[1] * light + specular),
+        Math.min(255, color[2] * light + specular),
+    ];
+}
 /**
  * Renders the model's blocks into braille cells. Only faces that point at the camera and are not covered by a
- * touching block are drawn. Each face is rasterized over its projected bounds by intersecting each dot's ray
- * with the face's plane, with a depth buffer resolving overlaps. Buffers are reused between frames.
+ * touching block are drawn. Each box face is rasterized over its projected bounds by intersecting each dot's ray
+ * with the face's plane; prism faces are scan-converted from their projected corners. A depth buffer resolves
+ * overlaps between all of them. Buffers are reused between frames.
  */
 class BlockRaster {
     /** Braille dot bits per cell. */
@@ -398,7 +482,7 @@ class BlockRaster {
     constructor(cameraDistance) {
         this.cameraDistance = cameraDistance;
     }
-    render(width, height, pose, boxes, background, haloStrength) {
+    render(width, height, pose, boxes, prisms, background, haloStrength) {
         const dotWidth = width * 2;
         const dotHeight = height * 4;
         if (width !== this.width || height !== this.height) {
@@ -438,13 +522,14 @@ class BlockRaster {
         const origin = [m[6] * cameraDistance, m[7] * cameraDistance, m[8] * cameraDistance];
         const light = isLight(background);
         const faces = this.visibleFaces(m, origin, pose, boxes, dotWidth, dotHeight, light);
-        if (faces.length === 0)
+        const polygons = this.visiblePolygons(m, pose, prisms, dotWidth, dotHeight, light);
+        if (faces.length === 0 && polygons.length === 0)
             return;
         let minX = dotWidth;
         let minY = dotHeight;
         let maxX = -1;
         let maxY = -1;
-        for (const face of faces) {
+        for (const face of [...faces, ...polygons]) {
             minX = Math.min(minX, face.minX);
             minY = Math.min(minY, face.minY);
             maxX = Math.max(maxX, face.maxX);
@@ -489,6 +574,7 @@ class BlockRaster {
                 }
             }
         }
+        this.rasterizePolygons(polygons, faces.length, pose, dotWidth);
         // Shade the hit dots, pack them into braille cells, and reset the dot buffers for the next frame.
         const bits = this.bits;
         const counts = this.counts;
@@ -503,7 +589,7 @@ class BlockRaster {
                 const id = faceIds[index];
                 if (id === 0)
                     continue;
-                const face = faces[id - 1];
+                const face = id <= faces.length ? faces[id - 1] : polygons[id - 1 - faces.length];
                 // Points farther from the camera fade slightly toward the background for depth.
                 const fog = clamp01(0.15 - cameraDistance * (1 - depth[index]) * 0.12) * (light ? 0.5 : 1);
                 faceIds[index] = 0;
@@ -623,6 +709,116 @@ class BlockRaster {
         }
         this.haloDirty = { minX, minY, maxX, maxY };
     }
+    /**
+     * Scan-converts prism faces into the depth buffer, sampling dot centers. Their ids follow the box faces'. A dot's
+     * ray is (t sx, t sy, D (1 - t)) in camera space, the parametrization the box faces use, so depths compare.
+     */
+    rasterizePolygons(polygons, firstId, pose, dotWidth) {
+        const { depth, faceIds, cameraDistance } = this;
+        const crossings = [];
+        for (let polygonIndex = 0; polygonIndex < polygons.length; polygonIndex++) {
+            const polygon = polygons[polygonIndex];
+            const { points, nx, ny, nz, d } = polygon;
+            const numerator = d - nz * cameraDistance;
+            for (let dotY = polygon.minY; dotY <= polygon.maxY; dotY++) {
+                const y = dotY + 0.5;
+                crossings.length = 0;
+                for (let i = 0; i < points.length; i++) {
+                    const [xa, ya] = points[i];
+                    const [xb, yb] = points[(i + 1) % points.length];
+                    if ((ya <= y && yb > y) || (yb <= y && ya > y))
+                        crossings.push(xa + ((y - ya) / (yb - ya)) * (xb - xa));
+                }
+                if (crossings.length < 2)
+                    continue;
+                crossings.sort((a, b) => a - b);
+                const sy = (y - pose.centerY) / pose.scale;
+                for (let k = 0; k + 1 < crossings.length; k += 2) {
+                    // Dots whose centers lie in [left, right), so faces sharing an edge neither overlap nor leave a gap.
+                    const first = Math.max(polygon.minX, Math.ceil(crossings[k] - 0.5));
+                    const last = Math.min(polygon.maxX, Math.ceil(crossings[k + 1] - 0.5) - 1);
+                    let index = dotY * dotWidth + first;
+                    for (let dotX = first; dotX <= last; dotX++, index++) {
+                        const sx = (dotX + 0.5 - pose.centerX) / pose.scale;
+                        const t = numerator / (nx * sx + ny * sy - nz * cameraDistance);
+                        if (t > 0 && t < depth[index]) {
+                            depth[index] = t;
+                            faceIds[index] = firstId + polygonIndex + 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /** The faces of the prisms that point at the camera: front and back faces and one wall per outline edge. */
+    visiblePolygons(m, pose, prisms, dotWidth, dotHeight, lightBackground) {
+        const polygons = [];
+        const cameraDistance = this.cameraDistance;
+        const toCamera = (x, y, z) => [
+            m[0] * x + m[1] * y + m[2] * z,
+            m[3] * x + m[4] * y + m[5] * z,
+            m[6] * x + m[7] * y + m[8] * z,
+        ];
+        const add = (corners, normal, color) => {
+            const [nx, ny, nz] = toCamera(normal[0], normal[1], normal[2]);
+            const [px, py, pz] = corners[0];
+            const d = nx * px + ny * py + nz * pz;
+            // Back faces point away from the camera at (0, 0, cameraDistance).
+            if (nz * cameraDistance - d <= 0)
+                return;
+            let minX = Infinity;
+            let minY = Infinity;
+            let maxX = -Infinity;
+            let maxY = -Infinity;
+            const points = corners.map(([x, y, z]) => {
+                const perspective = (pose.scale * cameraDistance) / (cameraDistance - z);
+                const screenX = pose.centerX + x * perspective;
+                const screenY = pose.centerY + y * perspective;
+                minX = Math.min(minX, screenX);
+                minY = Math.min(minY, screenY);
+                maxX = Math.max(maxX, screenX);
+                maxY = Math.max(maxY, screenY);
+                return [screenX, screenY];
+            });
+            const bounds = {
+                minX: Math.max(0, Math.floor(minX)),
+                minY: Math.max(0, Math.floor(minY)),
+                maxX: Math.min(dotWidth - 1, Math.ceil(maxX)),
+                maxY: Math.min(dotHeight - 1, Math.ceil(maxY)),
+            };
+            if (bounds.maxX < bounds.minX || bounds.maxY < bounds.minY)
+                return;
+            const [red, green, blue] = shadeFace(color, nx, ny, nz, lightBackground);
+            polygons.push({ points, ...bounds, nx, ny, nz, d, red, green, blue });
+        };
+        const half = DEPTH / 2;
+        for (const prism of prisms) {
+            const { outline, z, color } = prism;
+            const front = outline.map(([x, y]) => toCamera(x, y, z + half));
+            const back = outline.map(([x, y]) => toCamera(x, y, z - half));
+            add(front, [0, 0, 1], color);
+            add(back, [0, 0, -1], color);
+            // Outward wall normals depend on the outline's winding: the shoelace sign.
+            let area = 0;
+            for (let i = 0; i < outline.length; i++) {
+                const [xa, ya] = outline[i];
+                const [xb, yb] = outline[(i + 1) % outline.length];
+                area += xa * yb - xb * ya;
+            }
+            const winding = area > 0 ? 1 : -1;
+            for (let i = 0; i < outline.length; i++) {
+                const j = (i + 1) % outline.length;
+                const [xa, ya] = outline[i];
+                const [xb, yb] = outline[j];
+                const length = Math.hypot(xb - xa, yb - ya);
+                if (length < 1e-9)
+                    continue;
+                const normal = [((yb - ya) / length) * winding, (-(xb - xa) / length) * winding, 0];
+                add([front[i], front[j], back[j], back[i]], normal, color);
+            }
+        }
+        return polygons;
+    }
     visibleFaces(m, origin, pose, boxes, dotWidth, dotHeight, lightBackground) {
         const faces = [];
         const cameraDistance = this.cameraDistance;
@@ -676,19 +872,7 @@ class BlockRaster {
                         continue;
                     // Faces are flat, so lighting is computed once per face. The normal in camera space is a
                     // column of the rotation matrix.
-                    const nx = m[a] * side;
-                    const ny = m[3 + a] * side;
-                    const nz = m[6 + a] * side;
-                    const diffuse = Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
-                    const rim = Math.max(0, nx * 0.8 - nz * 0.3);
-                    // On light backgrounds, highlights toward white would vanish, so faces only get darker than
-                    // the brand colors there.
-                    const specular = lightBackground
-                        ? 0
-                        : Math.max(0, nx * HALF_VECTOR[0] + ny * HALF_VECTOR[1] + nz * HALF_VECTOR[2]) ** 24 * 0.6 * 255;
-                    const light = lightBackground
-                        ? Math.min(1, 0.55 + diffuse * 0.45 + rim * 0.1)
-                        : 0.45 + diffuse * 0.78 + rim * 0.25;
+                    const [red, green, blue] = shadeFace(box.color, m[a] * side, m[3 + a] * side, m[6 + a] * side, lightBackground);
                     faces.push({
                         axis: a,
                         plane,
@@ -697,9 +881,9 @@ class BlockRaster {
                         vMin: box.min[v],
                         vMax: box.max[v],
                         ...face,
-                        red: Math.min(255, box.color[0] * light + specular),
-                        green: Math.min(255, box.color[1] * light + specular),
-                        blue: Math.min(255, box.color[2] * light + specular),
+                        red,
+                        green,
+                        blue,
                     });
                 }
             }
@@ -728,7 +912,11 @@ export async function playEasterEgg3d(tui, screen, egg) {
         playing = false;
         return;
     }
-    const model = egg.kind === "armin" ? arminModel(toRgb(theme.colors.accent)) : piLogoModel({ column: egg.column, row: egg.row });
+    const model = egg.kind === "armin"
+        ? arminModel(toRgb(theme.colors.accent))
+        : egg.kind === "radius"
+            ? radiusModel(egg.onLogin)
+            : piLogoModel({ column: egg.column, row: egg.row });
     const animation = new EasterEgg3dAnimation(tui, screen, model, colors, () => {
         playing = false;
         overlay.hide();
@@ -779,25 +967,45 @@ export class EasterEgg3dAnimation {
             return;
         }
         const time = this.elapsed();
+        const start = performance.now();
+        const motion = this.model.motion;
+        if (motion.kind === "radius-morph") {
+            this.exit = { start, time, landing: { kind: "rewind", motion } };
+            return;
+        }
         const yaw = spinAngle(time);
         const turn = Math.PI * 2;
+        const targetYaw = Math.ceil(yaw / turn) * turn;
         this.exit = {
-            start: performance.now(),
+            start,
             time,
-            yaw,
-            targetYaw: Math.ceil(yaw / turn) * turn,
-            offsets: this.blockOffsets(time),
+            landing: { kind: "spin", motion, yaw, targetYaw, offsets: this.blockOffsets(motion, time) },
         };
     }
     handleInput(data) {
         const keybindings = getKeybindings();
         if (keybindings.matches(data, "tui.select.cancel") || keybindings.matches(data, "app.clear"))
             this.close();
+        // Enter, like a click, signs up where the easter egg offers it, and leaves elsewhere.
+        else if (keybindings.matches(data, "tui.select.confirm") && !this.startLogin())
+            this.close();
     }
     handleMouse(event) {
-        if (event.type === "click")
+        if (event.type === "click" && !this.startLogin())
             this.close();
         return { handled: true, render: false };
+    }
+    /**
+     * Closes the easter egg at once and runs `/login radius`, at any time before leaving, where the easter egg offers
+     * sign-up. Returns whether it did.
+     */
+    startLogin() {
+        const motion = this.model.motion;
+        if (this.exit || motion.kind !== "radius-morph" || !motion.onLogin)
+            return false;
+        this.finish();
+        motion.onLogin();
+        return true;
     }
     invalidate() {
         this.screenWidth = -1;
@@ -817,42 +1025,56 @@ export class EasterEgg3dAnimation {
         }
         // Dissolve time runs forward on entry and backward on exit, so the screen reassembles in reverse order.
         let dissolveTime;
-        let pose;
-        let hintAlpha;
+        // Captions stop where they were on exit and fade out.
+        let captionTime;
+        let captionFade;
         let starAlpha;
-        let offsets;
+        let scene;
         if (this.exit) {
+            const { time, landing } = this.exit;
             const progress = this.exitProgress();
-            const landing = clamp01(progress / 0.8);
-            const settle = 1 - smooth(landing);
-            dissolveTime = Math.min(this.exit.time, DISSOLVE_END) * (1 - progress);
-            pose = this.pose(width, height, this.flyProgress(this.exit.time) * settle, this.exit.time);
-            pose.yaw = this.exit.yaw + (this.exit.targetYaw - this.exit.yaw) * easeOut(landing);
-            pose.pitch *= settle;
-            pose.roll *= settle;
-            hintAlpha = this.hintAlpha(this.exit.time) * (1 - smooth(progress / 0.2));
-            starAlpha = this.starAlpha(this.exit.time) * (1 - smooth(progress / 0.3));
-            // Blocks are home well before the logo lands.
-            const gather = 1 - smooth(progress / 0.5);
-            offsets = this.exit.offsets.map(([x, y, z]) => [x * gather, y * gather, z * gather]);
+            const arrival = clamp01(progress / 0.8);
+            const settle = 1 - smooth(arrival);
+            dissolveTime = Math.min(time, DISSOLVE_END) * (1 - progress);
+            captionTime = time;
+            captionFade = 1 - smooth(progress / 0.2);
+            starAlpha = this.starAlpha(time) * (1 - smooth(progress / 0.3));
+            const flight = this.flyProgress(time) * settle;
+            if (landing.kind === "spin") {
+                const pose = this.spinPose(width, height, flight, time);
+                pose.yaw = landing.yaw + (landing.targetYaw - landing.yaw) * easeOut(arrival);
+                pose.pitch *= settle;
+                pose.roll *= settle;
+                // Blocks are home well before the logo lands.
+                const gather = 1 - smooth(progress / 0.5);
+                const offsets = landing.offsets.map(([x, y, z]) => [x * gather, y * gather, z * gather]);
+                scene = { pose, boxes: this.boxes(landing.motion, offsets), prisms: [] };
+            }
+            else {
+                // The morph rewinds while the logo flies back, so it lands as the pi logo it started from.
+                scene = this.morphScene(width, height, flight, time * (1 - smooth(progress / 0.75)), landing.motion);
+            }
         }
         else {
             const time = this.elapsed();
             dissolveTime = time;
-            pose = this.pose(width, height, this.flyProgress(time), time);
-            hintAlpha = this.hintAlpha(time);
+            captionTime = time;
+            captionFade = 1;
             starAlpha = this.starAlpha(time);
-            offsets = this.blockOffsets(time);
+            const flight = this.flyProgress(time);
+            const motion = this.model.motion;
+            scene =
+                motion.kind === "puzzle"
+                    ? {
+                        pose: this.spinPose(width, height, flight, time),
+                        boxes: this.boxes(motion, this.blockOffsets(motion, time)),
+                        prisms: [],
+                    }
+                    : this.morphScene(width, height, flight, time, motion);
         }
-        const { columns, rows } = this.model;
-        const boxes = this.model.blocks.map((block, index) => {
-            const [dx, dy, dz] = offsets[index];
-            const x = block.home[0] - columns / 2 + dx;
-            const y = block.home[1] - rows / 2 + dy;
-            return { min: [x, y, dz - DEPTH / 2], max: [x + 1, y + 1, dz + DEPTH / 2], color: block.color };
-        });
         const raster = this.raster;
-        raster.render(width, height, pose, boxes, background, isLight(background) ? LIGHT_HALO_STRENGTH : 0);
+        const haloStrength = isLight(background) ? LIGHT_HALO_STRENGTH : 0;
+        raster.render(width, height, scene.pose, scene.boxes, scene.prisms, background, haloStrength);
         const halo = (index, base) => {
             const amount = raster.haloAmount[index];
             if (amount <= 0)
@@ -864,7 +1086,10 @@ export class EasterEgg3dAnimation {
         const textFade = smooth(dissolveTime / 0.6) * 0.3;
         // Once the screen has fully dissolved, the text layer is empty and can be skipped.
         const textActive = dissolveTime < DISSOLVE_END || backgroundFade < 1;
-        const hint = this.hint(width, height, hintAlpha, background);
+        const motion = this.model.motion;
+        const labels = motion.kind === "puzzle"
+            ? [this.hint(width, height, this.hintAlpha(captionTime) * captionFade, background)]
+            : this.captionLabels(width, height, captionTime, captionFade, background, motion);
         const frame = Math.floor(dissolveTime * 14);
         const now = this.elapsed();
         // Star brightness is quantized, so a row only changes when one of its stars steps to another level
@@ -902,13 +1127,14 @@ export class EasterEgg3dAnimation {
                 }
                 line += text;
             };
+            const label = labels.find((candidate) => candidate?.row === row);
             for (let column = 0; column < width; column++) {
                 const index = row * width + column;
                 const cell = textActive ? cells[column] : undefined;
                 const cellBg = halo(index, cell?.bg && backgroundFade < 1 ? mix(cell.bg, background, backgroundFade) : undefined);
-                if (hint && row === hint.row && column >= hint.start && column < hint.start + hint.text.length) {
-                    const offset = column - hint.start;
-                    emit(hint.text[offset], offset < hint.keyLength ? hint.keyColor : hint.color, cellBg);
+                if (label && column >= label.start && column < label.start + label.text.length) {
+                    const offset = column - label.start;
+                    emit(label.text[offset], label.colors[offset], cellBg);
                     continue;
                 }
                 const dots = raster.bits[index];
@@ -966,7 +1192,10 @@ export class EasterEgg3dAnimation {
         return (performance.now() - this.startTime) / 1000;
     }
     exitProgress() {
-        return this.exit ? clamp01((performance.now() - this.exit.start) / 1000 / EXIT_DURATION) : 0;
+        if (!this.exit)
+            return 0;
+        const duration = this.exit.landing.kind === "rewind" ? RADIUS_EXIT_DURATION : EXIT_DURATION;
+        return clamp01((performance.now() - this.exit.start) / 1000 / duration);
     }
     finish() {
         if (!this.timer)
@@ -975,16 +1204,45 @@ export class EasterEgg3dAnimation {
         this.timer = undefined;
         this.onDone();
     }
+    /** The spinning puzzle's pose at `time`, `progress` of the way to the center. */
+    spinPose(width, height, progress, time) {
+        return {
+            ...this.placement(width, height, progress),
+            yaw: spinAngle(time),
+            // Tilts are zero at whole turns, so the camera looks straight at the front of the reassembled logo.
+            pitch: 0.3 * Math.sin(spinPhase(time)) * progress,
+            roll: 0.06 * Math.sin(2 * spinPhase(time)) * progress,
+        };
+    }
+    /** The Radius morph at `time`: its prisms, seen from the morph's still camera. */
+    morphScene(width, height, progress, time, motion) {
+        const frame = radiusFrame(time, motion.colors);
+        return {
+            pose: { ...this.placement(width, height, progress), yaw: frame.yaw, pitch: frame.pitch, roll: 0 },
+            boxes: [],
+            prisms: frame.prisms,
+        };
+    }
+    /** The puzzle's blocks, displaced from their places in the model by `offsets`. */
+    boxes(motion, offsets) {
+        const { columns, rows } = this.model;
+        return motion.blocks.map((block, index) => {
+            const [dx, dy, dz] = offsets[index];
+            const x = block.home[0] - columns / 2 + dx;
+            const y = block.home[1] - rows / 2 + dy;
+            return { min: [x, y, dz - DEPTH / 2], max: [x + 1, y + 1, dz + DEPTH / 2], color: block.color };
+        });
+    }
     /** Each block's displacement from its place in the model at `time`, in grid units. */
-    blockOffsets(time) {
-        const blocks = this.model.blocks;
+    blockOffsets(motion, time) {
+        const blocks = motion.blocks;
         const home = () => blocks.map(() => [0, 0, 0]);
         if (time < PUZZLE_START)
             return home();
         const cycle = Math.floor((time - PUZZLE_START) / PUZZLE_CYCLE);
         const local = time - PUZZLE_START - cycle * PUZZLE_CYCLE;
         if (this.shuffle?.cycle !== cycle)
-            this.shuffle = { cycle, steps: shuffleSteps(this.model, cycle) };
+            this.shuffle = { cycle, steps: shuffleSteps(this.model, motion, cycle) };
         const steps = this.shuffle.steps;
         const offset = (position, index) => {
             const block = blocks[index].home;
@@ -1021,15 +1279,18 @@ export class EasterEgg3dAnimation {
     hintAlpha(time) {
         return smooth((time - FLY_START - FLY_DURATION) / HINT_FADE);
     }
-    pose(width, height, progress, time) {
-        const { columns, rows, cameraDistance, radius, widthShare, origin } = this.model;
+    /** Where the model is drawn and how large, `progress` of the way from its start to the center. */
+    placement(width, height, progress) {
+        const { columns, rows, cameraDistance, radius, widthShare, heightShare, origin, textRows } = this.model;
         const reach = radius * (cameraDistance / (cameraDistance - radius));
         // Lifting off, the front face must cover exactly the half-block cells (2x2 dots per pixel) despite the
         // perspective.
         const startScale = origin ? (2 * (cameraDistance - DEPTH / 2)) / cameraDistance : START_SCALE;
-        const endScale = Math.max(startScale, Math.min(width * 2 * widthShare, (height * 4 - 8) * 0.48) / reach);
+        // The model ends centered between the text rows, one row clear of them.
+        const freeRows = height - textRows.top - textRows.bottom - 1;
+        const endScale = Math.max(startScale, Math.min(width * 2 * widthShare, (freeRows * 4 * heightShare) / 2) / reach);
         const endX = width;
-        const endY = height * 2 - 2;
+        const endY = (height + textRows.top - textRows.bottom) * 2;
         const startX = origin ? origin.column * 2 + columns : endX;
         const startY = origin ? origin.row * 4 + rows : endY;
         return {
@@ -1037,27 +1298,127 @@ export class EasterEgg3dAnimation {
             centerY: startY + (endY - startY) * progress,
             // Interpolate the zoom geometrically so it feels uniform.
             scale: startScale * (endScale / startScale) ** progress,
-            yaw: spinAngle(time),
-            // Tilts are zero at whole turns, so the camera looks straight at the front of the reassembled logo.
-            pitch: 0.3 * Math.sin(spinPhase(time)) * progress,
-            roll: 0.06 * Math.sin(2 * spinPhase(time)) * progress,
         };
+    }
+    /**
+     * The Radius morph's captions at `time`, faded by `fade`, at the bottom: the title, the feature (one or two
+     * rows), the sign-up offer, and the hint.
+     */
+    captionLabels(width, height, time, fade, background, motion) {
+        const dim = toRgb(theme.colors.dim);
+        const muted = toRgb(theme.colors.muted);
+        const accent = toRgb(theme.colors.accent);
+        const text = toRgb(theme.colors.text);
+        const labels = [];
+        for (const caption of radiusCaptions(time, motion.onLogin !== undefined)) {
+            const alpha = caption.alpha * fade;
+            const decode = (row, parts, reveal = caption.reveal) => this.decodedLabel(row, width, parts, reveal, alpha, background);
+            switch (caption.kind) {
+                case "title":
+                    labels.push(decode(height - 9, [
+                        ...Array.from("Radius", (char, index) => ({
+                            text: char,
+                            color: this.shimmer(index, motion.colors),
+                        })),
+                        { text: " extends your Pi", color: text },
+                    ]));
+                    break;
+                case "feature": {
+                    const lines = wrapCaption(caption.text, Math.min(width - 4, CAPTION_WIDTH));
+                    if (!lines)
+                        break;
+                    // A second row starts decoding when the first is halfway.
+                    const firstRow = height - 5 - lines.length;
+                    lines.forEach((line, index) => {
+                        const reveal = clamp01(caption.reveal * (1 + index / 2) - index / 2);
+                        const at = line.indexOf(RADIUS_RAINBOW);
+                        const parts = at < 0
+                            ? [{ text: line, color: muted }]
+                            : [
+                                { text: line.slice(0, at), color: muted },
+                                ...Array.from(RADIUS_RAINBOW, (char, offset) => ({
+                                    text: char,
+                                    color: this.rainbow(offset, background),
+                                })),
+                                { text: line.slice(at + RADIUS_RAINBOW.length), color: muted },
+                            ];
+                        labels.push(decode(firstRow + index, parts, reveal));
+                    });
+                    break;
+                }
+                case "sign-up": {
+                    const key = formatKeyText(getKeybindings().getKeys("tui.select.confirm")[0] ?? "enter");
+                    labels.push(decode(height - 4, [
+                        { text: key, color: muted },
+                        { text: " to ", color: dim },
+                        { text: "sign up", color: accent },
+                    ]));
+                    break;
+                }
+                case "hint":
+                    labels.push(this.hint(width, height, alpha, background));
+                    break;
+            }
+        }
+        return labels;
+    }
+    /**
+     * A centered label `reveal` of the way through decoding: settled characters, then a band of changing braille dust,
+     * then blanks. Undefined while hidden or when it does not fit.
+     */
+    decodedLabel(row, width, parts, reveal, alpha, background) {
+        if (alpha <= 0 || reveal <= 0 || row < 0)
+            return undefined;
+        const label = centeredLabel(row, width, parts);
+        if (label.text.length > width)
+            return undefined;
+        const front = reveal * (label.text.length + CAPTION_SCRAMBLE);
+        const glyphFrame = Math.floor(this.elapsed() * CAPTION_GLYPHS_PER_SECOND);
+        let text = "";
+        for (let index = 0; index < label.text.length; index++) {
+            const char = label.text[index];
+            const color = label.colors[index];
+            if (index < front - CAPTION_SCRAMBLE || char === " ") {
+                text += char;
+                label.colors[index] = mix(background, color, alpha);
+            }
+            else if (index < front) {
+                text += CAPTION_DUST[Math.floor(hash(index * 977 + glyphFrame * 131 + row) * CAPTION_DUST.length)];
+                label.colors[index] = mix(background, color, alpha * 0.6);
+            }
+            else {
+                text += " ";
+            }
+        }
+        return { ...label, text };
+    }
+    /** Color of character `index` of a rainbow text, flowing over time; darker on light backgrounds to stay legible. */
+    rainbow(index, background) {
+        const hue = (((index * RAINBOW_HUE_PER_CHAR - this.elapsed() * RAINBOW_HUE_PER_SECOND) % 360) + 360) % 360;
+        const value = isLight(background) ? 0.7 : 1;
+        const channel = (n) => {
+            const k = (n + hue / 60) % 6;
+            return 255 * value * (1 - 0.55 * Math.max(0, Math.min(k, 4 - k, 1)));
+        };
+        return [channel(5), channel(3), channel(1)];
+    }
+    /** Color of character `index` of "Radius": the logo's colors flow through it. */
+    shimmer(index, colors) {
+        const palette = [colors.blue, colors.teal, colors.yellow, colors.coral];
+        const flow = index / SHIMMER_CHARS_PER_COLOR - this.elapsed() * SHIMMER_COLORS_PER_SECOND;
+        const position = ((flow % palette.length) + palette.length) % palette.length;
+        const band = Math.floor(position);
+        return mix(palette[band], palette[(band + 1) % palette.length], smooth(position - band));
     }
     hint(width, height, alpha, background) {
         if (alpha <= 0)
             return undefined;
         const key = formatKeyText(getKeybindings().getKeys("tui.select.cancel")[0] ?? "escape");
-        const text = `${key} to return`;
-        if (text.length > width)
-            return undefined;
-        return {
-            row: height - 2,
-            start: Math.floor((width - text.length) / 2),
-            text,
-            keyLength: key.length,
-            keyColor: mix(background, toRgb(theme.colors.muted), alpha),
-            color: mix(background, toRgb(theme.colors.dim), alpha),
-        };
+        const result = centeredLabel(height - 2, width, [
+            { text: key, color: mix(background, toRgb(theme.colors.muted), alpha) },
+            { text: " to return", color: mix(background, toRgb(theme.colors.dim), alpha) },
+        ]);
+        return result.text.length > width ? undefined : result;
     }
     /** A sparse, deterministic starfield: one braille dot in about STAR_DENSITY of all cells. */
     prepareStars(width, height) {

@@ -36,8 +36,16 @@ function detectMiss(prev, message, models) {
         missedTokens,
         missedCost: missedTokens * Math.max(0, paidPerToken - readPerToken),
         idleMs: Math.max(0, message.timestamp - prev.timestamp),
-        modelChanged: `${message.provider}/${message.model}` !== prev.modelKey,
+        modelChanged: servedModelKey(message) !== prev.modelKey,
     };
+}
+/**
+ * The model that served the request. Cache entries belong to it, and cache-warm
+ * usage entries record it, so configured and served IDs spelled differently
+ * (e.g. "claude-opus-5.5" vs "claude-opus-5-5") do not read as a model switch.
+ */
+function servedModelKey(message) {
+    return `${message.provider}/${message.responseModel ?? message.model}`;
 }
 function asPreviousRequest(message, reportedCache) {
     const usage = message.usage;
@@ -46,7 +54,7 @@ function asPreviousRequest(message, reportedCache) {
         return undefined;
     return {
         promptTokens,
-        modelKey: `${message.provider}/${message.model}`,
+        modelKey: servedModelKey(message),
         timestamp: message.timestamp,
         reportedCache: reportedCache || usage.cacheRead + usage.cacheWrite > 0,
     };
